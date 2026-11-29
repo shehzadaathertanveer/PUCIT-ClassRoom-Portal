@@ -150,4 +150,4 @@ PUCIT-Classroom-Portal/
 
 ## Summary
 
-This is not just a demo CRUD app. It is a complete academic operations portal with identity verification, role-aware dashboards, roster management, grading logic, assignment workflows, analytics, notifications, and administrative controls — designed around the way a real classroom and lab actually runs.
+This is not just a CRUD app. It is a complete academic operations portal with identity verification, role-aware dashboards, roster management, grading logic, assignment workflows, analytics, notifications, and administrative controls — designed around the way a real classroom and lab actually runs.
