@@ -1,7 +1,30 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Python virtual environments
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Build output
+dist/
+build/
+
+# Environment / secrets
 backend/config/config.env
-
 frontend/.env
-
 *.env
 *.env.*
+!.env.example
+
+# Local tooling / opencode
 opencode.json
+opencode.jsonc
+.opencode/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.log
