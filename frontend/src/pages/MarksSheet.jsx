@@ -7,10 +7,14 @@ import {
   CheckIcon,
   ExclamationTriangleIcon,
   EyeIcon,
+  LockClosedIcon,
+  LockOpenIcon,
+  PencilSquareIcon,
   UserGroupIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import API from '../api/axios';
+import { useUI } from '../context/UIContext';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { normalizeVivaScore, VIVA_MAX, rowFinalMarks } from '../utils/viva';
 
@@ -115,6 +119,12 @@ const MarksSheet = () => {
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+
+  // Read-only guard. Every marksheet opens locked so a stray click can never
+  // silently change marks or settings; staff explicitly unlock it, and it locks
+  // again the moment the sheet is saved. Purely a front-end state, never stored.
+  const [isEditing, setIsEditing] = useState(false);
+  const { confirm: confirmDialog } = useUI();
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -337,21 +347,33 @@ const MarksSheet = () => {
     setVivaInputs(prev => ({ ...prev, [studentId]: value }));
   };
 
-  // Disabling the viva from this sheet (the edit/input stage) takes TWO confirms,
-  // so a stray click can never silently change how every student's marks are
-  // counted. Creating the activity keeps a single click - nothing exists yet.
-  // The entered viva scores are never cleared, only hidden, so flipping the
-  // switch back on restores the previous values.
-  const handleVivaToggle = () => {
+  // Unlock the sheet. Confirmed first so nobody edits marks by accident.
+  const handleEnableEdit = async () => {
+    const confirmed = await confirmDialog({
+      title: 'Enable editing?',
+      message:
+        'This marksheet is read-only right now. Unlocking lets you change marks, the title, total marks, the viva multiplier and attachments.\n\nOnly continue if you intend to make changes.',
+      confirmLabel: 'Unlock sheet',
+      cancelLabel: 'Keep read-only',
+    });
+    if (confirmed) setIsEditing(true);
+  };
+
+  // Disabling the viva from this sheet is irreversible in effect once saved:
+  // final marks drop back to the raw score. The entered viva scores are never
+  // cleared, only hidden, so flipping the switch back on restores them.
+  const handleVivaToggle = async () => {
+    if (!isEditing) return;
     if (hasViva) {
-      const first = window.confirm(
-        'Turn OFF the Viva Multiplier for this evaluation? Final marks will be counted exactly as entered, with no × viva ÷ 10 applied.'
-      );
-      if (!first) return;
-      const second = window.confirm(
-        'Second confirmation: are you sure you want to disable the Viva Multiplier? Once you save, every student\'s final marks will drop back to their raw marks. Already-entered viva scores are kept and will reappear if you switch it back on.'
-      );
-      if (!second) return;
+      const confirmed = await confirmDialog({
+        title: 'Disable the viva multiplier?',
+        message:
+          'Once saved, every student\'s final marks will drop back to the raw marks with no × viva ÷ 10 scaling.\n\nAlready-entered viva scores are kept and reappear if you switch it back on.',
+        confirmLabel: 'Disable viva',
+        cancelLabel: 'Keep enabled',
+        tone: 'danger',
+      });
+      if (!confirmed) return;
     }
     setHasViva(prev => !prev);
   };
@@ -489,6 +511,8 @@ const MarksSheet = () => {
       });
 
       activeTitleRef.current = resolvedTitle;
+      // Saving always drops the sheet back to its default read-only state.
+      setIsEditing(false);
       showToast('Marks submitted successfully!');
       if (resolvedTitle && resolvedTitle !== originalTitle) {
         // Renaming edits the URL too, otherwise a reload would look for the old
@@ -509,10 +533,16 @@ const MarksSheet = () => {
   };
 
   const handleCancelEvaluation = async () => {
+    if (!isEditing) return;
     const targetTitle = itemTitle || itemId;
-    if (!window.confirm(`Are you sure you want to cancel and delete "${targetTitle}" across all students? This cannot be undone.`)) {
-      return;
-    }
+    const confirmed = await confirmDialog({
+      title: 'Delete this evaluation?',
+      message: `"${targetTitle}" will be removed for every student in this classroom. This cannot be undone.`,
+      confirmLabel: 'Delete evaluation',
+      cancelLabel: 'Keep it',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
 
     setDeleting(true);
     try {
@@ -696,6 +726,7 @@ const MarksSheet = () => {
                   value={itemTitle}
                   onChange={(e) => { titleEditedRef.current = true; setItemTitle(e.target.value); }}
                   placeholder="e.g. Quiz 1"
+                  disabled={!isEditing}
                   className="lm-field w-full min-w-0 text-xs sm:text-sm"
                 />
               </div>
@@ -707,6 +738,7 @@ const MarksSheet = () => {
                   required
                   value={totalMarks}
                   onChange={(e) => setTotalMarks(e.target.value)}
+                  disabled={!isEditing}
                   className="lm-field lm-num w-full min-w-0 text-center text-xs sm:text-sm"
                 />
               </div>
@@ -720,6 +752,7 @@ const MarksSheet = () => {
                   role="switch"
                   aria-checked={hasViva}
                   onClick={handleVivaToggle}
+                  disabled={!isEditing}
                   className={`w-full flex items-center justify-between gap-2 lm-field cursor-pointer ${hasViva ? 'lm-chip-active' : ''}`}
                 >
                   <span className="text-[10px] sm:text-xs font-bold uppercase">{hasViva ? 'On' : 'Off'}</span>
@@ -729,25 +762,53 @@ const MarksSheet = () => {
                 </button>
               </div>
               <div className="w-full lg:w-auto min-w-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCancelEvaluation}
-                  disabled={deleting}
-                  className="lm-btn-ghost w-full sm:w-auto shrink-0 border-red-500/40 bg-red-950/60 text-red-200 hover:bg-red-900/70 hover:border-red-400/60 hover:text-red-100"
-                >
-                  <XMarkIcon className="w-4 h-4" />
-                  {deleting ? 'Cancelling...' : 'Cancel Task'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSubmitBatch}
-                  disabled={saving}
-                  className="lm-btn w-full sm:w-auto shrink-0 bg-emerald-600 hover:bg-emerald-500"
-                >
-                  <CheckIcon className="w-4 h-4" />
-                  {saving ? 'Saving...' : 'Save All Marks'}
-                </button>
+                {!isEditing ? (
+                  <button
+                    type="button"
+                    onClick={handleEnableEdit}
+                    className="lm-btn w-full sm:w-auto shrink-0 bg-emerald-600 hover:bg-emerald-500"
+                  >
+                    <PencilSquareIcon className="w-4 h-4" />
+                    Enable Editing
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCancelEvaluation}
+                      disabled={deleting}
+                      className="lm-btn-ghost w-full sm:w-auto shrink-0 border-red-500/40 bg-red-950/60 text-red-200 hover:bg-red-900/70 hover:border-red-400/60 hover:text-red-100"
+                    >
+                      <XMarkIcon className="w-4 h-4" />
+                      {deleting ? 'Cancelling...' : 'Cancel Task'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSubmitBatch}
+                      disabled={saving}
+                      className="lm-btn w-full sm:w-auto shrink-0 bg-emerald-600 hover:bg-emerald-500"
+                    >
+                      <CheckIcon className="w-4 h-4" />
+                      {saving ? 'Saving...' : 'Save All Marks'}
+                    </button>
+                  </>
+                )}
               </div>
+            </div>
+
+            <div className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs ${isEditing ? 'border-emerald-400/25 bg-emerald-950/25 text-emerald-200' : 'border-white/[0.07] bg-white/[0.02] text-slate-400'}`}>
+              {isEditing ? (
+                <LockOpenIcon className="h-4 w-4 shrink-0 text-emerald-300" />
+              ) : (
+                <LockClosedIcon className="h-4 w-4 shrink-0 text-slate-500" />
+              )}
+              <p className="min-w-0 leading-relaxed">
+                {isEditing ? (
+                  <>Editing is enabled. Changes are only saved when you press <span className="font-semibold text-slate-100">Save All Marks</span>, and saving locks the sheet again.</>
+                ) : (
+                  <>This marksheet is read-only by default. Enable editing to change marks, the title, total marks, the viva multiplier or attachments.</>
+                )}
+              </p>
             </div>
 
             <hr className="lm-divider -mx-4 sm:-mx-6" />
@@ -842,6 +903,7 @@ const MarksSheet = () => {
                               onBlur={() => handleMarkBlur(studentId)}
                               onChange={(e) => handleInputChange(studentId, e.target.value)}
                               placeholder={UNGRADED_MARK}
+                              disabled={!isEditing}
                               ref={(el) => { inputRefs.current[studentId] = el; }}
                               className={`lm-field lm-num w-full min-w-[4.5rem] text-center px-2 py-2 text-xs sm:text-sm ${markCellClass}`}
                             />
@@ -855,7 +917,7 @@ const MarksSheet = () => {
                                   value={inputData.isAbsent ? '0' : (vivaInputs[studentId] ?? '')}
                                   onChange={(e) => handleVivaChange(studentId, e.target.value)}
                                   placeholder={isBypassDisplay || inputData.isAbsent || isUngradedDisplay ? '—' : `0-${VIVA_MAX} or A`}
-                                  disabled={isBypassDisplay || inputData.isAbsent || isUngradedDisplay}
+                                  disabled={!isEditing || isBypassDisplay || inputData.isAbsent || isUngradedDisplay}
                                   className={`lm-field lm-num w-full min-w-[3.5rem] text-center px-2 py-2 text-xs sm:text-sm ${
                                     vivaMissingButRequired || (rowHasError && vivaValue === null)
                                       ? 'border-red-500 text-red-300 bg-red-950/40 ring-2 ring-red-500/50 animate-pulse'
@@ -876,12 +938,17 @@ const MarksSheet = () => {
                             <div className="flex items-center gap-2">
                               {inputData.file?.url ? (
                                 <a href={inputData.file.url} target="_blank" rel="noreferrer" className="lm-btn-ghost shrink-0 text-emerald-300 hover:text-emerald-200 whitespace-nowrap"><EyeIcon className="w-4 h-4" />View File</a>
-                              ) : (
+                              ) : isEditing ? (
                                 <label className="lm-btn-ghost cursor-pointer shrink-0 whitespace-nowrap">
                                   <ArrowUpTrayIcon className="w-4 h-4" />
                                   Upload
                                   <input type="file" onChange={(e) => handleFileUpload(studentId, e)} className="hidden" />
                                 </label>
+                              ) : (
+                                <span className="lm-badge shrink-0 border-white/10 text-slate-500">
+                                  <LockClosedIcon className="w-3.5 h-3.5" />
+                                  Locked
+                                </span>
                               )}
                             </div>
                           </td>
@@ -895,25 +962,53 @@ const MarksSheet = () => {
 
             {/* Sticky action bar */}
             <div className="sticky bottom-0 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
-              <div className="lm-card-flat bg-slate-950/85 px-3 sm:px-4 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5 backdrop-blur-xl">
-                <button
-                  type="button"
-                  onClick={handleCancelEvaluation}
-                  disabled={deleting}
-                  className="lm-btn-ghost w-full sm:w-auto shrink-0 border-red-500/40 bg-red-950/60 text-red-200 hover:bg-red-900/70 hover:border-red-400/60 hover:text-red-100"
-                >
-                  <XMarkIcon className="w-4 h-4" />
-                  {deleting ? 'Cancelling...' : 'Cancel Task'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSubmitBatch}
-                  disabled={saving}
-                  className="lm-btn w-full sm:w-auto shrink-0 bg-emerald-600 hover:bg-emerald-500"
-                >
-                  <CheckIcon className="w-4 h-4" />
-                  {saving ? 'Saving...' : 'Save All Marks'}
-                </button>
+              <div className="lm-card-flat bg-slate-950/85 px-3 sm:px-4 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 backdrop-blur-xl">
+                <div className="flex items-center gap-2 px-1 text-[11px] font-medium text-slate-400">
+                  {isEditing ? (
+                    <>
+                      <LockOpenIcon className="h-4 w-4 text-emerald-300" />
+                      Editing enabled
+                    </>
+                  ) : (
+                    <>
+                      <LockClosedIcon className="h-4 w-4 text-slate-500" />
+                      Read-only
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  {!isEditing ? (
+                    <button
+                      type="button"
+                      onClick={handleEnableEdit}
+                      className="lm-btn w-full sm:w-auto shrink-0 bg-emerald-600 hover:bg-emerald-500"
+                    >
+                      <PencilSquareIcon className="w-4 h-4" />
+                      Enable Editing
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleCancelEvaluation}
+                        disabled={deleting}
+                        className="lm-btn-ghost w-full sm:w-auto shrink-0 border-red-500/40 bg-red-950/60 text-red-200 hover:bg-red-900/70 hover:border-red-400/60 hover:text-red-100"
+                      >
+                        <XMarkIcon className="w-4 h-4" />
+                        {deleting ? 'Cancelling...' : 'Cancel Task'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSubmitBatch}
+                        disabled={saving}
+                        className="lm-btn w-full sm:w-auto shrink-0 bg-emerald-600 hover:bg-emerald-500"
+                      >
+                        <CheckIcon className="w-4 h-4" />
+                        {saving ? 'Saving...' : 'Save All Marks'}
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
 

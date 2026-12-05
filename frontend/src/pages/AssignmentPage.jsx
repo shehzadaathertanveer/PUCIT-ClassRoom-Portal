@@ -12,11 +12,18 @@ import {
   UserGroupIcon,
 } from '@heroicons/react/24/outline';
 import API from '../api/axios';
+import { useUI } from '../context/UIContext';
 import { getAttachmentDownloadUrl, uploadToCloudinary } from '../utils/cloudinary';
 import { invalidateAssignments, useTick } from '../components/AssignmentNoticeBar';
 
 const pad = (n) => String(n).padStart(2, '0');
 const datetimeLocal = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+const formatSubmittedAt = (value) => {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return 'Time unavailable';
+  return date.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+};
 
 const formatBytes = (bytes) => {
   if (!Number.isFinite(bytes) || bytes < 0) return '—';
@@ -65,6 +72,7 @@ const Countdown = ({ dueAt }) => {
 const AssignmentPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { confirm: confirmDialog } = useUI();
   const [assignment, setAssignment] = useState(null);
   const [pastDue, setPastDue] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -188,7 +196,14 @@ const AssignmentPage = () => {
   };
 
   const removeAssignment = async () => {
-    if (!window.confirm('Delete this assignment? Submissions and instruction files will be deleted too.')) return;
+    const confirmed = await confirmDialog({
+      title: 'Delete this assignment?',
+      message: 'All student submissions and instruction files for this task will be permanently deleted.',
+      confirmLabel: 'Delete assignment',
+      cancelLabel: 'Keep it',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
       await API.delete(`/assignments/${id}`);
       invalidateAssignments();
@@ -311,7 +326,9 @@ const AssignmentPage = () => {
               <div className="min-w-0">
                 <p className="text-xs font-bold text-emerald-300">Submitted</p>
                 <p className="mt-0.5 break-all text-sm text-slate-100">{mySubmission.file?.fileName || 'File'}</p>
-                <p className="mt-0.5 text-xs text-slate-400">{formatBytes(mySubmission.file?.size)} • {new Date(mySubmission.updatedAt || mySubmission.submittedAt).toLocaleString()}</p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {formatBytes(mySubmission.file?.size)} • Submitted {formatSubmittedAt(mySubmission.submittedAt || mySubmission.updatedAt)}
+                </p>
               </div>
               <a href={getAttachmentDownloadUrl(mySubmission.file?.url, mySubmission.file?.fileName)} className="lm-btn-ghost shrink-0">
                 <DocumentArrowDownIcon className="h-4 w-4" />
@@ -383,7 +400,7 @@ const AssignmentPage = () => {
             {submissions.length ? (
               <div className="lm-table-scroll mt-4 overflow-x-auto">
                 <table className="lm-table w-full">
-                  <thead><tr><th>Student</th><th>File</th><th>Submitted</th><th>Marks</th><th>Action</th></tr></thead>
+                  <thead><tr><th>Student</th><th>Submitted Work</th><th>Submitted At</th><th>Marks</th><th>Action</th></tr></thead>
                   <tbody>
                     {submissions.map((sub) => {
                       const studentId = String(sub.student?._id || sub.student);
@@ -403,9 +420,17 @@ const AssignmentPage = () => {
                                 {sub.file.fileName || 'Open'}
                               </a>
                             ) : '—'}
-                            {sub.file?.size ? <span className="mt-0.5 block font-mono text-[10px] text-slate-500">{formatBytes(sub.file.size)}</span> : null}
+                            <span className="mt-0.5 block font-mono text-[10px] text-slate-500">
+                              {sub.file?.size ? `${formatBytes(sub.file.size)} • ` : ''}
+                              Submitted {formatSubmittedAt(sub.submittedAt || sub.updatedAt)}
+                            </span>
                           </td>
-                          <td className="text-xs">{new Date(sub.updatedAt || sub.submittedAt).toLocaleString()}</td>
+                          <td className="text-xs">
+                            <span className="block font-medium text-slate-200">{formatSubmittedAt(sub.submittedAt || sub.updatedAt)}</span>
+                            {sub.updatedAt && sub.submittedAt && new Date(sub.updatedAt).getTime() - new Date(sub.submittedAt).getTime() > 60000 ? (
+                              <span className="mt-0.5 block text-[10px] text-slate-500">Updated {formatSubmittedAt(sub.updatedAt)}</span>
+                            ) : null}
+                          </td>
                           <td>
                             <input type="number" min="0" max={assignment.totalMarks} value={gradeDrafts[studentId] ?? ''} onChange={(e) => setGradeDrafts((d) => ({ ...d, [studentId]: e.target.value }))} className="lm-field !py-1.5 w-24 font-mono" />
                           </td>

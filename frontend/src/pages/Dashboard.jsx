@@ -23,6 +23,7 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext';
+import { useUI } from '../context/UIContext';
 import API from '../api/axios';
 import RoomColorPicker from '../components/RoomColorPicker';
 import AssignmentNoticeBar, { useMyAssignments, remainingTime, useTick } from '../components/AssignmentNoticeBar';
@@ -53,6 +54,7 @@ const RoomPendingWork = ({ assignments, roomType, courseId }) => {
 
 const Dashboard = () => {
   const { user, logout, updateUser, maintenance, setMaintenance } = useAuth();
+  const { confirm: confirmDialog, alert: alertDialog } = useUI();
   const { assignments: myAssignments } = useMyAssignments(user?.role === 'STUDENT', user?._id);
   const [classroomsList, setClassroomsList] = useState([]);
   const [pendingTeachers, setPendingTeachers] = useState([]);
@@ -356,8 +358,20 @@ const Dashboard = () => {
       const dryRunRes = await API.post('/auth/admin/fix-student-email-integrity', { dryRun: true });
       const dryReport = dryRunRes.data?.data?.report || {};
       const summary = `Preview: ${dryReport.promoted?.length || 0} to promote, ${dryReport.deletedFlawGroup?.length || 0} to delete (flaw group), ${dryReport.duplicateRolls?.length || 0} duplicate roll(s) to remove, ${dryReport.conflicts?.length || 0} conflicts.`;
-      alert(`Student repair (DRY RUN):\n\n${summary}\n\nThis will NOT modify anything in this preview.`);
-      if (!window.confirm('Commit the student email/roll integrity repair now? This promotes/fixes verified accounts and deletes flaw-group students.')) {
+      await alertDialog({
+        title: 'Student repair (dry run)',
+        message: `${summary}\n\nThis preview will NOT modify anything.`,
+        confirmLabel: 'Continue',
+      });
+      const confirmed = await confirmDialog({
+        title: 'Commit the repair now?',
+        message:
+          'This promotes/fixes verified accounts and permanently deletes flaw-group students. This cannot be undone.',
+        confirmLabel: 'Commit repair',
+        cancelLabel: 'Cancel',
+        tone: 'danger',
+      });
+      if (!confirmed) {
         setRepairingStudents(false);
         return;
       }
@@ -520,9 +534,16 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
         setMaintenance(res.data.data);
       }
       setIsMaintenanceModalOpen(false);
-      alert(`Maintenance mode successfully turned ${nextStatus ? 'ON' : 'OFF'}.`);
+      await alertDialog({
+        title: 'Maintenance mode updated',
+        message: `Maintenance mode successfully turned ${nextStatus ? 'ON' : 'OFF'}.`,
+      });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update maintenance mode.');
+      await alertDialog({
+        title: 'Update failed',
+        message: err.response?.data?.message || 'Failed to update maintenance mode.',
+        tone: 'danger',
+      });
     } finally {
       setTogglingMaint(false);
     }
@@ -641,9 +662,16 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     try {
       await API.patch(`/auth/admin/approve-teacher/${teacherId}`);
       setPendingTeachers((prev) => prev.filter((t) => t._id !== teacherId));
-      alert('Teacher approved successfully! Role updated to TEACHER and welcome email dispatched.');
+      await alertDialog({
+        title: 'Teacher approved',
+        message: 'Role updated to TEACHER and the welcome email has been dispatched.',
+      });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to approve teacher.');
+      await alertDialog({
+        title: 'Approval failed',
+        message: err.response?.data?.message || 'Failed to approve teacher.',
+        tone: 'danger',
+      });
     }
   };
 
@@ -653,9 +681,13 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
         API.delete(`/admin/users/${teacherId}`);
       });
       setPendingTeachers((prev) => prev.filter((t) => t._id !== teacherId));
-      alert('Teacher request rejected.');
+      await alertDialog({ title: 'Request rejected', message: 'The teacher request has been rejected.' });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to reject teacher request.');
+      await alertDialog({
+        title: 'Rejection failed',
+        message: err.response?.data?.message || 'Failed to reject teacher request.',
+        tone: 'danger',
+      });
     }
   };
 
@@ -676,9 +708,13 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
 
       setIsDeleteUserModalOpen(false);
       setUserToDelete(null);
-      alert('User account deleted successfully.');
+      await alertDialog({ title: 'Account deleted', message: 'The user account has been deleted.' });
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to delete user account.');
+      await alertDialog({
+        title: 'Delete failed',
+        message: err.response?.data?.message || 'Failed to delete user account.',
+        tone: 'danger',
+      });
     } finally {
       setDeletingUser(false);
     }

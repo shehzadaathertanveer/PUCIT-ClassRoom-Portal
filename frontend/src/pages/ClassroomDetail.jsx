@@ -30,6 +30,7 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext';
+import { useUI } from '../context/UIContext';
 import API from '../api/axios';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import NoticeCard from '../components/NoticeCard';
@@ -55,6 +56,7 @@ const MAX_NOTICE_ATTACHMENTS = 10;
 const ClassroomDetail = () => {
   const { classroomId } = useParams();
   const { user } = useAuth();
+  const { confirm: confirmDialog, alert: alertDialog } = useUI();
   const { assignments: myAssignments } = useMyAssignments(user?.role === 'STUDENT', user?._id);
   const [classroom, setClassroom] = useState(null);
   const [studentMark, setStudentMark] = useState(null);
@@ -362,7 +364,14 @@ const ClassroomDetail = () => {
   };
 
   const handleDeleteComplaint = async (complaint) => {
-    if (!window.confirm('Delete this anonymous submission? The record is kept only for audit.')) return;
+    const confirmed = await confirmDialog({
+      title: 'Delete this anonymous submission?',
+      message: 'The record is kept only for audit purposes.',
+      confirmLabel: 'Delete submission',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
       setDeletingComplaintId(complaint._id);
       await API.delete(`/classrooms/${classroomId}/complaints/${complaint._id}`);
@@ -976,7 +985,14 @@ const ClassroomDetail = () => {
   };
 
   const handleRemoveStudent = async (studentId, studentName) => {
-    if (!window.confirm(`Are you sure you want to remove ${studentName || 'this student'}?`)) return;
+    const confirmed = await confirmDialog({
+      title: 'Remove student?',
+      message: `${studentName || 'This student'} will be removed from this classroom.`,
+      confirmLabel: 'Remove student',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
       await API.delete(`/classrooms/${classroomId}/students/${studentId}`);
       showToast('Student removed successfully!');
@@ -989,7 +1005,13 @@ const ClassroomDetail = () => {
   const handleStaffResetStudentPassword = async (studentUserId, studentName) => {
     const newPassword = prompt(`Enter new temporary password for ${studentName}:`);
     if (!newPassword || newPassword.trim().length < 6) {
-      if (newPassword !== null) alert('Password must be at least 6 characters long.');
+      if (newPassword !== null) {
+        await alertDialog({
+          title: 'Password too short',
+          message: 'Password must be at least 6 characters long.',
+          tone: 'warning',
+        });
+      }
       return;
     }
 
@@ -1659,7 +1681,14 @@ const studentBreakdownItems = [
                     }
                   }}
                   onDelete={async () => {
-                    if (!window.confirm('Delete this notice? This cannot be undone.')) return;
+                    const confirmed = await confirmDialog({
+                      title: 'Delete this notice?',
+                      message: 'This cannot be undone.',
+                      confirmLabel: 'Delete notice',
+                      cancelLabel: 'Cancel',
+                      tone: 'danger',
+                    });
+                    if (!confirmed) return;
                     setBusyNoticeId(n._id || '');
                     try {
                       await API.delete(`/classrooms/${classroomId}/notices/${n._id}`);
@@ -1693,7 +1722,14 @@ const studentBreakdownItems = [
                   }
                 }}
                 onDelete={async () => {
-                  if (!window.confirm('Delete this notice? This cannot be undone.')) return;
+                  const confirmed = await confirmDialog({
+                    title: 'Delete this notice?',
+                    message: 'This cannot be undone.',
+                    confirmLabel: 'Delete notice',
+                    cancelLabel: 'Cancel',
+                    tone: 'danger',
+                  });
+                  if (!confirmed) return;
                   setBusyNoticeId(latestNotice._id || '');
                   try {
                     await API.delete(`/classrooms/${classroomId}/notices/${latestNotice._id}`);
