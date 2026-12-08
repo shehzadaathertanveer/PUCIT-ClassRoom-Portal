@@ -23,6 +23,12 @@
  * when the room is created, so this keeps a student's score climbing as marks
  * arrive instead of dropping when the next activity is filled in.
  *
+ * Each EVALUATION inside a category contributes an equal share of that
+ * category's weight, regardless of its raw total marks. The category percentage
+ * is therefore the MEAN of the per-evaluation percentages, not a pooled
+ * sum(obtained)/sum(possible) ratio: ten quizzes worth 15% gives every quiz
+ * 1.5%, fifteen quizzes gives every quiz 1%.
+ *
  * The weighting matters most when raw mark counts and allocated percentages
  * point in different directions. A lab with Lab Tasks allocated 45% but worth
  * 100 raw marks, and Lab Quizzes allocated 7% but worth 10 raw marks, is NOT a
@@ -64,22 +70,28 @@ const resolveCategoryKey = (category) => {
  * Sums one category's entries.
  *  - Bypassed ("B") entries are excluded from BOTH sides: the activity does not
  *    exist for this student, so it must neither help nor hurt them.
- *  - Absent entries contribute 0 earned but KEEP their possible marks, because
- *    absent is a real zero rather than a missing grade.
+ *  - Absent entries stay in the count as a real 0%, because the activity was
+ *    still held even though nothing was earned.
  *
- * Earned marks are the VIVA-ADJUSTED ones (see utils/viva), so the marks scaled
- * out of labroom.totalMarks reflect the viva gate rather than the raw score.
+ * Each remaining entry's own percentage is tracked so the category percentage
+ * can be their mean (equal weight per evaluation). Earned marks are the
+ * VIVA-ADJUSTED ones (see utils/viva), so the marks scaled out of
+ * labroom.totalMarks reflect the viva gate rather than the raw score.
  */
 const sumCategory = (entries) => {
-  const acc = { obtained: 0, possible: 0 };
+  const acc = { obtained: 0, possible: 0, count: 0, percentSum: 0 };
   const items = Array.isArray(entries)
     ? entries
     : (entries && entries.title ? [entries] : []);
 
   items.forEach((item) => {
     if (!item || item.isBypassed) return;
-    if (!item.isAbsent) acc.obtained += effectiveMarks(item);
-    acc.possible += Number(item.totalMarks) || 0;
+    const itemPossible = Number(item.totalMarks) || 0;
+    const itemObtained = item.isAbsent ? 0 : effectiveMarks(item);
+    acc.obtained += itemObtained;
+    acc.possible += itemPossible;
+    acc.count += 1;
+    acc.percentSum += itemPossible > 0 ? (itemObtained / itemPossible) * 100 : 0;
   });
   return acc;
 };
@@ -122,7 +134,8 @@ const computeLabWeightedPercentage = (labroom, doc) => {
   const categoryPercentages = {};
 
   VALID_STANDARD_CATEGORIES.forEach((targetKey) => {
-    const { obtained, possible } = sumCategory(doc ? doc[targetKey] : null);
+    const totals = sumCategory(doc ? doc[targetKey] : null);
+    const { obtained, possible, count, percentSum } = totals;
     marksObtained += obtained;
     marksPossible += possible;
 
@@ -134,7 +147,8 @@ const computeLabWeightedPercentage = (labroom, doc) => {
     // An activity the teacher never configured and never assessed is ignored.
     if (!hasEntries && !isConfigured) return;
 
-    const catPct = hasEntries ? Number(((obtained / possible) * 100).toFixed(2)) : 0;
+    // Equal weight per evaluation: mean of each evaluation's percentage.
+    const catPct = count > 0 ? Number((percentSum / count).toFixed(2)) : 0;
     categoryPercentages[targetKey] = catPct;
 
     if (hasWeights) {

@@ -40,6 +40,13 @@ const individualMarkSchema = new mongoose.Schema({
   percentage: { type: Number, default: 0 },
   file: { type: cloudinaryFileSchema, default: () => ({}) },
   assignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null },
+  // Attribution is stored as both id and name so the marksheet can show "added
+  // by" / "last updated by" without an extra populate round-trip. The name is a
+  // snapshot; the id remains the source of truth.
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  createdByName: { type: String, default: '' },
+  lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  lastUpdatedByName: { type: String, default: '' },
 }, { _id: true });
 
 const customActivityItemSchema = new mongoose.Schema({
@@ -53,6 +60,10 @@ const customActivityItemSchema = new mongoose.Schema({
   vivaAdjustedMarks: { type: Number, default: null },
   percentage: { type: Number, default: 0 },
   file: { type: cloudinaryFileSchema, default: () => ({}) },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  createdByName: { type: String, default: '' },
+  lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  lastUpdatedByName: { type: String, default: '' },
 }, { _id: true });
 
 const customCategorySchema = new mongoose.Schema({
@@ -71,6 +82,10 @@ const singleMarkSchema = new mongoose.Schema({
   vivaAdjustedMarks: { type: Number, default: null },
   percentage: { type: Number, default: 0 },
   file: { type: cloudinaryFileSchema, default: () => ({}) },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  createdByName: { type: String, default: '' },
+  lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  lastUpdatedByName: { type: String, default: '' },
 }, { _id: false });
 
 const markSchema = new mongoose.Schema(
@@ -114,6 +129,14 @@ const markSchema = new mongoose.Schema(
     // transcript or CGPA calculation never has to re-derive it from a percentage.
     gradePoint: { type: Number, default: 0, min: 0, max: 4 },
     isFailing: { type: Boolean, default: false },
+
+    // Whole-sheet attribution, mirroring the per-result fields. Used for the
+    // "last updated by" line and to route recheck requests when an individual
+    // result has no recorded author (marks entered before this feature).
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    createdByName: { type: String, default: '' },
+    lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    lastUpdatedByName: { type: String, default: '' },
   },
   { timestamps: true, strict: true }
 );

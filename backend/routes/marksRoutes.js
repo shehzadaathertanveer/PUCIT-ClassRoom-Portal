@@ -52,4 +52,7 @@ router.delete('/delete-evaluation', restrictToClassStaff, markController.deleteE
 router.get('/bypass-limits/:classroomId', restrictToClassStaff, markController.getBypassLimits);
 router.put('/bypass-limits/:classroomId', restrictTo('TEACHER', 'ADMIN'), markController.updateBypassLimits);
 
+// Bypass N lowest/absent evaluations for the whole class in one action.
+router.post('/auto-bypass/:classroomId', restrictTo('TEACHER', 'ADMIN'), markController.autoBypassCategory);
+
 module.exports = router;

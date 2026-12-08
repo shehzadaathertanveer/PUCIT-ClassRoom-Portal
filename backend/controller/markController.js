@@ -155,6 +155,25 @@ const getClassroomCategoryItems = (markDoc, targetCategory) => {
   return customCat && Array.isArray(customCat.items) ? customCat.items : [];
 };
 
+// The room-side definitions for a category (titles, totals, viva flags). Used by
+// auto-bypass to know how many evaluations the class actually has, including
+// teacher-defined custom categories that live under classroom.customActivities.
+const getRoomCategoryItems = (room, targetCategory, rawCategory = '') => {
+  if (!room) return [];
+  if (SINGLE_ENTRY_KEYS.includes(targetCategory)) {
+    return room[targetCategory] && room[targetCategory].title ? [room[targetCategory]] : [];
+  }
+  if (Array.isArray(room[targetCategory])) return room[targetCategory];
+
+  const wanted = String(targetCategory || '').trim().toLowerCase();
+  const raw = String(rawCategory || '').trim().toLowerCase();
+  const customCat = (room.customActivities || []).find((c) => {
+    const name = String(c && c.categoryName ? c.categoryName : '').trim().toLowerCase();
+    return name === wanted || name === raw || getNormalizedTargetKey(name) === targetCategory;
+  });
+  return customCat && Array.isArray(customCat.items) ? customCat.items : [];
+};
+
 // How many graded activities a category holds. mids/finals/finalProject are single
 // objects; everything else is an array. Used to clamp bypass limits so a student
 // can never bypass every activity in a category.
@@ -660,6 +679,7 @@ let sumGradePoints = 0, gradePointCount = 0;
     let sumObtained = 0;
     let sumTotal = 0;
     let gradedStudents = 0;
+    let sumCategoryPct = 0;
     const gradedStudentIds = new Set();
 
     activeStudents.forEach(st => {
@@ -669,6 +689,8 @@ let sumGradePoints = 0, gradePointCount = 0;
       let catObtained = 0;
       let catTotal = 0;
       let catGraded = false;
+      let catPctSum = 0;
+      let catEvalCount = 0;
 
       if (isExam) {
         const exam = doc[catKey];
@@ -676,6 +698,8 @@ let sumGradePoints = 0, gradePointCount = 0;
           catObtained = exam.isAbsent ? 0 : effectiveMarks(exam);
           catTotal = Number(exam.totalMarks) || 0;
           catGraded = true;
+          catEvalCount = 1;
+          catPctSum = (catObtained / catTotal) * 100;
         }
       } else if (Array.isArray(doc[catKey])) {
         doc[catKey].forEach(item => {
@@ -685,11 +709,15 @@ let sumGradePoints = 0, gradePointCount = 0;
           // their earned marks made the class average for a category look lower
           // the more students a teacher bypassed.
           if (item.isBypassed) return;
-          catTotal += Number(item.totalMarks) || 0;
+          const itemTotal = Number(item.totalMarks) || 0;
+          const itemObtained = item.isAbsent ? 0 : effectiveMarks(item);
+          catTotal += itemTotal;
+          catPctSum += itemTotal > 0 ? (itemObtained / itemTotal) * 100 : 0;
+          catEvalCount += 1;
           if (!item.isAbsent && item.obtainedMarks !== undefined && item.obtainedMarks !== null && !isNaN(item.obtainedMarks)) {
             // effectiveMarks so a viva-gated category's class average reflects
             // the multiplied scores the grades were actually built from.
-            catObtained += effectiveMarks(item);
+            catObtained += itemObtained;
             catGraded = true;
           } else if (item.isAbsent) {
             catGraded = true;
@@ -702,13 +730,15 @@ let sumGradePoints = 0, gradePointCount = 0;
         gradedStudentIds.add(st._id.toString());
         sumObtained += catObtained;
         sumTotal += catTotal;
+        // Equal weight per evaluation, matching the grade maths.
+        sumCategoryPct += catEvalCount > 0 ? catPctSum / catEvalCount : 0;
       }
     });
 
     return {
       category: catKey,
       label: labelOverride || CATEGORY_LABELS[catKey] || (catKey.charAt(0).toUpperCase() + catKey.slice(1)),
-      averagePercentage: sumTotal > 0 ? Number(((sumObtained / sumTotal) * 100).toFixed(2)) : 0,
+      averagePercentage: gradedStudents > 0 ? Number((sumCategoryPct / gradedStudents).toFixed(2)) : 0,
       totalObtained: Number(sumObtained.toFixed(2)),
       totalPossible: Number(sumTotal.toFixed(2)),
       gradedCount: gradedStudents,
@@ -757,6 +787,7 @@ let sumGradePoints = 0, gradePointCount = 0;
     let sumObtained = 0;
     let sumTotal = 0;
     let gradedStudents = 0;
+    let sumCategoryPct = 0;
 
     activeStudents.forEach(st => {
       const doc = markMap.get(st._id.toString());
@@ -765,15 +796,21 @@ let sumGradePoints = 0, gradePointCount = 0;
       let catObtained = 0;
       let catTotal = 0;
       let catGraded = false;
+      let catPctSum = 0;
+      let catEvalCount = 0;
 
       (doc.customActivities || []).forEach(ca => {
         if (!ca || !ca.categoryName || ca.categoryName.trim().toLowerCase() !== key) return;
         (ca.items || []).forEach(item => {
           if (!item || !item.title) return;
           if (item.isBypassed) return;
-          catTotal += Number(item.totalMarks) || 0;
+          const itemTotal = Number(item.totalMarks) || 0;
+          const itemObtained = item.isAbsent ? 0 : effectiveMarks(item);
+          catTotal += itemTotal;
+          catPctSum += itemTotal > 0 ? (itemObtained / itemTotal) * 100 : 0;
+          catEvalCount += 1;
           if (!item.isAbsent && item.obtainedMarks !== undefined && item.obtainedMarks !== null && !isNaN(item.obtainedMarks)) {
-            catObtained += effectiveMarks(item);
+            catObtained += itemObtained;
             catGraded = true;
           } else if (item.isAbsent) {
             catGraded = true;
@@ -785,6 +822,8 @@ let sumGradePoints = 0, gradePointCount = 0;
         gradedStudents++;
         sumObtained += catObtained;
         sumTotal += catTotal;
+        // Equal weight per evaluation, matching the grade maths.
+        sumCategoryPct += catEvalCount > 0 ? catPctSum / catEvalCount : 0;
       }
     });
 
@@ -793,7 +832,7 @@ let sumGradePoints = 0, gradePointCount = 0;
     categoryMetrics.push({
       category: key,
       label: definedCat ? definedCat.categoryName : (key.charAt(0).toUpperCase() + key.slice(1)),
-      averagePercentage: sumTotal > 0 ? Number(((sumObtained / sumTotal) * 100).toFixed(2)) : 0,
+      averagePercentage: gradedStudents > 0 ? Number((sumCategoryPct / gradedStudents).toFixed(2)) : 0,
       totalObtained: Number(sumObtained.toFixed(2)),
       totalPossible: Number(sumTotal.toFixed(2)),
       gradedCount: gradedStudents,
@@ -1460,13 +1499,20 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         classParticipation: [],
         vivas: [],
         specialMarks: [],
-        customActivities: []
+        customActivities: [],
+        createdBy: req.user._id,
+        createdByName: req.user.name || '',
       });
     }
+    // Every write path stamps the sheet, and the per-result fields below record
+    // which member of staff touched that specific result.
+    markDoc.lastUpdatedBy = req.user._id;
+    markDoc.lastUpdatedByName = req.user.name || '';
 
     // `vivaAdjustedMarks` is left to the schema's pre-save hook rather than set
     // here, so there is exactly one place that turns (score, viva) into marks.
     if (['mids', 'finals', 'finalProject'].includes(resolvedCategory)) {
+      const prevExam = markDoc[resolvedCategory];
       markDoc[resolvedCategory] = {
         title: cleanTitle,
         totalMarks: parsedTotal,
@@ -1475,7 +1521,11 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         isBypassed: bypassFlag,
         hasViva: vivaEnabled,
         vivaMarks: parsedViva,
-        file: file || markDoc[resolvedCategory]?.file || { url: '', public_id: '', fileType: '', fileName: '' }
+        file: file || prevExam?.file || { url: '', public_id: '', fileType: '', fileName: '' },
+        createdBy: prevExam?.createdBy || req.user._id,
+        createdByName: prevExam?.createdByName || req.user.name || '',
+        lastUpdatedBy: req.user._id,
+        lastUpdatedByName: req.user.name || '',
       };
     } else if (isStandard) {
       if (!Array.isArray(markDoc[resolvedCategory])) markDoc[resolvedCategory] = [];
@@ -1489,15 +1539,27 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         if (existingIdx > -1) markDoc[resolvedCategory][existingIdx].title = cleanTitle;
       }
       if (existingIdx > -1) {
-        markDoc[resolvedCategory][existingIdx].totalMarks = parsedTotal;
-        markDoc[resolvedCategory][existingIdx].obtainedMarks = parsedObtained;
-        markDoc[resolvedCategory][existingIdx].isAbsent = absentFlag;
-        markDoc[resolvedCategory][existingIdx].isBypassed = bypassFlag;
-        markDoc[resolvedCategory][existingIdx].hasViva = vivaEnabled;
-        markDoc[resolvedCategory][existingIdx].vivaMarks = parsedViva;
-        if (file) markDoc[resolvedCategory][existingIdx].file = file;
+        const existingItem = markDoc[resolvedCategory][existingIdx];
+        existingItem.totalMarks = parsedTotal;
+        existingItem.obtainedMarks = parsedObtained;
+        existingItem.isAbsent = absentFlag;
+        existingItem.isBypassed = bypassFlag;
+        existingItem.hasViva = vivaEnabled;
+        existingItem.vivaMarks = parsedViva;
+        if (file) existingItem.file = file;
+        if (!existingItem.createdBy) {
+          existingItem.createdBy = req.user._id;
+          existingItem.createdByName = req.user.name || '';
+        }
+        existingItem.lastUpdatedBy = req.user._id;
+        existingItem.lastUpdatedByName = req.user.name || '';
       } else {
-        const newItem = { title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained, isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva };
+        const newItem = {
+          title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained,
+          isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva,
+          createdBy: req.user._id, createdByName: req.user.name || '',
+          lastUpdatedBy: req.user._id, lastUpdatedByName: req.user.name || '',
+        };
         if (file) newItem.file = file;
         markDoc[resolvedCategory].push(newItem);
       }
@@ -1510,7 +1572,13 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
       if (!customCat) {
         markDoc.customActivities.push({
           categoryName: cleanCategory,
-          items: [{ title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained, isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva, file: file || { url: '' } }]
+          items: [{
+            title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained,
+            isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva,
+            file: file || { url: '' },
+            createdBy: req.user._id, createdByName: req.user.name || '',
+            lastUpdatedBy: req.user._id, lastUpdatedByName: req.user.name || '',
+          }]
         });
       } else {
         if (!Array.isArray(customCat.items)) customCat.items = [];
@@ -1520,15 +1588,28 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
           if (existingItemIdx > -1) customCat.items[existingItemIdx].title = cleanTitle;
         }
         if (existingItemIdx > -1) {
-          customCat.items[existingItemIdx].totalMarks = parsedTotal;
-          customCat.items[existingItemIdx].obtainedMarks = parsedObtained;
-          customCat.items[existingItemIdx].isAbsent = absentFlag;
-          customCat.items[existingItemIdx].isBypassed = bypassFlag;
-          customCat.items[existingItemIdx].hasViva = vivaEnabled;
-          customCat.items[existingItemIdx].vivaMarks = parsedViva;
-          if (file) customCat.items[existingItemIdx].file = file;
+          const existingItem = customCat.items[existingItemIdx];
+          existingItem.totalMarks = parsedTotal;
+          existingItem.obtainedMarks = parsedObtained;
+          existingItem.isAbsent = absentFlag;
+          existingItem.isBypassed = bypassFlag;
+          existingItem.hasViva = vivaEnabled;
+          existingItem.vivaMarks = parsedViva;
+          if (file) existingItem.file = file;
+          if (!existingItem.createdBy) {
+            existingItem.createdBy = req.user._id;
+            existingItem.createdByName = req.user.name || '';
+          }
+          existingItem.lastUpdatedBy = req.user._id;
+          existingItem.lastUpdatedByName = req.user.name || '';
         } else {
-          customCat.items.push({ title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained, isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva, file: file || { url: '' } });
+          customCat.items.push({
+            title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained,
+            isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva,
+            file: file || { url: '' },
+            createdBy: req.user._id, createdByName: req.user.name || '',
+            lastUpdatedBy: req.user._id, lastUpdatedByName: req.user.name || '',
+          });
         }
       }
     }
@@ -1710,9 +1791,13 @@ exports.updateSingleStudentMark = catchAsync(async (req, res, next) => {
       classParticipation: [],
       vivas: [],
       specialMarks: [],
-      customActivities: []
+      customActivities: [],
+      createdBy: req.user._id,
+      createdByName: req.user.name || '',
     });
   }
+  markDoc.lastUpdatedBy = req.user._id;
+  markDoc.lastUpdatedByName = req.user.name || '';
 
   const fileData = parseCloudinaryFile(req.body);
 
@@ -1786,7 +1871,11 @@ exports.updateSingleStudentMark = catchAsync(async (req, res, next) => {
       isBypassed: bypassFlag,
       hasViva: examViva.hasViva,
       vivaMarks: examViva.vivaMarks,
-      file: fileData || markDoc[resolvedCategory]?.file || { url: '', public_id: '', fileType: '', fileName: '' }
+      file: fileData || markDoc[resolvedCategory]?.file || { url: '', public_id: '', fileType: '', fileName: '' },
+      createdBy: prevExam?.createdBy || req.user._id,
+      createdByName: prevExam?.createdByName || req.user.name || '',
+      lastUpdatedBy: req.user._id,
+      lastUpdatedByName: req.user.name || '',
     };
   } else if (isStandard) {
     if (!itemTitle) return next(new AppError('Item title is required!', 400));
@@ -1832,6 +1921,12 @@ exports.updateSingleStudentMark = catchAsync(async (req, res, next) => {
       markDoc[resolvedCategory][itemIdx].hasViva = itemViva.hasViva;
       markDoc[resolvedCategory][itemIdx].vivaMarks = itemViva.vivaMarks;
       if (fileData) markDoc[resolvedCategory][itemIdx].file = fileData;
+      if (!markDoc[resolvedCategory][itemIdx].createdBy) {
+        markDoc[resolvedCategory][itemIdx].createdBy = req.user._id;
+        markDoc[resolvedCategory][itemIdx].createdByName = req.user.name || '';
+      }
+      markDoc[resolvedCategory][itemIdx].lastUpdatedBy = req.user._id;
+      markDoc[resolvedCategory][itemIdx].lastUpdatedByName = req.user.name || '';
     } else {
       markDoc[resolvedCategory].push({
         title: itemTitle.trim(),
@@ -1841,7 +1936,11 @@ exports.updateSingleStudentMark = catchAsync(async (req, res, next) => {
         isBypassed: bypassFlag,
         hasViva: itemViva.hasViva,
         vivaMarks: itemViva.vivaMarks,
-        file: fileData || { url: '', public_id: '', fileType: '', fileName: '' }
+        file: fileData || { url: '', public_id: '', fileType: '', fileName: '' },
+        createdBy: req.user._id,
+        createdByName: req.user.name || '',
+        lastUpdatedBy: req.user._id,
+        lastUpdatedByName: req.user.name || '',
       });
     }
   } else {
@@ -1878,7 +1977,11 @@ exports.updateSingleStudentMark = catchAsync(async (req, res, next) => {
           isBypassed: bypassNew,
           hasViva: newCustomViva.hasViva,
           vivaMarks: newCustomViva.vivaMarks,
-          file: fileData || { url: '' }
+          file: fileData || { url: '' },
+          createdBy: req.user._id,
+          createdByName: req.user.name || '',
+          lastUpdatedBy: req.user._id,
+          lastUpdatedByName: req.user.name || '',
         }]
       });
     } else {
@@ -1915,6 +2018,12 @@ exports.updateSingleStudentMark = catchAsync(async (req, res, next) => {
         customCat.items[itemIdx].hasViva = customViva.hasViva;
         customCat.items[itemIdx].vivaMarks = customViva.vivaMarks;
         if (fileData) customCat.items[itemIdx].file = fileData;
+        if (!customCat.items[itemIdx].createdBy) {
+          customCat.items[itemIdx].createdBy = req.user._id;
+          customCat.items[itemIdx].createdByName = req.user.name || '';
+        }
+        customCat.items[itemIdx].lastUpdatedBy = req.user._id;
+        customCat.items[itemIdx].lastUpdatedByName = req.user.name || '';
       } else {
         customCat.items.push({
           title: itemTitle.trim(),
@@ -1924,7 +2033,11 @@ exports.updateSingleStudentMark = catchAsync(async (req, res, next) => {
           isBypassed: bypassFlag,
           hasViva: customViva.hasViva,
           vivaMarks: customViva.vivaMarks,
-          file: fileData || { url: '' }
+          file: fileData || { url: '' },
+          createdBy: req.user._id,
+          createdByName: req.user.name || '',
+          lastUpdatedBy: req.user._id,
+          lastUpdatedByName: req.user.name || '',
         });
       }
     }
@@ -2115,6 +2228,117 @@ const toPlainBypassLimits = (limits) => {
   }
   return { ...limits };
 };
+
+/**
+ * AUTO-BYPASS ONE CATEGORY
+ *
+ * Bypasses N evaluations for every student in the category. N is the TOTAL
+ * number of bypassed evaluations each student should end up with, not an
+ * additional count, so re-running it is idempotent. Existing bypasses are kept;
+ * only the shortfall is filled in.
+ *
+ * Priority per student: absent evaluations first (they are already a 0 and the
+ * least informative to keep), then the lowest-scoring remaining evaluations.
+ * At least one real evaluation is always left un-bypassed - removing every grade
+ * from a category would make the student's percentage meaningless.
+ *
+ * Marks are never deleted. Only `isBypassed` is flipped, so the row and the
+ * teacher's original number stay visible on the sheet.
+ */
+exports.autoBypassCategory = catchAsync(async (req, res, next) => {
+  const { classroomId } = req.params;
+  const rawCategory = String(req.body.category || '').trim();
+  const cleanCategory = rawCategory.toLowerCase();
+  const resolvedCategory = CATEGORY_MAP[cleanCategory] || getNormalizedTargetKey(cleanCategory);
+
+  if (!rawCategory) return next(new AppError('A category is required.', 400));
+  if (SINGLE_ENTRY_KEYS.includes(resolvedCategory)) {
+    return next(new AppError('Auto-bypass only works on categories with multiple evaluations. A single exam cannot be bypassed this way.', 400));
+  }
+
+  const requested = Math.floor(Number(req.body.count));
+  if (!Number.isFinite(requested) || requested < 1) {
+    return next(new AppError('Choose how many evaluations to bypass (a whole number of 1 or more).', 400));
+  }
+
+  const classroom = await Classroom.findById(classroomId);
+  if (!classroom) return next(new AppError('Classroom not found!', 404));
+
+  const roomItems = getRoomCategoryItems(classroom, resolvedCategory, rawCategory);
+  if (roomItems.length < 2) {
+    return next(new AppError('This category needs at least two evaluations before one can be bypassed.', 400));
+  }
+
+  // Never bypass the last real evaluation in a category.
+  const target = Math.min(requested, roomItems.length - 1);
+  const displayLabel =
+    (classroom.customActivities || []).find((c) => String(c.categoryName || '').trim().toLowerCase() === cleanCategory)?.categoryName ||
+    resolvedCategory;
+
+  const docs = await Mark.find({ classroom: classroomId });
+  let studentsTouched = 0;
+  let rowsTouched = 0;
+
+  for (const doc of docs) {
+    const items = getClassroomCategoryItems(doc, resolvedCategory);
+    if (items.length < 2) continue;
+
+    const perStudentTarget = Math.min(target, items.length - 1);
+    let bypassed = items.filter((item) => item && item.isBypassed).length;
+    if (bypassed >= perStudentTarget) continue;
+
+    const candidates = items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item && !item.isBypassed)
+      .sort((a, b) => {
+        // Absent first, then lowest percentage, then sheet order for stability.
+        const aAbsent = a.item.isAbsent ? 0 : 1;
+        const bAbsent = b.item.isAbsent ? 0 : 1;
+        if (aAbsent !== bAbsent) return aAbsent - bAbsent;
+
+        const aTotal = Number(a.item.totalMarks) || 0;
+        const bTotal = Number(b.item.totalMarks) || 0;
+        const aPct = aTotal > 0 ? (a.item.isAbsent ? 0 : effectiveMarks(a.item)) / aTotal : 0;
+        const bPct = bTotal > 0 ? (b.item.isAbsent ? 0 : effectiveMarks(b.item)) / bTotal : 0;
+        if (aPct !== bPct) return aPct - bPct;
+        return a.index - b.index;
+      });
+
+    let added = 0;
+    for (const candidate of candidates) {
+      if (bypassed >= perStudentTarget) break;
+      candidate.item.isBypassed = true;
+      candidate.item.lastUpdatedBy = req.user._id;
+      candidate.item.lastUpdatedByName = req.user.name || '';
+      bypassed += 1;
+      added += 1;
+    }
+
+    if (added === 0) continue;
+
+    doc.lastUpdatedBy = req.user._id;
+    doc.lastUpdatedByName = req.user.name || '';
+    await doc.save();
+    studentsTouched += 1;
+    rowsTouched += added;
+  }
+
+  res.status(200).json({
+    status: 'success',
+    message: studentsTouched > 0
+      ? `Auto-bypassed up to ${target} ${displayLabel} evaluation(s) for ${studentsTouched} student(s).`
+      : `No changes were needed - every student already had ${target} bypassed evaluation(s) in ${displayLabel}.`,
+    data: {
+      category: resolvedCategory,
+      label: displayLabel,
+      requested,
+      target,
+      totalEvaluations: roomItems.length,
+      studentsTouched,
+      rowsTouched,
+    }
+  });
+});
 
 exports.getBypassLimits = catchAsync(async (req, res, next) => {
   const { classroomId } = req.params;

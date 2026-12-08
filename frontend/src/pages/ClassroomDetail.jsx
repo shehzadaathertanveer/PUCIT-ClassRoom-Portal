@@ -118,6 +118,34 @@ const ClassroomDetail = () => {
   const [complaintUnreadCount, setComplaintUnreadCount] = useState(0);
   const [deletingComplaintId, setDeletingComplaintId] = useState('');
 
+  // Clickable pending-grades panel
+  const [isPendingModalOpen, setIsPendingModalOpen] = useState(false);
+  const [pendingActivitiesList, setPendingActivitiesList] = useState([]);
+  const [loadingPendingActivities, setLoadingPendingActivities] = useState(false);
+
+  // Student recheck request + staff recheck inbox
+  const [isRecheckModalOpen, setIsRecheckModalOpen] = useState(false);
+  const [recheckTarget, setRecheckTarget] = useState(null);
+  const [recheckTitle, setRecheckTitle] = useState('');
+  const [recheckDescription, setRecheckDescription] = useState('');
+  const [recheckAgreed, setRecheckAgreed] = useState(false);
+  const [submittingRecheck, setSubmittingRecheck] = useState(false);
+  const [isRecheckListOpen, setIsRecheckListOpen] = useState(false);
+  const [recheckList, setRecheckList] = useState([]);
+  const [recheckUnreadCount, setRecheckUnreadCount] = useState(0);
+  const [recheckPenalty, setRecheckPenalty] = useState(3);
+  const [recheckPenaltyDraft, setRecheckPenaltyDraft] = useState(3);
+  const [loadingRechecks, setLoadingRechecks] = useState(false);
+  const [recheckDrafts, setRecheckDrafts] = useState({});
+  const [resolvingRecheckId, setResolvingRecheckId] = useState('');
+  const [savingPenalty, setSavingPenalty] = useState(false);
+
+  // Auto-bypass helper
+  const [isAutoBypassModalOpen, setIsAutoBypassModalOpen] = useState(false);
+  const [autoBypassCategory, setAutoBypassCategory] = useState('');
+  const [autoBypassCount, setAutoBypassCount] = useState(1);
+  const [runningAutoBypass, setRunningAutoBypass] = useState(false);
+
   // Create student result / graded item sheet modal state
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
@@ -338,28 +366,25 @@ const ClassroomDetail = () => {
     }
   };
 
-  const fetchComplaints = async () => {
+  const fetchComplaints = async ({ peek = false } = {}) => {
     try {
-      setLoadingComplaints(true);
-      const res = await API.get(`/classrooms/${classroomId}/complaints`);
-      setComplaintsList(res.data?.data?.complaints || res.data?.complaints || []);
+      if (!peek) setLoadingComplaints(true);
+      const res = await API.get(`/classrooms/${classroomId}/complaints${peek ? '?peek=1' : ''}`);
       // The backend returns this viewer's own unread count, so the badge is
       // per-staff-member rather than one shared flag for the whole room.
-      setComplaintUnreadCount(res.data?.data?.unreadCount || 0);
+      const unread = res.data?.data?.unreadCount || 0;
+      if (peek) {
+        setComplaintUnreadCount(unread);
+        return;
+      }
+      setComplaintsList(res.data?.data?.complaints || res.data?.complaints || []);
+      // GET without peek already marked the list seen server-side. Reset the
+      // badge but keep the per-item `read` flags so this view can show NEW.
+      setComplaintUnreadCount(0);
     } catch {
       console.warn('Failed to fetch complaints');
     } finally {
-      setLoadingComplaints(false);
-    }
-  };
-
-  const markComplaintsRead = async (complaintIds) => {
-    try {
-      await API.patch(`/classrooms/${classroomId}/complaints/read`, { complaintIds });
-      setComplaintUnreadCount(0);
-      setComplaintsList((prev) => prev.map((c) => ({ ...c, read: true })));
-    } catch {
-      // A failed badge clear is cosmetic; do not interrupt the teacher.
+      if (!peek) setLoadingComplaints(false);
     }
   };
 
@@ -381,6 +406,142 @@ const ClassroomDetail = () => {
       showToast(err.response?.data?.message || 'Failed to delete submission.', 'error');
     } finally {
       setDeletingComplaintId('');
+    }
+  };
+
+  const fetchPendingActivities = async () => {
+    try {
+      setLoadingPendingActivities(true);
+      const res = await API.get(`/marks/pending-activities/${classroomId}`);
+      setPendingActivitiesList(res.data?.data?.pendingActivities || []);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not load pending grades.', 'error');
+    } finally {
+      setLoadingPendingActivities(false);
+    }
+  };
+
+  const openPendingGrades = () => {
+    setIsPendingModalOpen(true);
+    fetchPendingActivities();
+  };
+
+  const fetchRechecks = async ({ peek = false } = {}) => {
+    try {
+      if (!peek) setLoadingRechecks(true);
+      const res = await API.get(`/classrooms/${classroomId}/recheck${peek ? '?peek=1' : ''}`);
+      const data = res.data?.data || {};
+      if (peek) {
+        setRecheckUnreadCount(data.unreadCount || 0);
+        return data;
+      }
+      setRecheckList(data.requests || []);
+      // GET without peek marks the list seen server-side; keep the badge at 0
+      // but preserve the per-item `read` flags so this first view can label NEW.
+      setRecheckUnreadCount(0);
+      setRecheckPenalty(Number(data.penalty ?? 3));
+      setRecheckPenaltyDraft(Number(data.penalty ?? 3));
+      return data;
+    } catch (err) {
+      if (!peek) showToast(err.response?.data?.message || 'Could not load recheck requests.', 'error');
+      return null;
+    } finally {
+      if (!peek) setLoadingRechecks(false);
+    }
+  };
+
+  const openRecheckInbox = () => {
+    setIsRecheckListOpen(true);
+    fetchRechecks();
+  };
+
+  const submitRecheck = async (e) => {
+    e.preventDefault();
+    if (!recheckTarget) return;
+    if (!recheckAgreed) {
+      showToast('Please read and accept the recheck agreement first.', 'error');
+      return;
+    }
+    try {
+      setSubmittingRecheck(true);
+      await API.post(`/classrooms/${classroomId}/recheck`, {
+        category: recheckTarget.category,
+        categoryLabel: recheckTarget.categoryLabel,
+        itemTitle: recheckTarget.itemTitle,
+        title: recheckTitle.trim(),
+        description: recheckDescription.trim(),
+      });
+      showToast('Recheck request sent to the staff member who graded this result.');
+      setIsRecheckModalOpen(false);
+      setRecheckTarget(null);
+      setRecheckTitle('');
+      setRecheckDescription('');
+      setRecheckAgreed(false);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not send recheck request.', 'error');
+    } finally {
+      setSubmittingRecheck(false);
+    }
+  };
+
+  const saveRecheckPenalty = async () => {
+    try {
+      setSavingPenalty(true);
+      const res = await API.patch(`/classrooms/${classroomId}/recheck/penalty`, { penaltyMarks: Number(recheckPenaltyDraft) });
+      const value = Number(res.data?.data?.penalty ?? recheckPenaltyDraft);
+      setRecheckPenalty(value);
+      showToast(`Recheck penalty set to ${value} mark(s).`);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not update the penalty.', 'error');
+    } finally {
+      setSavingPenalty(false);
+    }
+  };
+
+  const setRecheckDraftField = (id, field, value) => {
+    setRecheckDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] || {}), [field]: value } }));
+  };
+
+  const resolveRecheck = async (request, status) => {
+    const draft = recheckDrafts[request._id] || {};
+    const payload = { status };
+    if (status === 'RESOLVED') {
+      payload.marksIncreased = Number(draft.increase) || 0;
+      payload.marksDecreased = Number(draft.decrease) || 0;
+    }
+    try {
+      setResolvingRecheckId(request._id);
+      const res = await API.patch(`/classrooms/${classroomId}/recheck/${request._id}/status`, payload);
+      showToast(res.data?.message || 'Recheck updated.');
+      await fetchRechecks();
+      // Refresh the page-level analytics/student view so corrected marks show.
+      window.setTimeout(() => window.location.reload(), 400);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not resolve recheck.', 'error');
+    } finally {
+      setResolvingRecheckId('');
+    }
+  };
+
+  const runAutoBypass = async (e) => {
+    e.preventDefault();
+    if (!autoBypassCategory) {
+      showToast('Choose a category first.', 'error');
+      return;
+    }
+    try {
+      setRunningAutoBypass(true);
+      const res = await API.post(`/marks/auto-bypass/${classroomId}`, {
+        category: autoBypassCategory,
+        count: Number(autoBypassCount),
+      });
+      showToast(res.data?.message || 'Auto-bypass complete.');
+      setIsAutoBypassModalOpen(false);
+      window.setTimeout(() => window.location.reload(), 500);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Auto-bypass failed.', 'error');
+    } finally {
+      setRunningAutoBypass(false);
     }
   };
 
@@ -433,6 +594,13 @@ const ClassroomDetail = () => {
 
   const isStaffOrAdmin = isAdmin || isGlobalTeacher || isClassTeacher || isAssignedTa;
   const isTeacherOrAdmin = isAdmin || isGlobalTeacher || isClassTeacher;
+
+  useEffect(() => {
+    if (isStaffOrAdmin && classroomId) {
+      fetchRechecks({ peek: true });
+      fetchComplaints({ peek: true });
+    }
+  }, [classroomId, isStaffOrAdmin]);
 
   const handleTabletClick = async (item, targetKey, category, filterUngraded = false) => {
     if (isStaffOrAdmin) {
@@ -1168,8 +1336,8 @@ const ClassroomDetail = () => {
   const getExamStats = (targetKey) => getExamMarkStats(classAnalytics?.rankings, targetKey);
   const getCategoryStats = (targetKey) => getCategoryMarkStats(classAnalytics?.rankings, targetKey);
   const getComponentStatsFor = (field) => getComponentStats(classAnalytics?.rankings, field);
-  const fmtRange = (s) => `${s.min.marks} / ${s.average.marks} / ${s.max.marks}`;
-  const fmtPctRange = (s) => `${s.min.pct}% / ${s.average.pct}% / ${s.max.pct}%`;
+  const fmtRange = (s) => `Min ${s.min.marks} · Avg ${s.average.marks} · Max ${s.max.marks}`;
+  const fmtPctRange = (s) => `Min ${s.min.pct}% · Avg ${s.average.pct}% · Max ${s.max.pct}%`;
 
   const getItemGradedCount = (targetKey, itemTitle, _categoryName) => {
     const rankings = classAnalytics?.rankings || [];
@@ -1205,9 +1373,13 @@ const ClassroomDetail = () => {
   };
 
   const calculateCategoryMarksSummary = (catName) => {
-    if (!studentMark) return { obtained: 0, total: 0 };
+    if (!studentMark) return { obtained: 0, total: 0, percent: 0 };
     let obtained = 0;
     let total = 0;
+    // Equal weight per evaluation: the category percentage is the mean of each
+    // evaluation's percentage, matching computeSessionalBreakdown on the server.
+    let percentSum = 0;
+    let evaluationCount = 0;
 
     const targetKey = getCategoryTargetKey(catName);
 
@@ -1218,8 +1390,12 @@ const ClassroomDetail = () => {
       if (!item || item.isBypassed) return;
       // VIVA-ADJUSTED, matching computeSessionalBreakdown. Summing raw marks here
       // would make this summary disagree with the student's stored grade.
-      if (!item.isAbsent) obtained += effectiveMarks(item);
-      total += Number(item.totalMarks || 0);
+      const itemTotal = Number(item.totalMarks || 0);
+      const itemObtained = item.isAbsent ? 0 : effectiveMarks(item);
+      if (!item.isAbsent) obtained += itemObtained;
+      total += itemTotal;
+      percentSum += itemTotal > 0 ? (itemObtained / itemTotal) * 100 : 0;
+      evaluationCount += 1;
     };
 
     const entries = studentMark[targetKey];
@@ -1228,7 +1404,11 @@ const ClassroomDetail = () => {
     } else if (entries && typeof entries === 'object') {
       collect(entries);
     }
-    return { obtained, total };
+    return {
+      obtained,
+      total,
+      percent: evaluationCount > 0 ? percentSum / evaluationCount : 0,
+    };
   };
 
   // Percentage for ONE category only, out of 100 - this is what a leaderboard
@@ -1243,14 +1423,18 @@ const ClassroomDetail = () => {
   //    category name, so they need their own lookup.
   const computeCategoryPercentage = (marksDoc, catKey) => {
     if (!marksDoc) return 0;
-    let obt = 0;
-    let tot = 0;
+    // Equal weight per evaluation: mean of each evaluation's percentage, matching
+    // computeSessionalBreakdown and the server-side category grade.
+    let percentSum = 0;
+    let count = 0;
     const collect = (item) => {
       if (!item || item.isBypassed) return;
       // VIVA-ADJUSTED, same as getArrayTotals above, so a category-filtered
       // leaderboard ranks by the marks that actually counted.
-      if (!item.isAbsent) obt += effectiveMarks(item);
-      tot += Number(item.totalMarks || 0);
+      const itemTotal = Number(item.totalMarks || 0);
+      const itemObtained = item.isAbsent ? 0 : effectiveMarks(item);
+      percentSum += itemTotal > 0 ? (itemObtained / itemTotal) * 100 : 0;
+      count += 1;
     };
 
     if (STANDARD_MARK_KEYS.includes(catKey)) {
@@ -1260,7 +1444,7 @@ const ClassroomDetail = () => {
       } else if (items && typeof items === 'object' && items.totalMarks > 0) {
         collect(items);
       }
-      return tot > 0 ? (obt / tot) * 100 : 0;
+      return count > 0 ? percentSum / count : 0;
     }
 
     const customCat = (marksDoc.customActivities || []).find(
@@ -1269,7 +1453,7 @@ const ClassroomDetail = () => {
     if (customCat && Array.isArray(customCat.items)) {
       customCat.items.forEach(collect);
     }
-    return tot > 0 ? (obt / tot) * 100 : 0;
+    return count > 0 ? percentSum / count : 0;
   };
 
   const getStudentAnalyticsData = () => {
@@ -1529,7 +1713,7 @@ const studentBreakdownItems = [
                 type="button"
                 onClick={() => {
                   setIsViewComplaintsModalOpen(true);
-                  fetchComplaints().then(() => markComplaintsRead());
+                  fetchComplaints();
                 }}
                 className="lm-btn-ghost shrink-0 border-amber-500/40 text-amber-200 hover:text-amber-100 relative"
               >
@@ -1540,6 +1724,35 @@ const studentBreakdownItems = [
                     {complaintUnreadCount}
                   </span>
                 )}
+              </button>
+            )}
+            {isStaffOrAdmin && (
+              <button
+                type="button"
+                onClick={openRecheckInbox}
+                className="lm-btn-ghost shrink-0 border-rose-500/40 text-rose-200 hover:text-rose-100 relative"
+              >
+                <ExclamationTriangleIcon className="w-4 h-4" />
+                Recheck Requests
+                {recheckUnreadCount > 0 && (
+                  <span className="lm-badge border-rose-400/40 bg-rose-500/20 text-rose-200 font-mono">
+                    {recheckUnreadCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {isTeacherOrAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoBypassCategory(sessionalActivitiesList[0]?.category || '');
+                  setAutoBypassCount(1);
+                  setIsAutoBypassModalOpen(true);
+                }}
+                className="lm-btn-ghost shrink-0 border-amber-500/40 text-amber-200 hover:text-amber-100"
+              >
+                <ShieldCheckIcon className="w-4 h-4" />
+                Auto-bypass
               </button>
             )}
             <button type="button" onClick={() => setIsMembersModalOpen(true)} className="lm-btn-ghost shrink-0 border-cyan-500/40 text-cyan-300 hover:text-cyan-200">
@@ -1819,7 +2032,7 @@ const studentBreakdownItems = [
                             <span className="text-[10px] sm:text-xs text-slate-400 block uppercase font-bold break-words">{item.label}</span>
                             <div className="flex items-baseline justify-between gap-2 flex-wrap">
                               <span className="font-mono font-black text-orange-200 text-sm sm:text-base">
-                                {summary.total > 0 ? ((summary.obtained / summary.total) * 100).toFixed(2) : '0.00'}%
+                                {summary.percent.toFixed(2)}%
                               </span>
                               <span className="text-[10px] sm:text-xs text-slate-400 font-mono">({summary.obtained}/{summary.total})</span>
                             </div>
@@ -1830,8 +2043,8 @@ const studentBreakdownItems = [
                               </span>
                               <span className="text-[10px] sm:text-xs text-slate-300 font-mono">
                                 {item.marksFromPct
-                                  ? `${marksFromPct(summary.total > 0 ? (summary.obtained / summary.total) * 100 : 0, item.weight)}/${item.weight} marks`
-                                  : `${marksFromPct(summary.total > 0 ? (summary.obtained / summary.total) * 100 : 0, item.weight)}/${item.weight} of 100 marks`}
+                                  ? `${marksFromPct(summary.percent, item.weight)}/${item.weight} marks`
+                                  : `${marksFromPct(summary.percent, item.weight)}/${item.weight} of 100 marks`}
                               </span>
                             </div>
                             {/* Class spread so a student can read their exact
@@ -1859,10 +2072,16 @@ const studentBreakdownItems = [
                       <p className="text-[10px] sm:text-xs text-orange-300 uppercase font-bold">Evaluated Students</p>
                       <p className="text-xl sm:text-2xl lg:text-3xl font-black text-orange-200 font-mono">{classAnalytics?.rankings?.length || 0} / {totalStudentsCount}</p>
                     </div>
-                    <div className="lm-inset p-4 space-y-1 border-rose-400/25 transition-all duration-200 hover:-translate-y-px">
-                      <p className="text-[10px] sm:text-xs text-rose-300 uppercase font-bold">Pending Grades</p>
+                    <button
+                      type="button"
+                      onClick={() => { if (totalPendingCount > 0) openPendingGrades(); }}
+                      disabled={totalPendingCount <= 0}
+                      className={`lm-inset p-4 space-y-1 border-rose-400/25 text-left w-full transition-all duration-200 ${totalPendingCount > 0 ? 'hover:-translate-y-px hover:border-rose-300/50 cursor-pointer' : 'cursor-default'}`}
+                    >
+                      <p className="text-[10px] sm:text-xs text-rose-300 uppercase font-bold tracking-wider">Pending Grades</p>
                       <p className="text-xl sm:text-2xl lg:text-3xl font-black text-rose-300 font-mono">{totalPendingCount}</p>
-                    </div>
+                      {totalPendingCount > 0 && <p className="text-[10px] text-slate-400">Click to view pending activities</p>}
+                    </button>
                   </div>
                   <div className="lm-inset p-4 sm:p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2264,6 +2483,18 @@ const studentBreakdownItems = [
                                       {rawObtained} raw × viva {studentItemScore.vivaMarks}/10
                                     </span>
                                   )}
+                                  {studentItemScore.isBypassed && (
+                                    <span className="block text-[9px] sm:text-[10px] text-amber-300/80 font-normal leading-snug">
+                                      Not counted towards your final result. Your entered marks are preserved.
+                                    </span>
+                                  )}
+                                  {(studentItemScore.createdByName || studentItemScore.lastUpdatedByName) && (
+                                    <span className="block text-[9px] sm:text-[10px] text-slate-500 font-normal leading-snug">
+                                      {studentItemScore.createdByName ? `Added by ${studentItemScore.createdByName}` : ''}
+                                      {studentItemScore.createdByName && studentItemScore.lastUpdatedByName ? ' · ' : ''}
+                                      {studentItemScore.lastUpdatedByName ? `Updated by ${studentItemScore.lastUpdatedByName}` : ''}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="pt-1 border-t border-white/[0.06]">
                                   <span className="text-[10px] sm:text-xs text-slate-400 uppercase block font-bold tracking-wider">Class Min / Avg / Max ({total} marks)</span>
@@ -2323,6 +2554,26 @@ const studentBreakdownItems = [
                                   >
                                     <CameraIcon className="h-3.5 w-3.5" />
                                     View Photo
+                                  </button>
+                                )}
+                                {studentItemScore && !studentItemScore.isAbsent && !studentItemScore.isBypassed && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRecheckTarget({
+                                        category: cat,
+                                        categoryLabel: cat,
+                                        itemTitle: item.title,
+                                      });
+                                      setRecheckTitle('');
+                                      setRecheckDescription('');
+                                      setRecheckAgreed(false);
+                                      setIsRecheckModalOpen(true);
+                                    }}
+                                    className="lm-btn-ghost w-full sm:w-auto !px-3 !py-2 text-[11px] border-rose-300/30 text-rose-200"
+                                  >
+                                    <ExclamationTriangleIcon className="h-3.5 w-3.5" />
+                                    Request Recheck
                                   </button>
                                 )}
                                 {item.assignmentId && (
@@ -3281,7 +3532,10 @@ const studentBreakdownItems = [
               <div className="max-h-[55vh] sm:max-h-[60vh] overflow-y-auto space-y-3 pr-1">
                 {complaintsList.map((c) => (
                   <div key={c._id || `${c.createdAt}-${c.message}`} className="lm-inset p-4 rounded-2xl space-y-1">
-                    <p className="text-xs text-slate-100 leading-relaxed break-words">{c.message}</p>
+                    <p className="text-xs text-slate-100 leading-relaxed break-words">
+                      {!c.read && <span className="lm-badge border-amber-400/40 bg-amber-500/20 text-amber-200 font-mono mr-1.5">NEW</span>}
+                      {c.message}
+                    </p>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[10px] sm:text-xs text-slate-500 font-mono">{c.createdAt ? new Date(c.createdAt).toLocaleDateString() : 'N/A'}</p>
                       {isAdmin && (
@@ -3302,6 +3556,281 @@ const studentBreakdownItems = [
               </div>
             )}
             <button type="button" onClick={() => setIsViewComplaintsModalOpen(false)} className="lm-btn-ghost w-full py-2.5">Close</button>
+          </div>
+        </div>
+      )}
+
+      {/* 10. Pending Grades Drill-down */}
+      {isPendingModalOpen && (
+        <div className="lm-scrim">
+          <div className="lm-modal max-w-lg p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-sm sm:text-base font-extrabold text-rose-200 uppercase break-words">Pending Grades</h3>
+              <button type="button" onClick={() => setIsPendingModalOpen(false)} aria-label="Close" title="Close" className="shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/5 transition-colors cursor-pointer">
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+            {loadingPendingActivities ? (
+              <div className="py-6 space-y-2 text-center">
+                <div className="lm-bar mx-auto"></div>
+                <p className="text-xs text-slate-400">Loading pending activities...</p>
+              </div>
+            ) : pendingActivitiesList.length === 0 ? (
+              <div className="lm-inset p-6 text-center">
+                <CheckIcon className="w-7 h-7 mx-auto text-emerald-400" />
+                <p className="text-center text-xs text-slate-500 italic mt-2">Every configured activity has been graded for all students.</p>
+              </div>
+            ) : (
+              <div className="max-h-[55vh] sm:max-h-[60vh] overflow-y-auto space-y-2.5 pr-1">
+                {pendingActivitiesList.map((act, idx) => {
+                  const targetKey = resolveMarkCategory(act.category).key;
+                  return (
+                    <div key={`${act.category}-${act.title}-${idx}`} className="lm-inset p-3.5 rounded-2xl space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-100 break-words">{act.title}</p>
+                          <p className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{act.category}</p>
+                        </div>
+                        <span className="lm-badge border-rose-400/30 bg-rose-500/10 text-rose-200 font-mono shrink-0">{act.remainingCount} left</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-slate-500 font-mono">{act.gradedCount} / {act.totalStudents} graded</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsPendingModalOpen(false);
+                            navigate(`/classroom/${classroomId}/sheet/${targetKey}/${encodeURIComponent(act.title)}`, {
+                              state: { category: act.category, filterUngraded: true, filterUnassigned: true },
+                            });
+                          }}
+                          className="lm-btn-ghost !px-3 !py-1.5 text-[11px] border-amber-300/30 text-amber-200"
+                        >
+                          <ArrowRightIcon className="h-3.5 w-3.5" />
+                          Grade Now
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <button type="button" onClick={() => setIsPendingModalOpen(false)} className="lm-btn-ghost w-full py-2.5">Close</button>
+          </div>
+        </div>
+      )}
+
+      {/* 11. Student Recheck Request Modal */}
+      {isRecheckModalOpen && recheckTarget && (
+        <div className="lm-scrim">
+          <div className="lm-modal max-w-md p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-sm sm:text-base font-extrabold text-rose-200 uppercase break-words">Request a Recheck</h3>
+              <button type="button" onClick={() => setIsRecheckModalOpen(false)} aria-label="Close" title="Close" className="shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/5 transition-colors cursor-pointer">
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="lm-inset p-3 rounded-xl space-y-1">
+              <p className="text-xs font-bold text-slate-100 break-words">{recheckTarget.itemTitle}</p>
+              <p className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{recheckTarget.categoryLabel} activity</p>
+            </div>
+            <form onSubmit={submitRecheck} className="space-y-3">
+              <input
+                type="text"
+                required
+                placeholder="Short subject (e.g. Wrong total)"
+                value={recheckTitle}
+                onChange={(e) => setRecheckTitle(e.target.value)}
+                className="lm-field text-sm"
+              />
+              <textarea
+                rows="3"
+                required
+                placeholder="Explain clearly what you believe was marked incorrectly..."
+                value={recheckDescription}
+                onChange={(e) => setRecheckDescription(e.target.value)}
+                className="lm-field resize-none text-sm"
+              />
+              <label className="lm-inset flex items-start gap-2 p-3 rounded-xl cursor-pointer">
+                <input type="checkbox" checked={recheckAgreed} onChange={(e) => setRecheckAgreed(e.target.checked)} className="mt-0.5 accent-rose-400" />
+                <span className="text-[11px] text-slate-300 leading-snug">
+                  I understand this request is reviewed by the staff who graded me. If it is a false alarm, {recheckPenalty} mark(s) may be deducted from this activity.
+                </span>
+              </label>
+              <button type="submit" disabled={submittingRecheck || !recheckAgreed} className="lm-btn w-full py-3">
+                {submittingRecheck ? 'Sending...' : 'Submit Recheck Request'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 12. Staff Recheck Inbox */}
+      {isRecheckListOpen && (
+        <div className="lm-scrim">
+          <div className="lm-modal max-w-2xl p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-sm sm:text-base font-extrabold text-rose-200 uppercase break-words">Recheck Requests</h3>
+              <button type="button" onClick={() => setIsRecheckListOpen(false)} aria-label="Close" title="Close" className="shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/5 transition-colors cursor-pointer">
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+            {isTeacherOrAdmin && (
+              <div className="lm-inset p-3 rounded-xl flex flex-wrap items-center gap-2">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400">False-alarm penalty</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={recheckPenaltyDraft}
+                  onChange={(e) => setRecheckPenaltyDraft(e.target.value)}
+                  className="lm-field !w-24 !py-1.5 text-sm font-mono"
+                />
+                <span className="text-[10px] text-slate-500">marks (current: {recheckPenalty})</span>
+                <button type="button" onClick={saveRecheckPenalty} disabled={savingPenalty} className="lm-btn-ghost !px-3 !py-1.5 text-[11px] ml-auto">
+                  {savingPenalty ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            )}
+            {loadingRechecks ? (
+              <div className="py-6 space-y-2 text-center">
+                <div className="lm-bar mx-auto"></div>
+                <p className="text-xs text-slate-400">Loading recheck requests...</p>
+              </div>
+            ) : recheckList.length === 0 ? (
+              <div className="lm-inset p-6 text-center">
+                <CheckIcon className="w-7 h-7 mx-auto text-emerald-400" />
+                <p className="text-center text-xs text-slate-500 italic mt-2">No recheck requests have been submitted yet.</p>
+              </div>
+            ) : (
+              <div className="max-h-[60vh] overflow-y-auto space-y-3 pr-1">
+                {recheckList.map((r) => {
+                  const canManage = isTeacherOrAdmin || String(r.assignedTo || '') === String(user?._id || '');
+                  const draft = recheckDrafts[r._id] || {};
+                  const statusTone = r.status === 'PENDING'
+                    ? 'border-amber-400/30 bg-amber-500/10 text-amber-200'
+                    : r.status === 'RESOLVED'
+                      ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                      : 'border-rose-400/30 bg-rose-500/10 text-rose-200';
+                  return (
+                    <div key={r._id} className="lm-inset p-4 rounded-2xl space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-100 break-words">
+                            {!r.read && <span className="lm-badge border-rose-400/40 bg-rose-500/20 text-rose-200 font-mono mr-1.5">NEW</span>}
+                            {r.title}
+                          </p>
+                          <p className="text-[10px] text-slate-500 font-mono break-words">
+                            {r.studentName} {r.studentRollNo ? `(${r.studentRollNo})` : ''} · {r.categoryLabel || r.category} · {r.itemTitle}
+                          </p>
+                        </div>
+                        <span className={`lm-badge font-mono shrink-0 ${statusTone}`}>{r.status}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 leading-relaxed break-words">{r.description}</p>
+                      <p className="text-[10px] text-slate-500 font-mono">
+                        Submitted {r.createdAt ? new Date(r.createdAt).toLocaleString() : 'N/A'}
+                        {r.assignedToName ? ` · Assigned to ${r.assignedToName}` : ''}
+                      </p>
+                      {r.status !== 'PENDING' && (
+                        <p className="text-[10px] text-slate-400 font-mono">
+                          {r.status === 'FALSE_ALARM'
+                            ? `False alarm · ${r.penaltyApplied || 0} mark(s) deducted`
+                            : `Resolved · +${r.marksIncreased || 0} / -${r.marksDecreased || 0}`}
+                          {r.handledByName ? ` · by ${r.handledByName}` : ''}
+                        </p>
+                      )}
+                      {r.status === 'PENDING' && canManage && (
+                        <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="Marks to add"
+                              value={draft.increase || ''}
+                              onChange={(e) => setRecheckDraftField(r._id, 'increase', e.target.value)}
+                              className="lm-field !py-1.5 text-xs font-mono"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="Marks to remove"
+                              value={draft.decrease || ''}
+                              onChange={(e) => setRecheckDraftField(r._id, 'decrease', e.target.value)}
+                              className="lm-field !py-1.5 text-xs font-mono"
+                            />
+                          </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <button
+                              type="button"
+                              onClick={() => resolveRecheck(r, 'RESOLVED')}
+                              disabled={resolvingRecheckId === r._id}
+                              className="lm-btn-ghost flex-1 !py-2 text-[11px] border-emerald-400/30 text-emerald-200"
+                            >
+                              Genuine — Resolve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => resolveRecheck(r, 'FALSE_ALARM')}
+                              disabled={resolvingRecheckId === r._id}
+                              className="lm-btn-ghost flex-1 !py-2 text-[11px] border-rose-400/30 text-rose-200"
+                            >
+                              False Alarm (-{recheckPenalty})
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {r.status === 'PENDING' && !canManage && (
+                        <p className="text-[10px] text-slate-500 italic">Only the assigned grader, room teacher or an admin can resolve this.</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <button type="button" onClick={() => setIsRecheckListOpen(false)} className="lm-btn-ghost w-full py-2.5">Close</button>
+          </div>
+        </div>
+      )}
+
+      {/* 13. Auto-bypass Modal */}
+      {isAutoBypassModalOpen && (
+        <div className="lm-scrim">
+          <div className="lm-modal max-w-md p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-sm sm:text-base font-extrabold text-amber-200 uppercase break-words">Auto-bypass Category</h3>
+              <button type="button" onClick={() => setIsAutoBypassModalOpen(false)} aria-label="Close" title="Close" className="shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/5 transition-colors cursor-pointer">
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Bypass the weakest evaluations in a category so they stop counting towards the final result. Absent evaluations are bypassed first, then the lowest percentages.
+            </p>
+            <form onSubmit={runAutoBypass} className="space-y-3">
+              <label className="block space-y-1">
+                <span className="lm-eyebrow">Category</span>
+                <select value={autoBypassCategory} onChange={(e) => setAutoBypassCategory(e.target.value)} className="lm-field text-sm">
+                  {sessionalActivitiesList.map((act) => (
+                    <option key={act.category} value={act.category}>{act.category}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="lm-eyebrow">How many per student</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="50"
+                  value={autoBypassCount}
+                  onChange={(e) => setAutoBypassCount(e.target.value)}
+                  className="lm-field text-sm font-mono"
+                />
+              </label>
+              <p className="text-[10px] text-slate-500 leading-snug">
+                The highest allowed count is one less than the number of evaluations in the chosen category. Existing bypasses are kept.
+              </p>
+              <button type="submit" disabled={runningAutoBypass} className="lm-btn w-full py-3">
+                {runningAutoBypass ? 'Bypassing...' : 'Run Auto-bypass'}
+              </button>
+            </form>
           </div>
         </div>
       )}

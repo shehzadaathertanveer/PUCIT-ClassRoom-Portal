@@ -1370,6 +1370,7 @@ exports.getLabComplaints = catchAsync(async (req, res, next) => {
   const visible = includeDeleted ? all : all.filter((c) => !c.deletedAt);
 
   const viewerId = String(req.user._id);
+  const peek = req.query.peek === '1';
   const unreadCount = all.filter(
     (c) => !c.deletedAt && !(c.readBy || []).some((id) => String(id) === viewerId)
   ).length;
@@ -1385,7 +1386,9 @@ exports.getLabComplaints = catchAsync(async (req, res, next) => {
       _id: c._id,
       message: c.message,
       createdAt: c.createdAt,
-      read: true,
+      // Captured before the auto-mark below so the first view can still label
+      // freshly-arrived items as NEW. A `peek` call must not clear the badge.
+      read,
       deletedAt: c.deletedAt || null
     };
   });
@@ -1393,7 +1396,7 @@ exports.getLabComplaints = catchAsync(async (req, res, next) => {
   // Opening the list marks everything visible as read for this viewer only, so
   // each staff member keeps an independent unread count. The count is computed
   // above, before that marking, so the badge reflects the pre-open state.
-  if (changed) await labroom.save();
+  if (changed && !peek) await labroom.save();
 
   res.status(200).json({
     status: 'success',

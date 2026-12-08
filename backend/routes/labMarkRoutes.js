@@ -57,6 +57,9 @@ router.route('/:labroomId/student/:studentId').get(authMarkStaffOrStudent, labMa
 router.route('/bypass-limits/:labroomId').get(restrictToLabStaff, labMarkController.getLabBypassLimits);
 router.route('/bypass-limits/:labroomId').put(restrictTo('TEACHER', 'ADMIN'), labMarkController.updateLabBypassLimits);
 
+// Bypass N lowest/absent evaluations for the whole lab in one action.
+router.route('/auto-bypass/:labroomId').post(restrictTo('TEACHER', 'ADMIN'), labMarkController.autoBypassLabCategory);
+
 // =============================================================================
 // HELPER MIDDLEWARES
 // =============================================================================

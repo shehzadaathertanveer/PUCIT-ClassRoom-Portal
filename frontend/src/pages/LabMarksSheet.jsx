@@ -190,6 +190,8 @@ const LabMarksSheet = () => {
         let isBypassed = false;
         let vivaMarks = '';
         let fileObj = { url: '', public_id: '', fileType: '', fileName: '' };
+        let createdByName = '';
+        let lastUpdatedByName = '';
 
         if (markDoc) {
           const list = markDoc[targetCategoryKey] || markDoc[category] || [];
@@ -213,6 +215,8 @@ const LabMarksSheet = () => {
               vivaMarks = String(item.vivaMarks);
             }
             if (item.file) fileObj = item.file;
+            createdByName = item.createdByName || '';
+            lastUpdatedByName = item.lastUpdatedByName || '';
             if (item.title && !titleEditedRef.current) setItemTitle(item.title);
             if (item.totalMarks && !passedTotalMarks) setTotalMarks(item.totalMarks);
           }
@@ -222,7 +226,9 @@ const LabMarksSheet = () => {
           obtainedMarks: obtained,
           isAbsent,
           isBypassed,
-          file: fileObj
+          file: fileObj,
+          createdByName,
+          lastUpdatedByName
         };
         vivaMap[studentId] = vivaMarks;
       });
@@ -868,7 +874,16 @@ const LabMarksSheet = () => {
                         <tr key={studentId}>
                           <td className="font-mono text-slate-500">{idx + 1}</td>
                           <td className="font-mono text-blue-300 font-bold whitespace-nowrap">{student.rollNo || 'N/A'}</td>
-                          <td className="text-slate-100 font-medium whitespace-nowrap">{student.name}</td>
+                          <td className="text-slate-100 font-medium whitespace-nowrap">
+                            {student.name}
+                            {(inputData.createdByName || inputData.lastUpdatedByName) && (
+                              <span className="block text-[9px] sm:text-[10px] font-normal text-slate-500">
+                                {inputData.createdByName ? `Added by ${inputData.createdByName}` : ''}
+                                {inputData.createdByName && inputData.lastUpdatedByName ? ' · ' : ''}
+                                {inputData.lastUpdatedByName ? `Updated by ${inputData.lastUpdatedByName}` : ''}
+                              </span>
+                            )}
+                          </td>
                           <td>
                             <input
                               type="text"

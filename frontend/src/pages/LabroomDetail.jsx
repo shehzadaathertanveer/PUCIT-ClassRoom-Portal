@@ -116,6 +116,34 @@ const LabroomDetail = () => {
   const [deletingComplaintId, setDeletingComplaintId] = useState('');
   const [loadingComplaints, setLoadingComplaints] = useState(false);
 
+  // Clickable pending-grades panel
+  const [isPendingModalOpen, setIsPendingModalOpen] = useState(false);
+  const [pendingActivitiesList, setPendingActivitiesList] = useState([]);
+  const [loadingPendingActivities, setLoadingPendingActivities] = useState(false);
+
+  // Student recheck request + staff recheck inbox
+  const [isRecheckModalOpen, setIsRecheckModalOpen] = useState(false);
+  const [recheckTarget, setRecheckTarget] = useState(null);
+  const [recheckTitle, setRecheckTitle] = useState('');
+  const [recheckDescription, setRecheckDescription] = useState('');
+  const [recheckAgreed, setRecheckAgreed] = useState(false);
+  const [submittingRecheck, setSubmittingRecheck] = useState(false);
+  const [isRecheckListOpen, setIsRecheckListOpen] = useState(false);
+  const [recheckList, setRecheckList] = useState([]);
+  const [recheckUnreadCount, setRecheckUnreadCount] = useState(0);
+  const [recheckPenalty, setRecheckPenalty] = useState(3);
+  const [recheckPenaltyDraft, setRecheckPenaltyDraft] = useState(3);
+  const [loadingRechecks, setLoadingRechecks] = useState(false);
+  const [recheckDrafts, setRecheckDrafts] = useState({});
+  const [resolvingRecheckId, setResolvingRecheckId] = useState('');
+  const [savingPenalty, setSavingPenalty] = useState(false);
+
+  // Auto-bypass helper
+  const [isAutoBypassModalOpen, setIsAutoBypassModalOpen] = useState(false);
+  const [autoBypassCategory, setAutoBypassCategory] = useState('');
+  const [autoBypassCount, setAutoBypassCount] = useState(1);
+  const [runningAutoBypass, setRunningAutoBypass] = useState(false);
+
   // Create student result / graded item sheet modal state
   const [isItemModalOpen, setIsItemModalOpen] = useState(false);
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
@@ -321,28 +349,25 @@ const LabroomDetail = () => {
     }
   };
 
-  const fetchComplaints = async () => {
+  const fetchComplaints = async ({ peek = false } = {}) => {
     try {
-      setLoadingComplaints(true);
-      const res = await API.get(`/labrooms/${labroomId}/complaints`);
-      setComplaintsList(res.data?.data?.complaints || res.data?.complaints || []);
+      if (!peek) setLoadingComplaints(true);
+      const res = await API.get(`/labrooms/${labroomId}/complaints${peek ? '?peek=1' : ''}`);
       // The backend returns this viewer's own unread count, so the badge is
       // per-staff-member rather than one shared flag for the whole labroom.
-      setComplaintUnreadCount(res.data?.data?.unreadCount || 0);
+      const unread = res.data?.data?.unreadCount || 0;
+      if (peek) {
+        setComplaintUnreadCount(unread);
+        return;
+      }
+      setComplaintsList(res.data?.data?.complaints || res.data?.complaints || []);
+      // GET without peek already marked the list seen server-side. Reset the
+      // badge but keep the per-item `read` flags so this view can show NEW.
+      setComplaintUnreadCount(0);
     } catch {
       console.warn('Failed to fetch complaints');
     } finally {
-      setLoadingComplaints(false);
-    }
-  };
-
-  const markComplaintsRead = async (complaintIds) => {
-    try {
-      await API.patch(`/labrooms/${labroomId}/complaints/read`, { complaintIds });
-      setComplaintUnreadCount(0);
-      setComplaintsList((prev) => prev.map((c) => ({ ...c, read: true })));
-    } catch {
-      // A failed badge clear is cosmetic; do not interrupt the teacher.
+      if (!peek) setLoadingComplaints(false);
     }
   };
 
@@ -367,6 +392,139 @@ const LabroomDetail = () => {
     }
   };
 
+  const fetchPendingActivities = async () => {
+    try {
+      setLoadingPendingActivities(true);
+      const res = await API.get(`/labmarks/pending-activities/${labroomId}`);
+      setPendingActivitiesList(res.data?.data?.pendingActivities || []);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not load pending grades.', 'error');
+    } finally {
+      setLoadingPendingActivities(false);
+    }
+  };
+
+  const openPendingGrades = () => {
+    setIsPendingModalOpen(true);
+    fetchPendingActivities();
+  };
+
+  const fetchRechecks = async ({ peek = false } = {}) => {
+    try {
+      if (!peek) setLoadingRechecks(true);
+      const res = await API.get(`/labrooms/${labroomId}/recheck${peek ? '?peek=1' : ''}`);
+      const data = res.data?.data || {};
+      if (peek) {
+        setRecheckUnreadCount(data.unreadCount || 0);
+        return data;
+      }
+      setRecheckList(data.requests || []);
+      setRecheckUnreadCount(0);
+      setRecheckPenalty(Number(data.penalty ?? 3));
+      setRecheckPenaltyDraft(Number(data.penalty ?? 3));
+      return data;
+    } catch (err) {
+      if (!peek) showToast(err.response?.data?.message || 'Could not load recheck requests.', 'error');
+      return null;
+    } finally {
+      if (!peek) setLoadingRechecks(false);
+    }
+  };
+
+  const openRecheckInbox = () => {
+    setIsRecheckListOpen(true);
+    fetchRechecks();
+  };
+
+  const submitRecheck = async (e) => {
+    e.preventDefault();
+    if (!recheckTarget) return;
+    if (!recheckAgreed) {
+      showToast('Please read and accept the recheck agreement first.', 'error');
+      return;
+    }
+    try {
+      setSubmittingRecheck(true);
+      await API.post(`/labrooms/${labroomId}/recheck`, {
+        category: recheckTarget.category,
+        categoryLabel: recheckTarget.categoryLabel,
+        itemTitle: recheckTarget.itemTitle,
+        title: recheckTitle.trim(),
+        description: recheckDescription.trim(),
+      });
+      showToast('Recheck request sent to the staff member who graded this result.');
+      setIsRecheckModalOpen(false);
+      setRecheckTarget(null);
+      setRecheckTitle('');
+      setRecheckDescription('');
+      setRecheckAgreed(false);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not send recheck request.', 'error');
+    } finally {
+      setSubmittingRecheck(false);
+    }
+  };
+
+  const saveRecheckPenalty = async () => {
+    try {
+      setSavingPenalty(true);
+      const res = await API.patch(`/labrooms/${labroomId}/recheck/penalty`, { penaltyMarks: Number(recheckPenaltyDraft) });
+      const value = Number(res.data?.data?.penalty ?? recheckPenaltyDraft);
+      setRecheckPenalty(value);
+      showToast(`Recheck penalty set to ${value} mark(s).`);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not update the penalty.', 'error');
+    } finally {
+      setSavingPenalty(false);
+    }
+  };
+
+  const setRecheckDraftField = (id, field, value) => {
+    setRecheckDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] || {}), [field]: value } }));
+  };
+
+  const resolveRecheck = async (request, status) => {
+    const draft = recheckDrafts[request._id] || {};
+    const payload = { status };
+    if (status === 'RESOLVED') {
+      payload.marksIncreased = Number(draft.increase) || 0;
+      payload.marksDecreased = Number(draft.decrease) || 0;
+    }
+    try {
+      setResolvingRecheckId(request._id);
+      const res = await API.patch(`/labrooms/${labroomId}/recheck/${request._id}/status`, payload);
+      showToast(res.data?.message || 'Recheck updated.');
+      await fetchRechecks();
+      window.setTimeout(() => window.location.reload(), 400);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not resolve recheck.', 'error');
+    } finally {
+      setResolvingRecheckId('');
+    }
+  };
+
+  const runAutoBypass = async (e) => {
+    e.preventDefault();
+    if (!autoBypassCategory) {
+      showToast('Choose a category first.', 'error');
+      return;
+    }
+    try {
+      setRunningAutoBypass(true);
+      const res = await API.post(`/labmarks/auto-bypass/${labroomId}`, {
+        category: autoBypassCategory,
+        count: Number(autoBypassCount),
+      });
+      showToast(res.data?.message || 'Auto-bypass complete.');
+      setIsAutoBypassModalOpen(false);
+      window.setTimeout(() => window.location.reload(), 500);
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Auto-bypass failed.', 'error');
+    } finally {
+      setRunningAutoBypass(false);
+    }
+  };
+
   useEffect(() => {
     if (labroomId && user?._id) fetchLabroomData();
   }, [labroomId, user?._id]);
@@ -386,6 +544,13 @@ const LabroomDetail = () => {
 
   const isStaffOrAdmin = isAdmin || isGlobalTeacher || isLabInstructor || isAssignedTa;
   const isTeacherOrAdmin = isAdmin || isGlobalTeacher || isLabInstructor;
+
+  useEffect(() => {
+    if (isStaffOrAdmin && labroomId) {
+      fetchRechecks({ peek: true });
+      fetchComplaints({ peek: true });
+    }
+  }, [labroomId, isStaffOrAdmin]);
 
   const handleTabletClick = async (item, targetKey, category, filterUngraded = false) => {
     if (isStaffOrAdmin) {
@@ -894,24 +1059,25 @@ const LabroomDetail = () => {
       const entries = markDoc[targetKey];
       const allocatedWeight = Number(act.allocatedMarks || 0);
 
-      let catObtained = 0;
-      let catTotal = 0;
+      let catPercentSum = 0;
+      let catCount = 0;
       const items = Array.isArray(entries) ? entries : (entries && entries.title ? [entries] : []);
       items.forEach(item => {
         if (!item || item.isBypassed) return;
-        // VIVA-ADJUSTED, mirroring labWeights.sumCategory on the server. Summing raw
-        // marks here would make this local percentage disagree with the stored
-        // lab grade for the same student.
-        if (!item.isAbsent) catObtained += effectiveMarks(item);
-        catTotal += Number(item.totalMarks || 0);
+        // Equal weight per evaluation, mirroring labWeights.sumCategory on the
+        // server. Absent counts as a real 0%; bypassed is excluded entirely.
+        const itemTotal = Number(item.totalMarks || 0);
+        const itemObtained = item.isAbsent ? 0 : effectiveMarks(item);
+        catPercentSum += itemTotal > 0 ? (itemObtained / itemTotal) * 100 : 0;
+        catCount += 1;
       });
 
-      if (catTotal <= 0) {
+      if (catCount <= 0) {
         catPercentages[act.category] = '0.00';
         return;
       }
 
-      const catPct = (catObtained / catTotal) * 100;
+      const catPct = catPercentSum / catCount;
       catPercentages[act.category] = catPct.toFixed(2);
       if (allocatedWeight > 0) {
         weightedEarnedSum += catPct * allocatedWeight;
@@ -938,8 +1104,8 @@ const LabroomDetail = () => {
     getItemMarkStats(labAnalytics?.rankings, targetKey, itemTitle, studentMark ? [studentMark] : []);
   const getCategoryStats = (targetKey) => getCategoryMarkStats(labAnalytics?.rankings, targetKey);
   const getComponentStatsFor = (field) => getComponentStats(labAnalytics?.rankings, field);
-  const fmtRange = (s) => `${s.min.marks} / ${s.average.marks} / ${s.max.marks}`;
-  const fmtPctRange = (s) => `${s.min.pct}% / ${s.average.pct}% / ${s.max.pct}%`;
+  const fmtRange = (s) => `Min ${s.min.marks} · Avg ${s.average.marks} · Max ${s.max.marks}`;
+  const fmtPctRange = (s) => `Min ${s.min.pct}% · Avg ${s.average.pct}% · Max ${s.max.pct}%`;
 
   const getItemGradedCount = (targetKey, itemTitle) => {
     const rankings = labAnalytics?.rankings || [];
@@ -1196,7 +1362,7 @@ const LabroomDetail = () => {
                 <button
                 onClick={() => {
                   setIsViewComplaintsModalOpen(true);
-                  fetchComplaints().then(() => markComplaintsRead());
+                  fetchComplaints();
                 }}
                 className="lm-btn-ghost uppercase text-cyan-300 border border-cyan-500/30 relative"
               >
@@ -1208,6 +1374,31 @@ const LabroomDetail = () => {
                     </span>
                   )}
                 </button>
+                <button
+                  onClick={openRecheckInbox}
+                  className="lm-btn-ghost uppercase text-rose-300 border border-rose-500/30 relative"
+                >
+                  <ExclamationTriangleIcon className="w-4 h-4" />
+                  Recheck Requests
+                  {recheckUnreadCount > 0 && (
+                    <span className="lm-badge border-rose-400/40 bg-rose-500/20 text-rose-200 font-mono">
+                      {recheckUnreadCount}
+                    </span>
+                  )}
+                </button>
+                {isTeacherOrAdmin && (
+                  <button
+                    onClick={() => {
+                      setAutoBypassCategory(sessionalActivitiesList[0]?.category || '');
+                      setAutoBypassCount(1);
+                      setIsAutoBypassModalOpen(true);
+                    }}
+                    className="lm-btn-ghost uppercase text-amber-300 border border-amber-500/30"
+                  >
+                    <ShieldCheckIcon className="w-4 h-4" />
+                    Auto-bypass
+                  </button>
+                )}
                 <ExportMenu
                   icon={ChartBarIcon}
                   busy={isExportingSheet}
@@ -1530,10 +1721,16 @@ const LabroomDetail = () => {
                       <p className="text-[10px] sm:text-xs text-slate-400 uppercase font-bold">Evaluated Students</p>
                       <p className="text-xl sm:text-2xl lg:text-3xl font-black text-emerald-400 font-mono">{labAnalytics?.rankings?.length || 0} / {totalStudentsCount}</p>
                     </div>
-                    <div className="lm-inset p-4 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => { if (totalPendingCount > 0) openPendingGrades(); }}
+                      disabled={totalPendingCount <= 0}
+                      className={`lm-inset p-4 space-y-1 text-left w-full ${totalPendingCount > 0 ? 'hover:-translate-y-px hover:border-amber-400/40 cursor-pointer' : 'cursor-default'}`}
+                    >
                       <p className="text-[10px] sm:text-xs text-slate-400 uppercase font-bold">Pending Grades</p>
                       <p className="text-xl sm:text-2xl lg:text-3xl font-black text-amber-400 font-mono">{totalPendingCount}</p>
-                    </div>
+                      {totalPendingCount > 0 && <p className="text-[10px] text-slate-500">Click to view pending activities</p>}
+                    </button>
                   </div>
                   <div className="lm-inset p-4 space-y-3">
                     <p className="text-xs font-bold uppercase text-slate-300">Deep Category Breakdown (Lab Averages)</p>
@@ -1811,6 +2008,18 @@ const LabroomDetail = () => {
                                       {rawObtained} raw × viva {vivaScore}/10
                                     </span>
                                   )}
+                                  {studentItemScore.isBypassed && (
+                                    <span className="block text-[9px] sm:text-[10px] text-amber-300/80 font-normal leading-snug">
+                                      Not counted towards your final result. Your entered marks are preserved.
+                                    </span>
+                                  )}
+                                  {(studentItemScore.createdByName || studentItemScore.lastUpdatedByName) && (
+                                    <span className="block text-[9px] sm:text-[10px] text-slate-500 font-normal leading-snug">
+                                      {studentItemScore.createdByName ? `Added by ${studentItemScore.createdByName}` : ''}
+                                      {studentItemScore.createdByName && studentItemScore.lastUpdatedByName ? ' · ' : ''}
+                                      {studentItemScore.lastUpdatedByName ? `Updated by ${studentItemScore.lastUpdatedByName}` : ''}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="pt-1 border-t border-white/5">
                                   <span className="text-[10px] sm:text-xs text-slate-400 uppercase block font-extrabold tracking-wider">Class Min / Avg / Max ({total} marks)</span>
@@ -1871,6 +2080,26 @@ const LabroomDetail = () => {
                                   >
                                     <PaperClipIcon className="h-3.5 w-3.5" />
                                     View Attempt
+                                  </button>
+                                )}
+                                {studentItemScore && !studentItemScore.isAbsent && !studentItemScore.isBypassed && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRecheckTarget({
+                                        category: targetKey,
+                                        categoryLabel: cat,
+                                        itemTitle: item.title,
+                                      });
+                                      setRecheckTitle('');
+                                      setRecheckDescription('');
+                                      setRecheckAgreed(false);
+                                      setIsRecheckModalOpen(true);
+                                    }}
+                                    className="lm-btn-ghost w-full sm:w-auto !px-3 !py-2 text-[11px] border-rose-300/30 text-rose-200"
+                                  >
+                                    <ExclamationTriangleIcon className="h-3.5 w-3.5" />
+                                    Request Recheck
                                   </button>
                                 )}
                                 {item.assignmentId && (
@@ -2864,7 +3093,10 @@ const LabroomDetail = () => {
               <div className="max-h-[60vh] overflow-y-auto space-y-3 pr-1">
                 {complaintsList.map((c) => (
                   <div key={c._id || `${c.createdAt}-${c.message}`} className="lm-card-flat p-4 space-y-1.5">
-                    <p className="text-xs text-slate-100 leading-relaxed break-words">{c.message}</p>
+                    <p className="text-xs text-slate-100 leading-relaxed break-words">
+                      {!c.read && <span className="lm-badge border-cyan-400/40 bg-cyan-500/20 text-cyan-200 font-mono mr-1.5">NEW</span>}
+                      {c.message}
+                    </p>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-[10px] sm:text-xs text-slate-500 font-mono">{c.createdAt ? new Date(c.createdAt).toLocaleDateString() : 'N/A'}</p>
                       {isAdmin && (
@@ -2885,6 +3117,281 @@ const LabroomDetail = () => {
               </div>
             )}
             <button type="button" onClick={() => setIsViewComplaintsModalOpen(false)} className="lm-btn-ghost w-full uppercase">Close</button>
+          </div>
+        </div>
+      )}
+
+      {/* Pending Grades Drill-down */}
+      {isPendingModalOpen && (
+        <div className="lm-scrim">
+          <div className="lm-modal max-w-lg p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-extrabold text-amber-300 uppercase break-words">Pending Grades</h3>
+              <button type="button" aria-label="Close" title="Close" onClick={() => setIsPendingModalOpen(false)} className="lm-btn-ghost shrink-0 !px-2.5 !py-2">
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+            {loadingPendingActivities ? (
+              <div className="lm-inset flex flex-col items-center gap-3 p-6 text-center">
+                <div className="lm-bar"></div>
+                <p className="text-xs text-slate-400">Loading pending activities...</p>
+              </div>
+            ) : pendingActivitiesList.length === 0 ? (
+              <div className="lm-inset p-6 text-center">
+                <CheckIcon className="w-7 h-7 mx-auto text-emerald-400" />
+                <p className="text-xs text-slate-500 italic mt-2">Every configured evaluation has been graded for all students.</p>
+              </div>
+            ) : (
+              <div className="max-h-[60vh] overflow-y-auto space-y-2.5 pr-1">
+                {pendingActivitiesList.map((act, idx) => {
+                  const targetKey = getCategoryTargetKey(act.category);
+                  return (
+                    <div key={`${act.category}-${act.title}-${idx}`} className="lm-inset p-3.5 rounded-2xl space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-100 break-words">{act.title}</p>
+                          <p className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{act.category}</p>
+                        </div>
+                        <span className="lm-badge border-amber-400/30 bg-amber-500/10 text-amber-200 font-mono shrink-0">{act.remainingCount} left</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-slate-500 font-mono">{act.gradedCount} / {act.totalStudents} graded</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsPendingModalOpen(false);
+                            navigate(`/labrooms/${labroomId}/sheet/${targetKey}/${encodeURIComponent(act.title)}`, {
+                              state: { filterUngraded: true, filterUnassigned: true },
+                            });
+                          }}
+                          className="lm-btn-ghost !px-3 !py-1.5 text-[11px] border-amber-300/30 text-amber-200"
+                        >
+                          <ArrowRightIcon className="h-3.5 w-3.5" />
+                          Grade Now
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <button type="button" onClick={() => setIsPendingModalOpen(false)} className="lm-btn-ghost w-full uppercase">Close</button>
+          </div>
+        </div>
+      )}
+
+      {/* Student Recheck Request Modal */}
+      {isRecheckModalOpen && recheckTarget && (
+        <div className="lm-scrim">
+          <div className="lm-modal max-w-md p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-extrabold text-rose-300 uppercase break-words">Request a Recheck</h3>
+              <button type="button" aria-label="Close" title="Close" onClick={() => setIsRecheckModalOpen(false)} className="lm-btn-ghost shrink-0 !px-2.5 !py-2">
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="lm-inset p-3 rounded-xl space-y-1">
+              <p className="text-xs font-bold text-slate-100 break-words">{recheckTarget.itemTitle}</p>
+              <p className="text-[10px] text-slate-500 uppercase font-bold tracking-wider">{recheckTarget.categoryLabel} activity</p>
+            </div>
+            <form onSubmit={submitRecheck} className="space-y-3">
+              <input
+                type="text"
+                required
+                placeholder="Short subject (e.g. Wrong total)"
+                value={recheckTitle}
+                onChange={(e) => setRecheckTitle(e.target.value)}
+                className="lm-field text-sm"
+              />
+              <textarea
+                rows="3"
+                required
+                placeholder="Explain clearly what you believe was marked incorrectly..."
+                value={recheckDescription}
+                onChange={(e) => setRecheckDescription(e.target.value)}
+                className="lm-field resize-none text-sm"
+              />
+              <label className="lm-inset flex items-start gap-2 p-3 rounded-xl cursor-pointer">
+                <input type="checkbox" checked={recheckAgreed} onChange={(e) => setRecheckAgreed(e.target.checked)} className="mt-0.5 accent-rose-400" />
+                <span className="text-[11px] text-slate-300 leading-snug">
+                  I understand this request is reviewed by the staff who graded me. If it is a false alarm, {recheckPenalty} mark(s) may be deducted from this evaluation.
+                </span>
+              </label>
+              <button type="submit" disabled={submittingRecheck || !recheckAgreed} className="lm-btn w-full py-3 uppercase">
+                {submittingRecheck ? 'Sending...' : 'Submit Recheck Request'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Staff Recheck Inbox */}
+      {isRecheckListOpen && (
+        <div className="lm-scrim">
+          <div className="lm-modal max-w-2xl p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-extrabold text-rose-300 uppercase break-words">Recheck Requests</h3>
+              <button type="button" aria-label="Close" title="Close" onClick={() => setIsRecheckListOpen(false)} className="lm-btn-ghost shrink-0 !px-2.5 !py-2">
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+            {isTeacherOrAdmin && (
+              <div className="lm-inset p-3 rounded-xl flex flex-wrap items-center gap-2">
+                <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400">False-alarm penalty</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={recheckPenaltyDraft}
+                  onChange={(e) => setRecheckPenaltyDraft(e.target.value)}
+                  className="lm-field !w-24 !py-1.5 text-sm font-mono"
+                />
+                <span className="text-[10px] text-slate-500">marks (current: {recheckPenalty})</span>
+                <button type="button" onClick={saveRecheckPenalty} disabled={savingPenalty} className="lm-btn-ghost !px-3 !py-1.5 text-[11px] ml-auto">
+                  {savingPenalty ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            )}
+            {loadingRechecks ? (
+              <div className="lm-inset flex flex-col items-center gap-3 p-6 text-center">
+                <div className="lm-bar"></div>
+                <p className="text-xs text-slate-400">Loading recheck requests...</p>
+              </div>
+            ) : recheckList.length === 0 ? (
+              <div className="lm-inset p-6 text-center">
+                <CheckIcon className="w-7 h-7 mx-auto text-emerald-400" />
+                <p className="text-xs text-slate-500 italic mt-2">No recheck requests have been submitted yet.</p>
+              </div>
+            ) : (
+              <div className="max-h-[60vh] overflow-y-auto space-y-3 pr-1">
+                {recheckList.map((r) => {
+                  const canManage = isTeacherOrAdmin || String(r.assignedTo || '') === String(user?._id || '');
+                  const draft = recheckDrafts[r._id] || {};
+                  const statusTone = r.status === 'PENDING'
+                    ? 'border-amber-400/30 bg-amber-500/10 text-amber-200'
+                    : r.status === 'RESOLVED'
+                      ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                      : 'border-rose-400/30 bg-rose-500/10 text-rose-200';
+                  return (
+                    <div key={r._id} className="lm-inset p-4 rounded-2xl space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-100 break-words">
+                            {!r.read && <span className="lm-badge border-rose-400/40 bg-rose-500/20 text-rose-200 font-mono mr-1.5">NEW</span>}
+                            {r.title}
+                          </p>
+                          <p className="text-[10px] text-slate-500 font-mono break-words">
+                            {r.studentName} {r.studentRollNo ? `(${r.studentRollNo})` : ''} · {r.categoryLabel || r.category} · {r.itemTitle}
+                          </p>
+                        </div>
+                        <span className={`lm-badge font-mono shrink-0 ${statusTone}`}>{r.status}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 leading-relaxed break-words">{r.description}</p>
+                      <p className="text-[10px] text-slate-500 font-mono">
+                        Submitted {r.createdAt ? new Date(r.createdAt).toLocaleString() : 'N/A'}
+                        {r.assignedToName ? ` · Assigned to ${r.assignedToName}` : ''}
+                      </p>
+                      {r.status !== 'PENDING' && (
+                        <p className="text-[10px] text-slate-400 font-mono">
+                          {r.status === 'FALSE_ALARM'
+                            ? `False alarm · ${r.penaltyApplied || 0} mark(s) deducted`
+                            : `Resolved · +${r.marksIncreased || 0} / -${r.marksDecreased || 0}`}
+                          {r.handledByName ? ` · by ${r.handledByName}` : ''}
+                        </p>
+                      )}
+                      {r.status === 'PENDING' && canManage && (
+                        <div className="pt-2 border-t border-white/5 space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="Marks to add"
+                              value={draft.increase || ''}
+                              onChange={(e) => setRecheckDraftField(r._id, 'increase', e.target.value)}
+                              className="lm-field !py-1.5 text-xs font-mono"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              placeholder="Marks to remove"
+                              value={draft.decrease || ''}
+                              onChange={(e) => setRecheckDraftField(r._id, 'decrease', e.target.value)}
+                              className="lm-field !py-1.5 text-xs font-mono"
+                            />
+                          </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <button
+                              type="button"
+                              onClick={() => resolveRecheck(r, 'RESOLVED')}
+                              disabled={resolvingRecheckId === r._id}
+                              className="lm-btn-ghost flex-1 !py-2 text-[11px] border-emerald-400/30 text-emerald-200"
+                            >
+                              Genuine — Resolve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => resolveRecheck(r, 'FALSE_ALARM')}
+                              disabled={resolvingRecheckId === r._id}
+                              className="lm-btn-ghost flex-1 !py-2 text-[11px] border-rose-400/30 text-rose-200"
+                            >
+                              False Alarm (-{recheckPenalty})
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {r.status === 'PENDING' && !canManage && (
+                        <p className="text-[10px] text-slate-500 italic">Only the assigned grader, lab instructor or an admin can resolve this.</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <button type="button" onClick={() => setIsRecheckListOpen(false)} className="lm-btn-ghost w-full uppercase">Close</button>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-bypass Modal */}
+      {isAutoBypassModalOpen && (
+        <div className="lm-scrim">
+          <div className="lm-modal max-w-md p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-base font-extrabold text-amber-300 uppercase break-words">Auto-bypass Category</h3>
+              <button type="button" aria-label="Close" title="Close" onClick={() => setIsAutoBypassModalOpen(false)} className="lm-btn-ghost shrink-0 !px-2.5 !py-2">
+                <XMarkIcon className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Bypass the weakest evaluations in a category so they stop counting towards the final result. Absent evaluations are bypassed first, then the lowest percentages.
+            </p>
+            <form onSubmit={runAutoBypass} className="space-y-3">
+              <label className="block space-y-1">
+                <span className="lm-eyebrow block">Category</span>
+                <select value={autoBypassCategory} onChange={(e) => setAutoBypassCategory(e.target.value)} className="lm-field text-sm">
+                  {sessionalActivitiesList.map((act) => (
+                    <option key={act.category} value={act.category}>{act.category}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="lm-eyebrow block">How many per student</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="50"
+                  value={autoBypassCount}
+                  onChange={(e) => setAutoBypassCount(e.target.value)}
+                  className="lm-field text-sm font-mono"
+                />
+              </label>
+              <p className="text-[10px] text-slate-500 leading-snug">
+                The highest allowed count is one less than the number of evaluations in the chosen category. Existing bypasses are kept.
+              </p>
+              <button type="submit" disabled={runningAutoBypass} className="lm-btn w-full py-3 uppercase">
+                {runningAutoBypass ? 'Bypassing...' : 'Run Auto-bypass'}
+              </button>
+            </form>
           </div>
         </div>
       )}

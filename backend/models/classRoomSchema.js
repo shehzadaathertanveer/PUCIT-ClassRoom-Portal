@@ -33,6 +33,36 @@ const noticeAttachmentSchema = new mongoose.Schema({
   fileName: { type: String, default: '' }
 }, { _id: false });
 
+// A student's request to re-check one specific result. The target is identified
+// by category + item title (exams use the exam title) so it survives renames of
+// the room's evaluation list; `itemTitle` is the snapshot shown in the log.
+const recheckRequestSchema = new mongoose.Schema({
+  student: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  studentName: { type: String, trim: true, default: '' },
+  studentRollNo: { type: String, uppercase: true, trim: true, default: '' },
+  category: { type: String, required: true, trim: true },
+  categoryLabel: { type: String, trim: true, default: '' },
+  itemTitle: { type: String, required: true, trim: true },
+  itemTotalMarks: { type: Number, default: 0 },
+  title: { type: String, required: true, trim: true },
+  description: { type: String, required: true, trim: true },
+  status: {
+    type: String,
+    enum: ['PENDING', 'FALSE_ALARM', 'RESOLVED'],
+    default: 'PENDING'
+  },
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  assignedToName: { type: String, trim: true, default: '' },
+  handledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  handledByName: { type: String, trim: true, default: '' },
+  handledAt: { type: Date, default: null },
+  marksIncreased: { type: Number, default: 0, min: 0 },
+  marksDecreased: { type: Number, default: 0, min: 0 },
+  penaltyApplied: { type: Number, default: 0, min: 0 },
+  // Per-staff seen tracking, same pattern as complaints.
+  readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+}, { timestamps: true });
+
 const classroomSchema = new mongoose.Schema(
   {
     className: { 
@@ -151,6 +181,11 @@ const classroomSchema = new mongoose.Schema(
       deletedAt: { type: Date, default: null },
       deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
     }],
+
+    // Marks deducted from the specific result when a recheck turns out to be a
+    // false alarm. Configurable per room by a teacher/admin; defaults to 3 marks.
+    recheckPenaltyMarks: { type: Number, default: 3, min: 0 },
+    recheckRequests: [recheckRequestSchema],
 
     // =========================================================================
     // FIXED UNIVERSITY EVALUATION STRUCTURE (Strict Validation & No Dynamic Bugs)

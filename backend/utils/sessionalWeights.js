@@ -4,9 +4,17 @@
  * A classroom's sessional marks are a weighted blend, not a pooled ratio:
  * every configured activity (Quizzes, Assignments, Homework, ...) has its own
  * `allocatedMarks`, and each activity contributes its CATEGORY percentage
- * (all of that category's marks combined) scaled by that weight.
+ * scaled by that weight.
  *
  *   sessional% = SUM(categoryPct * weight) / SUM(weight)
+ *
+ * Each EVALUATION inside a category contributes an equal share of that
+ * category's weight, regardless of the raw total marks it was out of. A quiz
+ * category worth 15 split over 10 quizzes gives every quiz 1.5 marks of weight;
+ * split over 15 quizzes gives every quiz 1 mark. That is why categoryPct is the
+ * AVERAGE of the per-evaluation percentages rather than a pooled
+ * sum(obtained)/sum(total) ratio - a pooled ratio lets a single high-total quiz
+ * dominate the whole category.
  *
  * A CONFIGURED activity (one listed in classroom.sessionalActivities) always
  * counts in that denominator, scoring 0% until its marks are entered. An
@@ -58,12 +66,14 @@ const resolveCategoryKey = (catName = '') => {
   return clean;
 };
 
-const pct = (obtained = 0, total = 0) => (total > 0 ? Number(((obtained / total) * 100).toFixed(2)) : 0);
-
 /**
  * Sums a category's entries. A bypassed ("B") entry is dropped from BOTH sides:
  * it counts for nothing rather than counting as a zero. An absent entry still
- * contributes its possible marks, since the activity was still worth marks.
+ * counts as an evaluation (a real 0%), since the activity was still held.
+ *
+ * Each non-bypassed evaluation contributes its OWN percentage, and the category
+ * percentage is their mean, so every evaluation carries the same share of the
+ * category's weight no matter how many raw marks it was out of.
  *
  * Earned marks are the VIVA-ADJUSTED ones (see utils/viva). Reading
  * `obtainedMarks` here instead would make a student's grade in this breakdown
@@ -71,15 +81,23 @@ const pct = (obtained = 0, total = 0) => (total > 0 ? Number(((obtained / total)
  * class of bug this module exists to prevent.
  */
 const sumEntries = (entries) => {
-  const acc = { obtained: 0, total: 0, count: 0 };
+  const acc = { obtained: 0, total: 0, count: 0, percentSum: 0 };
   (Array.isArray(entries) ? entries : []).forEach((item) => {
     if (!item || item.isBypassed) return;
-    if (!item.isAbsent) acc.obtained += effectiveMarks(item);
-    acc.total += Number(item.totalMarks) || 0;
+    const itemTotal = Number(item.totalMarks) || 0;
+    const itemEarned = item.isAbsent ? 0 : effectiveMarks(item);
+    acc.obtained += itemEarned;
+    acc.total += itemTotal;
     acc.count += 1;
+    // An evaluation with no valid total still counts towards the mean, but as a
+    // 0% so it cannot silently inflate the category.
+    acc.percentSum += itemTotal > 0 ? (itemEarned / itemTotal) * 100 : 0;
   });
   return acc;
 };
+
+const meanPercent = (acc) =>
+  acc.count > 0 ? Number((acc.percentSum / acc.count).toFixed(2)) : 0;
 
 /**
  * @param {Object} markDoc  A Mark document (schema instance or lean object).
@@ -122,7 +140,9 @@ const computeSessionalBreakdown = (markDoc, classroom) => {
     const isConfigured = weightByKey[key] !== undefined;
     if (!hasEntries && !isConfigured) return;
 
-    const categoryPct = hasEntries ? pct(totals.obtained, totals.total) : 0;
+    // Equal weight per evaluation: the category percentage is the mean of each
+    // evaluation's percentage, not the pooled sum(obtained)/sum(total).
+    const categoryPct = hasEntries ? meanPercent(totals) : 0;
     categoryPercentages[key] = categoryPct;
     const weight = isConfigured ? weightByKey[key] : fallbackWeight;
     // A fallback of 0 would drop the category from both sides of the ratio and

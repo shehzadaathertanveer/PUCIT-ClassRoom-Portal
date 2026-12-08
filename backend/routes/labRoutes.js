@@ -2,6 +2,7 @@ const express = require("express");
 const multer = require("multer");
 const labController = require("../controller/labController");
 const labMarkController = require("../controller/labMarkController");
+const recheckController = require("../controller/recheckController");
 const authController = require("../controller/authController");
 const {
   protect,
@@ -182,5 +183,14 @@ router
 router
   .route("/:labroomId/complaints/:complaintId")
   .delete(restrictTo("ADMIN"), labController.deleteLabComplaint);
+
+// =============================================================================
+// RESULT RECHECK REQUESTS
+// =============================================================================
+router.post("/:labroomId/recheck", recheckController.submitLabRecheck);
+router.get("/:labroomId/recheck", restrictToLabStaff, recheckController.getLabRechecks);
+router.patch("/:labroomId/recheck/read", restrictToLabStaff, recheckController.markLabRechecksRead);
+router.patch("/:labroomId/recheck/penalty", restrictTo("TEACHER", "ADMIN"), recheckController.updateLabRecheckPenalty);
+router.patch("/:labroomId/recheck/:requestId/status", restrictToLabStaff, recheckController.updateLabRecheckStatus);
 
 module.exports = router;

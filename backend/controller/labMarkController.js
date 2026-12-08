@@ -857,9 +857,13 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
         student: entry.studentId,
         labTasks: [], vivas: [], labTests: [], projects: [], quizzes: [], assignments: [],
         presentations: [], finalProject: [], labMids: [], labFinals: [],
-        labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: []
+        labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [],
+        createdBy: req.user._id,
+        createdByName: req.user.name || '',
       });
     }
+    markDoc.lastUpdatedBy = req.user._id;
+    markDoc.lastUpdatedByName = req.user.name || '';
 
     // Reaching here means a real value was submitted: a number (including 0), "A",
     // or "B". The -99/empty ungraded sentinel was already filtered out above, so
@@ -882,7 +886,11 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
       isGraded: true,
       isAbsent,
       isBypassed: isBypass,
-      file: fileData || existingRowForFile?.file || { url: '', public_id: '', fileType: '', fileName: '' }
+      file: fileData || existingRowForFile?.file || { url: '', public_id: '', fileType: '', fileName: '' },
+      createdBy: existingRowForFile?.createdBy || req.user._id,
+      createdByName: existingRowForFile?.createdByName || req.user.name || '',
+      lastUpdatedBy: req.user._id,
+      lastUpdatedByName: req.user.name || '',
     });
 
     if (fileData) {
@@ -1026,9 +1034,13 @@ exports.updateSingleStudentLabMark = catchAsync(async (req, res, next) => {
       student: studentId,
       labTasks: [], vivas: [], labTests: [], projects: [], quizzes: [], assignments: [],
       presentations: [], finalProject: [], labMids: [], labFinals: [],
-      labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: []
+      labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [],
+      createdBy: req.user._id,
+      createdByName: req.user.name || '',
     });
   }
+  markDoc.lastUpdatedBy = req.user._id;
+  markDoc.lastUpdatedByName = req.user.name || '';
 
   const standardKey = RESOLVE_LAB_CATEGORY(category);
   const cleanTitle = itemTitle.trim();
@@ -1091,7 +1103,11 @@ exports.updateSingleStudentLabMark = catchAsync(async (req, res, next) => {
     isGraded: true,
     isAbsent,
     isBypassed: isBypass,
-    file: fileData || existingItem?.file || { url: '', public_id: '', fileType: '', fileName: '' }
+    file: fileData || existingItem?.file || { url: '', public_id: '', fileType: '', fileName: '' },
+    createdBy: existingItem?.createdBy || req.user._id,
+    createdByName: existingItem?.createdByName || req.user.name || '',
+    lastUpdatedBy: req.user._id,
+    lastUpdatedByName: req.user.name || '',
   });
 
   const oldIds = fileData ? publicIdsFromAttachment(
@@ -1264,6 +1280,111 @@ const toPlainBypassLimits = (limits) => {
 // finalProject, so counting activities is a single array-length check.
 const countLabCategorySlots = (labroom, categoryKey) =>
   (Array.isArray(labroom[categoryKey]) ? labroom[categoryKey] : []).filter(a => a && a.title).length;
+
+/**
+ * AUTO-BYPASS ONE LAB CATEGORY
+ *
+ * Same rules as the classroom version: `count` is the total number of bypassed
+ * evaluations each student should end up with, existing bypasses are preserved,
+ * absent rows are chosen first, then the lowest-scoring rows, and at least one
+ * real evaluation always remains. Only `isBypassed` changes - no marks are
+ * deleted, so a bypass can be undone without re-entering anything.
+ */
+exports.autoBypassLabCategory = catchAsync(async (req, res, next) => {
+  const { labroomId } = req.params;
+  const rawCategory = String(req.body.category || '').trim();
+  if (!rawCategory) return next(new AppError('A category is required.', 400));
+
+  const standardKey = RESOLVE_LAB_CATEGORY(rawCategory);
+
+  const requested = Math.floor(Number(req.body.count));
+  if (!Number.isFinite(requested) || requested < 1) {
+    return next(new AppError('Choose how many evaluations to bypass (a whole number of 1 or more).', 400));
+  }
+
+  const labroom = await Labroom.findById(labroomId);
+  if (!labroom) return next(new AppError('Labroom not found!', 404));
+
+  const roomItems = Array.isArray(labroom[standardKey])
+    ? labroom[standardKey].filter((item) => item && item.title)
+    : [];
+  if (roomItems.length < 2) {
+    return next(new AppError('This category needs at least two evaluations before one can be bypassed.', 400));
+  }
+
+  const target = Math.min(requested, roomItems.length - 1);
+  const docs = await LabMark.find({ labroom: labroomId });
+  let studentsTouched = 0;
+  let rowsTouched = 0;
+
+  for (const doc of docs) {
+    const items = Array.isArray(doc[standardKey]) ? doc[standardKey].filter((item) => item && item.title) : [];
+    if (items.length < 2) continue;
+
+    const perStudentTarget = Math.min(target, items.length - 1);
+    let bypassed = items.filter((item) => item.isBypassed).length;
+    if (bypassed >= perStudentTarget) continue;
+
+    const candidates = items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => !item.isBypassed)
+      .sort((a, b) => {
+        const aAbsent = a.item.isAbsent ? 0 : 1;
+        const bAbsent = b.item.isAbsent ? 0 : 1;
+        if (aAbsent !== bAbsent) return aAbsent - bAbsent;
+
+        const aTotal = Number(a.item.totalMarks) || 0;
+        const bTotal = Number(b.item.totalMarks) || 0;
+        const aPct = aTotal > 0 ? (a.item.isAbsent ? 0 : effectiveMarks(a.item)) / aTotal : 0;
+        const bPct = bTotal > 0 ? (b.item.isAbsent ? 0 : effectiveMarks(b.item)) / bTotal : 0;
+        if (aPct !== bPct) return aPct - bPct;
+        return a.index - b.index;
+      });
+
+    let added = 0;
+    for (const candidate of candidates) {
+      if (bypassed >= perStudentTarget) break;
+      candidate.item.isBypassed = true;
+      candidate.item.lastUpdatedBy = req.user._id;
+      candidate.item.lastUpdatedByName = req.user.name || '';
+      bypassed += 1;
+      added += 1;
+    }
+
+    if (added === 0) continue;
+
+    doc.lastUpdatedBy = req.user._id;
+    doc.lastUpdatedByName = req.user.name || '';
+    // LabMark has no pre-save hook, so bypassing an activity must refresh the
+    // cached weighted grade here as well; otherwise the transcript keeps
+    // counting an evaluation the leaderboard has already excluded.
+    const { percentage } = computeLabWeightedPercentage(labroom, doc);
+    const graded = getGradeAndGpa(percentage);
+    doc.studentLabPercentage = percentage;
+    doc.letterGrade = graded.grade;
+    doc.gradePoint = graded.gradePoint;
+    doc.isFailing = graded.isFailing;
+    await doc.save();
+    studentsTouched += 1;
+    rowsTouched += added;
+  }
+
+  res.status(200).json({
+    status: 'success',
+    message: studentsTouched > 0
+      ? `Auto-bypassed up to ${target} ${standardKey} evaluation(s) for ${studentsTouched} student(s).`
+      : `No changes were needed - every student already had ${target} bypassed evaluation(s) in ${standardKey}.`,
+    data: {
+      category: standardKey,
+      label: standardKey,
+      requested,
+      target,
+      totalEvaluations: roomItems.length,
+      studentsTouched,
+      rowsTouched,
+    }
+  });
+});
 
 exports.getLabBypassLimits = catchAsync(async (req, res, next) => {
   const { labroomId } = req.params;

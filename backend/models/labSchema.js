@@ -23,6 +23,34 @@ const noticeAttachmentSchema = new mongoose.Schema({
   fileName: { type: String, default: '' }
 }, { _id: false });
 
+// Student request to re-check one specific lab result. Same shape as the
+// classroom version so the UI and staff workflow can be shared.
+const recheckRequestSchema = new mongoose.Schema({
+  student: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  studentName: { type: String, trim: true, default: '' },
+  studentRollNo: { type: String, uppercase: true, trim: true, default: '' },
+  category: { type: String, required: true, trim: true },
+  categoryLabel: { type: String, trim: true, default: '' },
+  itemTitle: { type: String, required: true, trim: true },
+  itemTotalMarks: { type: Number, default: 0 },
+  title: { type: String, required: true, trim: true },
+  description: { type: String, required: true, trim: true },
+  status: {
+    type: String,
+    enum: ['PENDING', 'FALSE_ALARM', 'RESOLVED'],
+    default: 'PENDING'
+  },
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  assignedToName: { type: String, trim: true, default: '' },
+  handledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  handledByName: { type: String, trim: true, default: '' },
+  handledAt: { type: Date, default: null },
+  marksIncreased: { type: Number, default: 0, min: 0 },
+  marksDecreased: { type: Number, default: 0, min: 0 },
+  penaltyApplied: { type: Number, default: 0, min: 0 },
+  readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+}, { timestamps: true });
+
 const labRoomSchema = new mongoose.Schema(
   {
     labName: { 
@@ -154,6 +182,10 @@ const labRoomSchema = new mongoose.Schema(
       deletedAt: { type: Date, default: null },
       deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
     }],
+
+    // Marks deducted from the specific result for a false-alarm recheck.
+    recheckPenaltyMarks: { type: Number, default: 3, min: 0 },
+    recheckRequests: [recheckRequestSchema],
 
     // 🚀 FULLY EXPANDED LAB EVALUATION STORAGE ARRAYS
     labTasks: [labEvaluationItemSchema],

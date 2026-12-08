@@ -1,6 +1,7 @@
 const express = require('express');
 const multer = require('multer');
 const classroomController = require('../controller/classroomController');
+const recheckController = require('../controller/recheckController');
 const { protect, restrictTo, restrictToClassStaff } = require('../middleware/authMiddleware');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -60,6 +61,14 @@ router.patch('/:classroomId/complaints/read', restrictToClassStaff, classroomCon
 // Deleting anonymous feedback is destructive and irreversible for the record, so
 // it stays admin-only even though viewing is open to all staff.
 router.delete('/:classroomId/complaints/:complaintId', restrictTo('ADMIN'), classroomController.deleteComplaint);
+
+// Result recheck requests. A student asks for one specific result to be
+// reviewed; the staff member who last touched that result is notified.
+router.post('/:classroomId/recheck', recheckController.submitClassroomRecheck);
+router.get('/:classroomId/recheck', restrictToClassStaff, recheckController.getClassroomRechecks);
+router.patch('/:classroomId/recheck/read', restrictToClassStaff, recheckController.markClassroomRechecksRead);
+router.patch('/:classroomId/recheck/penalty', restrictTo('TEACHER', 'ADMIN'), recheckController.updateClassroomRecheckPenalty);
+router.patch('/:classroomId/recheck/:requestId/status', restrictToClassStaff, recheckController.updateClassroomRecheckStatus);
 
 // Graded Items & Result Sheets Creation & Deletion
 router.post('/:classroomId/items', restrictToClassStaff, classroomController.createGradedItem);

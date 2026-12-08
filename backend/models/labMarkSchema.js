@@ -33,7 +33,11 @@ const LabItemScoreSchema = new mongoose.Schema({
   vivaAdjustedMarks: { type: Number, default: null },
   remarks: { type: String, trim: true, default: '' },
   file: { type: cloudinaryFileSchema, default: () => ({}) },
-  assignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null }
+  assignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  createdByName: { type: String, default: '' },
+  lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  lastUpdatedByName: { type: String, default: '' },
 }, { _id: false });
 
 const labMarkSchema = new mongoose.Schema(
@@ -74,7 +78,10 @@ const labMarkSchema = new mongoose.Schema(
     letterGrade: { type: String, default: 'In Progress (Sessional)' },
     gradePoint: { type: Number, default: 0, min: 0, max: 4 },
     isFailing: { type: Boolean, default: false },
-    lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    createdByName: { type: String, default: '' },
+    lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    lastUpdatedByName: { type: String, default: '' }
   },
   { timestamps: true }
 );
