@@ -10,7 +10,7 @@ import NoticeAttachment from './NoticeAttachment';
  * the edit form on purpose: re-uploading a file to change a typo is a bad trade,
  * and the backend keeps the existing attachment when the field is omitted.
  */
-const NoticeCard = ({ notice, canManage, onEdit, onDelete, busy = false, compact = false }) => {
+const NoticeCard = ({ notice, id, canManage, onEdit, onDelete, busy = false, compact = false }) => {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(notice.title || '');
   const [content, setContent] = useState(notice.content || '');
@@ -51,7 +51,7 @@ const NoticeCard = ({ notice, canManage, onEdit, onDelete, busy = false, compact
     && new Date(notice.updatedAt).getTime() - new Date(notice.createdAt).getTime() > 1000;
 
   return (
-    <div className={`lm-inset w-full min-w-0 p-3.5 sm:p-4 lg:p-5 space-y-3 ${compact ? 'border-l-2 border-l-orange-300/50' : 'border-l-2 border-l-slate-500/25'}`}>
+    <div id={id} className={`lm-inset w-full min-w-0 p-3.5 sm:p-4 lg:p-5 space-y-3 ${compact ? 'border-l-2 border-l-orange-300/50' : 'border-l-2 border-l-slate-500/25'}`}>
       {editing ? (
         <form onSubmit={save} className="space-y-3">
           <input
@@ -140,7 +140,7 @@ const NoticeCard = ({ notice, canManage, onEdit, onDelete, busy = false, compact
                     <NoticeAttachment
                       key={`${item.public_id || item.url}-${index}`}
                       attachment={item}
-                      showPreview={false}
+                      showPreview={attachmentList.length === 1}
                     />
                   ))}
                 </div>

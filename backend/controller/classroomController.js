@@ -12,6 +12,17 @@ const { normaliseNoticeAttachment, normaliseNoticeAttachments } = require('../ut
 const { normalizeVivaScore, withVivaAdjusted, VIVA_MAX } = require('../utils/viva');
 const { deleteAssignmentsForRoom } = require('./assignmentController');
 
+const escapeEmailHtml = (value) => String(value || '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
+const emailPlainText = (value) => escapeEmailHtml(value).replace(/\r?\n/g, '<br>');
+
+const clientBaseUrl = () => String(process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/$/, '');
+
 // Helper: Normalize Schema Target Keys Safely (Mapped to Fixed University Categories)
 const STANDARD_CATEGORY_KEYS = ['quizzes','assignments','presentations','projects','homework','classActivities','classParticipation','vivas','specialMarks','mids','finals','finalProject'];
 const getNormalizedTargetKey = (rawType = '') => {
@@ -1113,6 +1124,8 @@ exports.postNotice = catchAsync(async (req, res, next) => {
   const savedNotice = classroom.notices[classroom.notices.length - 1];
 
   if (classroom.students && classroom.students.length > 0) {
+    const baseUrl = clientBaseUrl();
+    const noticeLink = baseUrl ? `${baseUrl}/classroom/${classroom._id}?notice=${savedNotice._id}` : '';
     const noticePromises = classroom.students.map(async (student) => {
       const studentEmail = student.personalNotificationEmail || student.email;
       if (studentEmail && !studentEmail.includes('@temp.pucit.edu.pk')) {
@@ -1120,12 +1133,15 @@ exports.postNotice = catchAsync(async (req, res, next) => {
           to: studentEmail,
           subject: `New Notice: ${classroom.className} - ${newNotice.title}`,
           title: `Announcement: ${newNotice.title}`,
-          bodyText: `<strong>${req.user.name}</strong> (${req.user.role}) posted a new announcement in <strong>${classroom.className}</strong>.<br><br><em>"${newNotice.content}"</em>`,
+          bodyText: `<strong>${escapeEmailHtml(req.user.name)}</strong> (${escapeEmailHtml(req.user.role)}) posted a new announcement in <strong>${escapeEmailHtml(classroom.className)}</strong>.<br><br><span style="color:#e4e4e7;">${emailPlainText(newNotice.content)}</span>`,
           details: [
             { label: 'Course', value: classroom.className },
             { label: 'Notice Title', value: newNotice.title },
             { label: 'Posted By', value: `${req.user.name} (${req.user.role})` }
-          ]
+          ],
+          kind: 'notice',
+          actionUrl: noticeLink,
+          actionLabel: 'View Details in Portal'
         });
       }
     });

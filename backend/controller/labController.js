@@ -12,6 +12,17 @@ const { normaliseNoticeAttachment, normaliseNoticeAttachments } = require('../ut
 const { normalizeVivaScore } = require('../utils/viva');
 const { deleteAssignmentsForRoom } = require('./assignmentController');
 
+const escapeEmailHtml = (value) => String(value || '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
+const emailPlainText = (value) => escapeEmailHtml(value).replace(/\r?\n/g, '<br>');
+
+const clientBaseUrl = () => String(process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/$/, '');
+
 // Helper: Sort roll numbers numerically on the last digits (BITF26A002 -> 2)
 const getRollDigits = (rollNo = '') => {
   const digits = String(rollNo || '').replace(/\D/g, '');
@@ -1666,6 +1677,8 @@ exports.postLabNotice = catchAsync(async (req, res, next) => {
   const savedNotice = labroom.notices[labroom.notices.length - 1];
 
   if (labroom.students && labroom.students.length > 0) {
+    const baseUrl = clientBaseUrl();
+    const noticeLink = baseUrl ? `${baseUrl}/labrooms/${labroom._id}?notice=${savedNotice._id}` : '';
     const noticePromises = labroom.students.map(async (student) => {
       const studentEmail = student.personalNotificationEmail || student.email;
       if (studentEmail && !studentEmail.includes('@temp.pucit.edu.pk')) {
@@ -1673,12 +1686,15 @@ exports.postLabNotice = catchAsync(async (req, res, next) => {
           to: studentEmail,
           subject: `Lab Notice: ${labroom.labName} - ${newNotice.title}`,
           title: `Lab Announcement: ${newNotice.title}`,
-          bodyText: `<strong>${req.user.name}</strong> posted a new notice in lab <strong>${labroom.labName}</strong>.<br><br><em>"${newNotice.content}"</em>`,
+          bodyText: `<strong>${escapeEmailHtml(req.user.name)}</strong> posted a new notice in lab <strong>${escapeEmailHtml(labroom.labName)}</strong>.<br><br><span style="color:#e4e4e7;">${emailPlainText(newNotice.content)}</span>`,
           details: [
             { label: 'Lab Course', value: labroom.labName },
             { label: 'Notice Title', value: newNotice.title },
             { label: 'Posted By', value: `${req.user.name} (${req.user.role})` }
-          ]
+          ],
+          kind: 'notice',
+          actionUrl: noticeLink,
+          actionLabel: 'View Details in Portal'
         });
       }
     });

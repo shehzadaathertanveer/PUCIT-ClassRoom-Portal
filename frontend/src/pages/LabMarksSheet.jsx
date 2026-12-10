@@ -18,6 +18,7 @@ import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { normalizeVivaScore, VIVA_MAX, rowFinalMarks } from '../utils/viva';
+import StatRangeBubbles from '../components/StatRangeBubbles';
 
 const UNGRADED_MARK = '-99';
 // "B" bypasses this activity: the backend drops it from BOTH the earned and the
@@ -596,6 +597,50 @@ const LabMarksSheet = () => {
     });
   }, [students, showUnassignedOnly, unassignedStudentIds]);
 
+  const sheetSummary = useMemo(() => {
+    const entries = students.map((student) => {
+      const id = student._id.toString();
+      const input = markInputs[id] || {};
+      const raw = String(input.obtainedMarks ?? '').trim();
+      const isUngraded = raw === UNGRADED_MARK || raw === '';
+      const isAbsent = !!input.isAbsent || raw.toUpperCase() === 'A';
+      const isBypassed = !!input.isBypassed || raw.toUpperCase() === BYPASS_MARK;
+      const marks = rowFinalMarks({
+        obtainedMarks: raw,
+        isAbsent,
+        isBypassed,
+        isUngraded,
+        vivaEnabled: hasViva,
+        vivaMarks: normalizeVivaScore(vivaInputs[id]),
+      });
+      if (marks === null || !Number.isFinite(marks)) return null;
+      return { name: student.name || '', rollNo: student.rollNo || '', marks: Number(marks) };
+    }).filter(Boolean);
+
+    if (!entries.length) return null;
+    const total = entries.reduce((sum, entry) => sum + entry.marks, 0);
+    const outOf = Number(totalMarks) || 0;
+    const pct = (marks) => (outOf > 0 ? (marks / outOf) * 100 : 0);
+    const min = entries.reduce((lowest, entry) => (entry.marks < lowest.marks ? entry : lowest));
+    const max = entries.reduce((highest, entry) => (entry.marks > highest.marks ? entry : highest));
+    const average = total / entries.length;
+
+    return {
+      count: entries.length,
+      total: outOf,
+      min: { marks: min.marks, pct: pct(min.marks) },
+      max: { marks: max.marks, pct: pct(max.marks) },
+      average: { marks: average, pct: pct(average) },
+      minStudent: { name: min.name, rollNo: min.rollNo },
+      maxStudent: { name: max.name, rollNo: max.rollNo },
+    };
+  }, [students, markInputs, vivaInputs, hasViva, totalMarks]);
+
+  const sheetCreatedBy = useMemo(() => {
+    const names = [...new Set(Object.values(markInputs).map((entry) => entry?.createdByName).filter(Boolean))];
+    return names.join(', ');
+  }, [markInputs]);
+
   if (loading) {
     return (
       <div className="lm-canvas min-h-dvh overflow-x-hidden flex flex-col items-center justify-center p-6">
@@ -694,6 +739,22 @@ const LabMarksSheet = () => {
       {/* Spreadsheet Main Area */}
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 flex-grow min-w-0">
         <section className="lm-card p-4 sm:p-6 space-y-5 min-w-0">
+
+            <div className="flex flex-col gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3 sm:p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="lm-eyebrow text-blue-300">Created By</p>
+                  <p className="truncate text-xs font-semibold text-slate-200" title={sheetCreatedBy || ''}>
+                    {sheetCreatedBy || '—'}
+                  </p>
+                </div>
+                {sheetSummary && (
+                  <div className="w-full min-w-0 sm:w-72">
+                    <StatRangeBubbles stats={sheetSummary} mode="marks" total={totalMarks} showStudents accent="blue" />
+                  </div>
+                )}
+              </div>
+            </div>
 
             {/* Lab activity meta + top actions */}
             <div className="flex flex-col lg:flex-row items-stretch lg:items-end justify-between gap-4">
@@ -876,11 +937,9 @@ const LabMarksSheet = () => {
                           <td className="font-mono text-blue-300 font-bold whitespace-nowrap">{student.rollNo || 'N/A'}</td>
                           <td className="text-slate-100 font-medium whitespace-nowrap">
                             {student.name}
-                            {(inputData.createdByName || inputData.lastUpdatedByName) && (
+                            {inputData.lastUpdatedByName && (
                               <span className="block text-[9px] sm:text-[10px] font-normal text-slate-500">
-                                {inputData.createdByName ? `Added by ${inputData.createdByName}` : ''}
-                                {inputData.createdByName && inputData.lastUpdatedByName ? ' · ' : ''}
-                                {inputData.lastUpdatedByName ? `Updated by ${inputData.lastUpdatedByName}` : ''}
+                                Updated by {inputData.lastUpdatedByName}
                               </span>
                             )}
                           </td>

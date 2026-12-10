@@ -211,11 +211,45 @@ const getEmailQuotaStatus = async () => {
 // logs every failure loudly and returns false so callers can surface the issue.
 // ---------------------------------------------------------------------------
 
-const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null }) => {
+const EMAIL_ICONS = {
+  notice: "https://img.icons8.com/material-rounded/48/f4f4f5/chat.png",
+  announcement: "https://img.icons8.com/material-rounded/48/f4f4f5/chat.png",
+  marks: "https://img.icons8.com/material-rounded/48/f4f4f5/bar-chart.png",
+  grade: "https://img.icons8.com/material-rounded/48/f4f4f5/bar-chart.png",
+  result: "https://img.icons8.com/material-rounded/48/f4f4f5/bar-chart.png",
+  recheck: "https://img.icons8.com/material-rounded/48/f4f4f5/edit-property.png",
+  assignment: "https://img.icons8.com/material-rounded/48/f4f4f5/task.png",
+  security: "https://img.icons8.com/material-rounded/48/f4f4f5/lock.png",
+  account: "https://img.icons8.com/material-rounded/48/f4f4f5/user.png",
+  quota: "https://img.icons8.com/material-rounded/48/f4f4f5/settings.png",
+  default: "https://img.icons8.com/material-rounded/48/f4f4f5/bell.png",
+};
+
+const resolveEmailIcon = (kind, subject) => {
+  const explicit = String(kind || "").toLowerCase().trim();
+  if (EMAIL_ICONS[explicit]) return EMAIL_ICONS[explicit];
+
+  const text = String(subject || "").toLowerCase();
+  if (text.includes("notice") || text.includes("announcement")) return EMAIL_ICONS.notice;
+  if (text.includes("recheck")) return EMAIL_ICONS.recheck;
+  if (text.includes("mark") || text.includes("grade") || text.includes("score") || text.includes("result")) return EMAIL_ICONS.marks;
+  if (text.includes("assignment") || text.includes("task")) return EMAIL_ICONS.assignment;
+  if (text.includes("otp") || text.includes("password") || text.includes("verify") || text.includes("activation") || text.includes("security")) return EMAIL_ICONS.security;
+  return EMAIL_ICONS.default;
+};
+
+const escapeHtmlAttr = (value) => String(value || "")
+  .replace(/&/g, "&amp;")
+  .replace(/"/g, "&quot;")
+  .replace(/</g, "&lt;")
+  .replace(/>/g, "&gt;");
+
+const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null, kind = "", actionUrl = "", actionLabel = "View details" }) => {
   const timestamp = new Date().toLocaleString("en-US", {
     dateStyle: "medium",
     timeStyle: "short",
   });
+  const icon = resolveEmailIcon(kind, subject);
 
   let otpBoxesHtml = "";
   if (otpCode) {
@@ -295,15 +329,36 @@ const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null }) =
               <!-- Main Content Area -->
               <tr>
                 <td style="padding: 32px;">
-                  <h2 style="margin: 0 0 16px 0; font-size: 20px; font-weight: 700; color: #f4f4f5; letter-spacing: -0.025em;">
-                    ${title}
-                  </h2>
-                  <p style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #a1a1aa;">
+                  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
+                    <tr>
+                      <td style="width: 44px; height: 44px; background-color: #27272a; border: 1px solid #3f3f46; border-radius: 12px; text-align: center; vertical-align: middle;">
+                        <img src="${icon}" alt="" width="24" height="24" style="display: block; margin: 0 auto; border: 0; outline: none; text-decoration: none;" />
+                      </td>
+                      <td style="padding-left: 14px; vertical-align: middle;">
+                        <h2 style="margin: 0; font-size: 20px; font-weight: 700; color: #f4f4f5; letter-spacing: -0.025em;">
+                          ${title}
+                        </h2>
+                      </td>
+                    </tr>
+                  </table>
+                  <p style="margin: 16px 0 20px 0; font-size: 14px; line-height: 1.6; color: #a1a1aa;">
                     ${bodyText}
                   </p>
 
                   ${otpBoxesHtml}
                   ${detailsHtml}
+
+                  ${actionUrl ? `
+                  <table role="presentation" border="0" cellpadding="0" cellspacing="0" style="margin-top: 24px;">
+                    <tr>
+                      <td style="border-radius: 10px; background-color: #f97316;">
+                        <a href="${escapeHtmlAttr(actionUrl)}" style="display: inline-block; padding: 12px 22px; font-size: 14px; font-weight: 700; color: #0b0b0d; text-decoration: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+                          ${actionLabel}
+                        </a>
+                      </td>
+                    </tr>
+                  </table>
+                  ` : ""}
 
                   <div style="margin-top: 32px; padding-top: 20px; border-top: 1px solid #27272a; font-size: 12px; color: #71717a; line-height: 1.5;">
                     Automated secure notification.<br>
@@ -456,7 +511,7 @@ const sendViaGmail = async (to, subject, htmlContent) => {
   return { ok: true, via: "Gmail SMTP" };
 };
 
-const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode, importance = "normal", critical = false }) => {
+const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode, importance = "normal", critical = false, kind = "", actionUrl = "", actionLabel = "View details" }) => {
   if (!to) return false;
 
   const isImportant = importance === "important";
@@ -493,7 +548,7 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
     return false;
   }
 
-  const htmlContent = buildHtml({ subject, title, bodyText, details, otpCode });
+  const htmlContent = buildHtml({ subject, title, bodyText, details, otpCode, kind, actionUrl, actionLabel });
   const failures = [];
 
   // Attempt 1: Brevo API

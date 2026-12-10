@@ -63,12 +63,14 @@ router.patch('/:classroomId/complaints/read', restrictToClassStaff, classroomCon
 router.delete('/:classroomId/complaints/:complaintId', restrictTo('ADMIN'), classroomController.deleteComplaint);
 
 // Result recheck requests. A student asks for one specific result to be
-// reviewed; the staff member who last touched that result is notified.
+// reviewed; the staff member who added that result is notified and owns it.
 router.post('/:classroomId/recheck', recheckController.submitClassroomRecheck);
 router.get('/:classroomId/recheck', restrictToClassStaff, recheckController.getClassroomRechecks);
 router.patch('/:classroomId/recheck/read', restrictToClassStaff, recheckController.markClassroomRechecksRead);
 router.patch('/:classroomId/recheck/penalty', restrictTo('TEACHER', 'ADMIN'), recheckController.updateClassroomRecheckPenalty);
 router.patch('/:classroomId/recheck/:requestId/status', restrictToClassStaff, recheckController.updateClassroomRecheckStatus);
+// Deleting is destructive and leaves no trace for staff, so it stays admin-only.
+router.delete('/:classroomId/recheck/:requestId', restrictTo('ADMIN'), recheckController.deleteClassroomRecheck);
 
 // Graded Items & Result Sheets Creation & Deletion
 router.post('/:classroomId/items', restrictToClassStaff, classroomController.createGradedItem);

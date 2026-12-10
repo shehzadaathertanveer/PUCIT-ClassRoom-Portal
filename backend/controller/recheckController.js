@@ -15,6 +15,15 @@ const {
 } = require('../utils/labWeights');
 const { getGradeAndGpa } = require('../utils/gradeScale');
 
+const escapeEmailHtml = (value) => String(value || '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
+
+const emailPlainText = (value) => escapeEmailHtml(value).replace(/\r?\n/g, '<br>');
+
 const CLASSROOM_SINGLE_KEYS = ['mids', 'finals', 'finalProject'];
 
 const CLASSROOM_CATEGORY_MAP = {
@@ -130,28 +139,59 @@ const buildConfigs = () => ({
 
 const configs = buildConfigs();
 
+// A request belongs to the person who actually graded it, not the course owner.
+// `assignedTo` is stamped with the original marker at submit time, so the
+// assigned staff member and admins are the only ones who may resolve it. The
+// course teacher is only a fallback for legacy requests that predate assignment
+// and therefore carry no `assignedTo`.
 const staffCanEdit = (req, room, request) => {
   if (!req.user) return false;
   if (req.user.role === 'ADMIN') return true;
-  if (String(request.assignedTo || '') === String(req.user._id)) return true;
-  if (room.teacher && String(room.teacher) === String(req.user._id)) return true;
-  if (room.createdBy && String(room.createdBy) === String(req.user._id)) return true;
+  if (request.assignedTo && String(request.assignedTo) === String(req.user._id)) return true;
+  if (!request.assignedTo) {
+    if (room.teacher && String(room.teacher) === String(req.user._id)) return true;
+    if (room.createdBy && String(room.createdBy) === String(req.user._id)) return true;
+  }
   return false;
 };
 
+// Resolves the staff member a recheck should be routed to. The person who added
+// the marks is the one who owns the recheck, but a course owner who merely saved
+// the sheet later must not steal it back from the actual grader. So a non-owner
+// author (item creator, then last editor, then sheet creator/editor) is preferred
+// and the course owner is only used when nobody else is recorded.
 const findAssignedStaff = async (item, doc, room) => {
-  const directId = item?.lastUpdatedBy || doc?.lastUpdatedBy;
-  if (directId) {
-    const user = await User.findById(directId).select('name email personalNotificationEmail').lean();
+  const ownerId = room.teacher || room.createdBy;
+  const candidates = [
+    { id: item?.createdBy, name: item?.createdByName },
+    { id: item?.lastUpdatedBy, name: item?.lastUpdatedByName },
+    { id: doc?.createdBy, name: doc?.createdByName },
+    { id: doc?.lastUpdatedBy, name: doc?.lastUpdatedByName },
+  ].filter((candidate) => candidate.id);
+
+  // Non-owner markers first: the whole point is that the course instructor who
+  // did not add the marks should not receive the request just because they are
+  // the room owner.
+  const ordered = [
+    ...candidates.filter((candidate) => String(candidate.id) !== String(ownerId)),
+    ...candidates.filter((candidate) => String(candidate.id) === String(ownerId)),
+  ];
+
+  const seen = new Set();
+  for (const candidate of ordered) {
+    const id = candidate.id;
+    if (!id || seen.has(String(id))) continue;
+    seen.add(String(id));
+    const user = await User.findById(id).select('name email personalNotificationEmail').lean();
     if (user) {
       return {
         _id: user._id,
-        name: item?.lastUpdatedByName || doc?.lastUpdatedByName || user.name || 'Staff',
+        name: candidate.name || user.name || 'Staff',
         email: user.personalNotificationEmail || user.email || '',
       };
     }
   }
-  const ownerId = room.teacher || room.createdBy;
+
   if (ownerId) {
     const owner = await User.findById(ownerId).select('name email personalNotificationEmail').lean();
     if (owner) {
@@ -227,17 +267,33 @@ const makeSubmit = (cfg) => catchAsync(async (req, res, next) => {
 
   if (assigned.email && !assigned.email.includes('@temp.pucit.edu.pk')) {
     try {
+      const studentLabel = `${req.user.name || 'A student'}${req.user.rollNo ? ` (${req.user.rollNo})` : ''}`;
+      const currentMarks = Number.isFinite(Number(item.obtainedMarks))
+        ? `${item.obtainedMarks} / ${item.totalMarks}`
+        : `Total ${item.totalMarks}`;
+      const baseUrl = String(process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/$/, '');
+      const roomPath = cfg.key === 'lab' ? 'labrooms' : 'classroom';
+      const roomLink = baseUrl ? `${baseUrl}/${roomPath}/${room._id}` : '';
+
       await sendStyledEmail({
         to: assigned.email,
         subject: `Recheck Request: ${normalizedTitle}`,
         title: 'New Recheck Request',
-        bodyText: `<strong>${req.user.name || 'A student'}</strong> asked to recheck <strong>${normalizedTitle}</strong> in ${cfg.roomLabel} <strong>${room[cfg.roomField] || ''}</strong>.`,
+        bodyText: `<strong>${escapeEmailHtml(req.user.name || 'A student')}</strong> asked to recheck <strong>${escapeEmailHtml(normalizedTitle)}</strong> in ${cfg.roomLabel} <strong>${escapeEmailHtml(room[cfg.roomField] || '')}</strong>.<br><br><strong>What looks wrong:</strong><br><span style="color:#e4e4e7;">${emailPlainText(description)}</span>`,
         details: [
-          { label: 'Student', value: `${req.user.name || 'Unknown'}${req.user.rollNo ? ` (${req.user.rollNo})` : ''}` },
-          { label: 'Result', value: `${rawCategory || category}: ${normalizedTitle}` },
-          { label: 'Their title', value: String(title).trim() },
-          { label: 'What looks wrong', value: String(description).trim() },
+          { label: 'Student', value: escapeEmailHtml(studentLabel) },
+          { label: cfg.key === 'lab' ? 'Lab Course' : 'Course', value: escapeEmailHtml(room[cfg.roomField] || '') },
+          { label: 'Category', value: escapeEmailHtml(rawCategory || category) },
+          { label: 'Result', value: escapeEmailHtml(normalizedTitle) },
+          { label: 'Current marks', value: escapeEmailHtml(currentMarks) },
+          { label: 'Request title', value: escapeEmailHtml(String(title).trim()) },
+          { label: 'Submitted', value: new Date().toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) },
         ],
+        kind: 'recheck',
+        importance: 'important',
+        critical: true,
+        actionUrl: roomLink,
+        actionLabel: 'Open Recheck Inbox',
       });
     } catch (err) {
       console.warn('Failed to send recheck email:', err.message);
@@ -246,7 +302,7 @@ const makeSubmit = (cfg) => catchAsync(async (req, res, next) => {
 
   res.status(201).json({
     status: 'success',
-    message: 'Recheck request sent to your teacher.',
+    message: 'Recheck request sent to the staff member who graded this result.',
     data: { request: room.recheckRequests[room.recheckRequests.length - 1] },
   });
 });
@@ -458,14 +514,43 @@ const makeUpdateStatus = (cfg) => catchAsync(async (req, res, next) => {
   });
 });
 
+// Admin-only hard delete. Unlike resolving, this removes the request entirely so
+// no record of it remains in the room for staff to see. Guarded at the route and
+// re-checked here so the controller stays safe if ever mounted elsewhere.
+const makeDelete = (cfg) => catchAsync(async (req, res, next) => {
+  const roomId = req.params[cfg.routeParam];
+  const { requestId } = req.params;
+
+  if (req.user.role !== 'ADMIN') {
+    return next(new AppError('Only an administrator can delete a recheck request.', 403));
+  }
+
+  const room = await cfg.roomModel.findById(roomId);
+  if (!room) return next(new AppError('Room not found!', 404));
+
+  const request = (room.recheckRequests || []).id(requestId);
+  if (!request) return next(new AppError('Recheck request not found.', 404));
+
+  room.recheckRequests.pull(requestId);
+  await room.save();
+
+  res.status(200).json({
+    status: 'success',
+    message: 'Recheck request deleted.',
+    data: { requestId },
+  });
+});
+
 exports.submitClassroomRecheck = makeSubmit(configs.classroom);
 exports.getClassroomRechecks = makeList(configs.classroom);
 exports.markClassroomRechecksRead = makeMarkRead(configs.classroom);
 exports.updateClassroomRecheckPenalty = makePenalty(configs.classroom);
 exports.updateClassroomRecheckStatus = makeUpdateStatus(configs.classroom);
+exports.deleteClassroomRecheck = makeDelete(configs.classroom);
 
 exports.submitLabRecheck = makeSubmit(configs.lab);
 exports.getLabRechecks = makeList(configs.lab);
 exports.markLabRechecksRead = makeMarkRead(configs.lab);
 exports.updateLabRecheckPenalty = makePenalty(configs.lab);
 exports.updateLabRecheckStatus = makeUpdateStatus(configs.lab);
+exports.deleteLabRecheck = makeDelete(configs.lab);

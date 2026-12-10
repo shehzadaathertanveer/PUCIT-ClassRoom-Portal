@@ -192,5 +192,7 @@ router.get("/:labroomId/recheck", restrictToLabStaff, recheckController.getLabRe
 router.patch("/:labroomId/recheck/read", restrictToLabStaff, recheckController.markLabRechecksRead);
 router.patch("/:labroomId/recheck/penalty", restrictTo("TEACHER", "ADMIN"), recheckController.updateLabRecheckPenalty);
 router.patch("/:labroomId/recheck/:requestId/status", restrictToLabStaff, recheckController.updateLabRecheckStatus);
+// Deleting is destructive and leaves no trace for staff, so it stays admin-only.
+router.delete("/:labroomId/recheck/:requestId", restrictTo("ADMIN"), recheckController.deleteLabRecheck);
 
 module.exports = router;

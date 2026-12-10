@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   AcademicCapIcon,
   ArrowDownTrayIcon,
@@ -41,6 +41,7 @@ import BypassLimitsPanel from '../components/BypassLimitsPanel';
 import GradeBadge from '../components/GradeBadge';
 import RoomColorPicker from '../components/RoomColorPicker';
 import ExportMenu from '../components/ExportMenu';
+import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 import { effectiveMarks } from '../utils/viva';
 import {
@@ -93,7 +94,21 @@ const LabroomDetail = () => {
   const [noticeFiles, setNoticeFiles] = useState([]);
   const [postingNotice, setPostingNotice] = useState(false);
   const [busyNoticeId, setBusyNoticeId] = useState('');
-  const [showAllNotices, setShowAllNotices] = useState(false);
+  const [searchParams] = useSearchParams();
+  const targetNoticeId = searchParams.get('notice');
+  const [showAllNotices, setShowAllNotices] = useState(() => Boolean(targetNoticeId));
+
+  useEffect(() => {
+    if (!targetNoticeId) return;
+    const timer = setTimeout(() => {
+      const el = document.getElementById(`notice-${targetNoticeId}`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('ring-2', 'ring-cyan-400/60');
+      setTimeout(() => el.classList.remove('ring-2', 'ring-cyan-400/60'), 2500);
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [targetNoticeId, labroom]);
 
   const noticeFilePreviews = useMemo(
     () => noticeFiles.map((file) => (file.type?.startsWith('image/') ? URL.createObjectURL(file) : '')),
@@ -136,6 +151,7 @@ const LabroomDetail = () => {
   const [loadingRechecks, setLoadingRechecks] = useState(false);
   const [recheckDrafts, setRecheckDrafts] = useState({});
   const [resolvingRecheckId, setResolvingRecheckId] = useState('');
+  const [deletingRecheckId, setDeletingRecheckId] = useState('');
   const [savingPenalty, setSavingPenalty] = useState(false);
 
   // Auto-bypass helper
@@ -500,6 +516,27 @@ const LabroomDetail = () => {
       showToast(err.response?.data?.message || 'Could not resolve recheck.', 'error');
     } finally {
       setResolvingRecheckId('');
+    }
+  };
+
+  const deleteRecheck = async (request) => {
+    const confirmed = await confirmDialog({
+      title: 'Delete this recheck request?',
+      message: 'This permanently removes the request and leaves no record for staff. This cannot be undone.',
+      confirmLabel: 'Delete request',
+      cancelLabel: 'Cancel',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    try {
+      setDeletingRecheckId(request._id);
+      const res = await API.delete(`/labrooms/${labroomId}/recheck/${request._id}`);
+      showToast(res.data?.message || 'Recheck request deleted.');
+      await fetchRechecks();
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not delete recheck request.', 'error');
+    } finally {
+      setDeletingRecheckId('');
     }
   };
 
@@ -1104,8 +1141,20 @@ const LabroomDetail = () => {
     getItemMarkStats(labAnalytics?.rankings, targetKey, itemTitle, studentMark ? [studentMark] : []);
   const getCategoryStats = (targetKey) => getCategoryMarkStats(labAnalytics?.rankings, targetKey);
   const getComponentStatsFor = (field) => getComponentStats(labAnalytics?.rankings, field);
-  const fmtRange = (s) => `Min ${s.min.marks} · Avg ${s.average.marks} · Max ${s.max.marks}`;
-  const fmtPctRange = (s) => `Min ${s.min.pct}% · Avg ${s.average.pct}% · Max ${s.max.pct}%`;
+
+  // Who graded a category for this student. Students only need one marker name,
+  // so the last editor is preferred and duplicates are collapsed.
+  const getCategoryMarker = (catName) => {
+    if (!studentMark) return '';
+    const entries = studentMark[getCategoryTargetKey(catName)];
+    const list = Array.isArray(entries) ? entries : (entries ? [entries] : []);
+    const names = [];
+    list.forEach(entry => {
+      const name = entry?.lastUpdatedByName || entry?.createdByName;
+      if (name && !names.includes(name)) names.push(name);
+    });
+    return names.join(', ');
+  };
 
   const getItemGradedCount = (targetKey, itemTitle) => {
     const rankings = labAnalytics?.rankings || [];
@@ -1517,6 +1566,7 @@ const LabroomDetail = () => {
               reversedNotices.map((n) => (
                 <NoticeCard
                   key={n._id || `${n.createdAt}-${n.title}`}
+                  id={n._id ? `notice-${n._id}` : undefined}
                   notice={n}
                   canManage={canManageNotice(n)}
                   busy={busyNoticeId === (n._id || '')}
@@ -1558,6 +1608,7 @@ const LabroomDetail = () => {
             ) : (
               <NoticeCard
                 notice={latestNotice}
+                id={latestNotice._id ? `notice-${latestNotice._id}` : undefined}
                 compact
                 canManage={canManageNotice(latestNotice)}
                 busy={busyNoticeId === (latestNotice?._id || '')}
@@ -1647,9 +1698,10 @@ const LabroomDetail = () => {
                       <p className="text-[10px] sm:text-xs text-slate-400 font-mono">
                         Final marks: {studentLabMarks}/{labTotalMarks}
                       </p>
-                      <p className="text-[9px] sm:text-[10px] text-slate-400 font-mono break-words">
-                        Class % Min / Avg / Max: {fmtPctRange(getComponentStatsFor('percentage'))}
-                      </p>
+                      <div className="pt-1 space-y-1">
+                        <span className="block text-[9px] sm:text-[10px] text-slate-400 uppercase font-bold tracking-wider">Class % Min / Avg / Max</span>
+                        <StatRangeBubbles stats={getComponentStatsFor('percentage')} mode="pct" accent="blue" />
+                      </div>
                       <div className="pt-1">
                         <GradeBadge grade={studentAnalyticsData.letterGrade} gradePoint={studentAnalyticsData.gradePoint} />
                       </div>
@@ -1666,6 +1718,7 @@ const LabroomDetail = () => {
                       {sessionalActivitiesList.map((act, i) => {
                         const catPct = Number(studentAnalyticsData.categories?.[act.category] || 0);
                         const classStats = getCategoryStats(getCategoryTargetKey(act.category));
+                        const marker = getCategoryMarker(act.category);
                         const weight = Number(act.allocatedMarks) || 0;
                         // The activity's own percentage resolved against its share
                         // of the lab total, i.e. how many of the lab's marks it
@@ -1681,9 +1734,15 @@ const LabroomDetail = () => {
                             <span className="text-[9px] sm:text-[10px] text-slate-300 font-mono">
                               contributes {contrib.toFixed(2)}/{(labTotalMarks * weight / labWeightTotal).toFixed(2)} marks
                             </span>
-                            <span className="pt-1 border-t border-white/[0.06] block text-[9px] sm:text-[10px] text-slate-500 font-mono break-words">
-                              Class Min / Avg / Max: {fmtRange(classStats)}{classStats.total > 0 ? ` / ${classStats.total}` : ''}
-                            </span>
+                            <div className="pt-1 border-t border-white/[0.06] space-y-1">
+                              <span className="block text-[9px] sm:text-[10px] text-slate-500 uppercase font-bold">Class Min / Avg / Max{classStats.total > 0 ? ` (of ${classStats.total})` : ''}</span>
+                              <StatRangeBubbles stats={classStats} mode="marks" total={classStats.total} accent="blue" />
+                            </div>
+                            {marker && (
+                              <span className="block text-[9px] sm:text-[10px] text-slate-500 break-words">
+                                Marked by <span className="text-slate-300 font-semibold">{marker}</span>
+                              </span>
+                            )}
                           </div>
                         );
                       })}
@@ -1699,12 +1758,14 @@ const LabroomDetail = () => {
                       <p className="text-[10px] sm:text-xs text-slate-400 font-mono">
                         Class average marks: {Number(labAnalytics?.classAverages?.overallMarks ?? 0).toFixed(2)}/{Number(labroom?.totalMarks) || 100}
                       </p>
-                      <p className="text-[9px] sm:text-[10px] text-slate-500 font-mono break-words">
-                        % Min / Avg / Max: {fmtPctRange(getComponentStatsFor('percentage'))}
-                      </p>
-                      <p className="text-[9px] sm:text-[10px] text-slate-500 font-mono break-words">
-                        Marks Min / Avg / Max: {fmtRange(getComponentStatsFor('finalMarks'))}/{Number(labroom?.totalMarks) || 100}
-                      </p>
+                      <div className="pt-1 space-y-1">
+                        <span className="block text-[9px] sm:text-[10px] text-slate-500 uppercase font-bold">% Min / Avg / Max</span>
+                        <StatRangeBubbles stats={getComponentStatsFor('percentage')} mode="pct" accent="blue" showStudents />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="block text-[9px] sm:text-[10px] text-slate-500 uppercase font-bold">Marks Min / Avg / Max</span>
+                        <StatRangeBubbles stats={getComponentStatsFor('finalMarks')} mode="marks" total={Number(labroom?.totalMarks) || 100} accent="blue" showStudents />
+                      </div>
                     </div>
                     {/* Cohort GPA on the same 4.00 scale as the classroom, so a
                         student's practical and theory grade points can be compared
@@ -1754,9 +1815,10 @@ const LabroomDetail = () => {
                             <span className="block text-[9px] sm:text-[10px] text-slate-300 font-mono">
                               class avg {contrib.toFixed(2)}/{(labTotalMarks * weight / labWeightTotal).toFixed(2)} marks
                             </span>
-                            <span className="block text-[9px] sm:text-[10px] text-slate-500 font-mono break-words">
-                              Min / Avg / Max: {fmtRange(stats)}{stats.total > 0 ? ` / ${stats.total}` : ''}
-                            </span>
+                            <div className="pt-1 space-y-1">
+                              <span className="block text-[9px] sm:text-[10px] text-slate-500 font-mono">Min / Avg / Max{stats.total > 0 ? ` (of ${stats.total})` : ''}</span>
+                              <StatRangeBubbles stats={stats} mode="marks" total={stats.total} accent="blue" showStudents />
+                            </div>
                           </div>
                         );
                       })}
@@ -1958,6 +2020,9 @@ const LabroomDetail = () => {
                     const obtained = effectiveMarks(studentItemScore);
                     const isVivaGated = !!studentItemScore?.hasViva;
                     const vivaScore = studentItemScore?.vivaMarks;
+                    // Students see a single marker name; showing both the creator
+                    // and last editor was confusing.
+                    const gradedBy = studentItemScore?.lastUpdatedByName || studentItemScore?.createdByName;
                     const studentPercentage = total > 0 ? ((obtained / total) * 100).toFixed(2) : '0.00';
 
                     return (
@@ -2013,19 +2078,15 @@ const LabroomDetail = () => {
                                       Not counted towards your final result. Your entered marks are preserved.
                                     </span>
                                   )}
-                                  {(studentItemScore.createdByName || studentItemScore.lastUpdatedByName) && (
+                                  {gradedBy && (
                                     <span className="block text-[9px] sm:text-[10px] text-slate-500 font-normal leading-snug">
-                                      {studentItemScore.createdByName ? `Added by ${studentItemScore.createdByName}` : ''}
-                                      {studentItemScore.createdByName && studentItemScore.lastUpdatedByName ? ' · ' : ''}
-                                      {studentItemScore.lastUpdatedByName ? `Updated by ${studentItemScore.lastUpdatedByName}` : ''}
+                                      Marked by {gradedBy}
                                     </span>
                                   )}
                                 </div>
-                                <div className="pt-1 border-t border-white/5">
+                                <div className="pt-1 border-t border-white/5 space-y-1">
                                   <span className="text-[10px] sm:text-xs text-slate-400 uppercase block font-extrabold tracking-wider">Class Min / Avg / Max ({total} marks)</span>
-                                  <span className="font-mono text-cyan-400 font-bold text-xs break-words">
-                                    {fmtRange(itemStats)}
-                                  </span>
+                                  <StatRangeBubbles stats={itemStats} mode="marks" total={total} accent="blue" />
                                 </div>
                               </div>
                               <div className="text-right space-y-1 min-w-0">
@@ -2040,23 +2101,21 @@ const LabroomDetail = () => {
                                         : 'Pending'}
                                   </span>
                                 </div>
-                                <div className="pt-1 border-t border-white/5">
+                                <div className="pt-1 border-t border-white/5 space-y-1">
                                   <span className="text-[10px] sm:text-xs text-slate-400 uppercase block font-extrabold tracking-wider">Class % Min / Avg / Max</span>
-                                  <span className="font-mono text-cyan-400 font-bold text-xs break-words">
-                                    {fmtPctRange(itemStats)}
-                                  </span>
+                                  <StatRangeBubbles stats={itemStats} mode="pct" accent="blue" />
                                 </div>
                               </div>
                             </div>
                           ) : (
-                            <div className="lm-inset p-3.5 space-y-2 text-xs">
-                              <div className="flex items-center justify-between gap-3">
-                                <span className="text-slate-400 font-bold uppercase shrink-0">Marks Min / Avg / Max:</span>
-                                <strong className="text-cyan-400 font-mono text-right min-w-0 break-words">{fmtRange(itemStats)} / {total}</strong>
+                            <div className="lm-inset p-3.5 space-y-2.5 text-xs">
+                              <div className="space-y-1">
+                                <span className="text-slate-400 font-bold uppercase">Marks Min / Avg / Max ({total})</span>
+                                <StatRangeBubbles stats={itemStats} mode="marks" total={total} accent="blue" showStudents />
                               </div>
-                              <div className="flex items-center justify-between gap-3">
-                                <span className="text-slate-400 font-bold uppercase shrink-0">% Min / Avg / Max:</span>
-                                <strong className="text-cyan-400 font-mono text-right min-w-0 break-words">{fmtPctRange(itemStats)}</strong>
+                              <div className="space-y-1">
+                                <span className="text-slate-400 font-bold uppercase">% Min / Avg / Max</span>
+                                <StatRangeBubbles stats={itemStats} mode="pct" accent="blue" showStudents />
                               </div>
                               <div className="flex items-center justify-between gap-3">
                                 <span className="text-slate-400 font-bold uppercase shrink-0">Grading Progress:</span>
@@ -3265,7 +3324,7 @@ const LabroomDetail = () => {
             ) : (
               <div className="max-h-[60vh] overflow-y-auto space-y-3 pr-1">
                 {recheckList.map((r) => {
-                  const canManage = isTeacherOrAdmin || String(r.assignedTo || '') === String(user?._id || '');
+                  const canManage = isAdmin || String(r.assignedTo || '') === String(user?._id || '') || (!r.assignedTo && isLabInstructor);
                   const draft = recheckDrafts[r._id] || {};
                   const statusTone = r.status === 'PENDING'
                     ? 'border-amber-400/30 bg-amber-500/10 text-amber-200'
@@ -3284,7 +3343,22 @@ const LabroomDetail = () => {
                             {r.studentName} {r.studentRollNo ? `(${r.studentRollNo})` : ''} · {r.categoryLabel || r.category} · {r.itemTitle}
                           </p>
                         </div>
-                        <span className={`lm-badge font-mono shrink-0 ${statusTone}`}>{r.status}</span>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => deleteRecheck(r)}
+                              disabled={deletingRecheckId === r._id}
+                              title="Delete recheck request"
+                              aria-label="Delete recheck request"
+                              className="lm-btn-ghost !px-2 !py-1 text-[10px] border-rose-400/30 text-rose-200"
+                            >
+                              <TrashIcon className="w-3.5 h-3.5" />
+                              {deletingRecheckId === r._id ? 'Deleting...' : 'Delete'}
+                            </button>
+                          )}
+                          <span className={`lm-badge font-mono shrink-0 ${statusTone}`}>{r.status}</span>
+                        </div>
                       </div>
                       <p className="text-[11px] text-slate-300 leading-relaxed break-words">{r.description}</p>
                       <p className="text-[10px] text-slate-500 font-mono">
@@ -3340,7 +3414,7 @@ const LabroomDetail = () => {
                         </div>
                       )}
                       {r.status === 'PENDING' && !canManage && (
-                        <p className="text-[10px] text-slate-500 italic">Only the assigned grader, lab instructor or an admin can resolve this.</p>
+                        <p className="text-[10px] text-slate-500 italic">Only the staff member who marked this result or an admin can resolve it.</p>
                       )}
                     </div>
                   );
