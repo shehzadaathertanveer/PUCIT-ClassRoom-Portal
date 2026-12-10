@@ -14,7 +14,7 @@ const catchAsync = require("../utils/catchAsyncError");
 const AppError = require("../utils/appError");
 const { publicIdsFromMarkDoc, safeDestroyPublicIds } = require("../utils/cloudinaryCleanup");
 const sendStyledEmail = require("../utils/emailService");
-const { getEmailQuotaStatus, updateEmailQuotaConfig, resetEmailQuotaCounter } = require("../utils/emailService");
+const { getEmailQuotaStatus, updateEmailQuotaConfig, resetEmailQuotaCounter, getEmailProviderStatus } = require("../utils/emailService");
 
 // In-memory maintenance flag object
 let systemMaintenance = {
@@ -308,6 +308,55 @@ exports.resetEmailQuota = catchAsync(async (req, res, next) => {
   res.status(200).json({
     status: "success",
     data: { emailQuota }
+  });
+});
+
+// =============================================================================
+// EMAIL PROVIDER STATUS (Admin — shows which providers have usable credentials)
+// =============================================================================
+exports.getEmailProviders = catchAsync(async (req, res, next) => {
+  res.status(200).json({
+    status: "success",
+    data: { providers: getEmailProviderStatus() }
+  });
+});
+
+// =============================================================================
+// SEND TEST EMAIL (Admin — verifies outbound delivery on the live deployment)
+// =============================================================================
+exports.sendTestEmail = catchAsync(async (req, res, next) => {
+  const to = String(req.body?.to || req.user?.email || "").trim().toLowerCase();
+
+  if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    return next(new AppError("Provide a valid recipient email address.", 400));
+  }
+
+  const delivered = await sendStyledEmail({
+    to,
+    subject: "Email Delivery Test",
+    title: "Email Delivery Test",
+    bodyText: `This is a test message confirming that the portal can deliver email. Sent to <strong>${to}</strong>.`,
+    importance: "important",
+    critical: true,
+    kind: "security",
+    details: [{ label: "Recipient", value: to }],
+  });
+
+  const providers = getEmailProviderStatus();
+
+  if (!delivered) {
+    return next(
+      new AppError(
+        "Test email could not be delivered. Check the server logs for the exact provider error, then verify the Brevo/Gmail credentials.",
+        502,
+      ),
+    );
+  }
+
+  res.status(200).json({
+    status: "success",
+    message: `Test email sent to ${to}.`,
+    data: { providers }
   });
 });
 

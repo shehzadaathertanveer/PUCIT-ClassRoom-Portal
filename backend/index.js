@@ -8,12 +8,25 @@ process.on('uncaughtException', (err) => {
 });
 
 const path = require('path');
+const fs = require('fs');
 
 // Load backend/.env first (preferred), then config/config.env as a legacy
-// fallback. `override:false` means real process env vars always win, which is
-// what Render uses in production.
-dotenv.config({ path: path.join(__dirname, '.env'), override: false, quiet: true });
-dotenv.config({ path: path.join(__dirname, 'config/config.env'), override: false, quiet: true });
+// fallback. Real process env vars (e.g. from Render) always win, and a blank
+// `KEY=` line in one file never shadows a real value from another file or the
+// dashboard. This keeps stale/empty local values from silently disabling email.
+const loadEnvFile = (file) => {
+  if (!fs.existsSync(file)) return;
+  const parsed = dotenv.parse(fs.readFileSync(file));
+  for (const [key, value] of Object.entries(parsed)) {
+    const existing = process.env[key];
+    if (existing !== undefined && existing !== '') continue;
+    if (value === '' && existing !== undefined) continue;
+    process.env[key] = value;
+  }
+};
+
+loadEnvFile(path.join(__dirname, '.env'));
+loadEnvFile(path.join(__dirname, 'config/config.env'));
 
 const app = require('./app');
 const connectDB = require('./config/db');

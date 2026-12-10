@@ -64,6 +64,8 @@ router.get('/admin/email-quota', restrictTo('ADMIN'), authController.getEmailQuo
 router.post('/admin/email-quota', restrictTo('ADMIN'), authController.updateEmailQuota);
 router.patch('/admin/email-quota', restrictTo('ADMIN'), authController.updateEmailQuota);
 router.post('/admin/email-quota/reset', restrictTo('ADMIN'), authController.resetEmailQuota);
+router.get('/admin/email-providers', restrictTo('ADMIN'), authController.getEmailProviders);
+router.post('/admin/email-test', restrictTo('ADMIN'), authController.sendTestEmail);
 
 // =============================================================================
 // ADMIN TEACHER APPROVAL & REJECTION ROUTES (Admin Only)

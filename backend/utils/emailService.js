@@ -2,13 +2,65 @@ const https = require("https");
 const nodemailer = require("nodemailer");
 const PlatformSetting = require("../models/platformSettingSchema");
 
-const configuredProviders = [
-  process.env.BREVO_API_KEY ? "Brevo API" : null,
-  process.env.BREVO_SMTP_PASS ? "Brevo SMTP" : null,
-  process.env.EMAIL_PASS ? "Gmail SMTP" : null,
-].filter(Boolean);
+// Read an env var, treating whitespace-only values as "not set". This matters
+// because a blank `KEY=` line in one env file must not shadow a real value from
+// another file or from the hosting dashboard.
+const envVal = (key) => {
+  const value = process.env[key];
+  return typeof value === "string" && value.trim() ? value.trim() : "";
+};
+
+// Brevo API keys look like "xkeysib-..."; SMTP keys look like "xsmtpsib-...".
+const isBrevoApiKey = (value) => /^xkeysib-/i.test(value || "");
+const isBrevoSmtpKey = (value) => /^xsmtpsib-/i.test(value || "");
+
+// Collect every usable Brevo API key. Accept it from either variable because the
+// names have been swapped by mistake in the past; ignore SMTP keys here — they
+// can never authenticate the REST API.
+const getBrevoApiKeys = () => {
+  const candidates = [envVal("BREVO_API_KEY"), envVal("BREVO_SMTP_PASS")];
+  const keys = candidates.filter((value) => isBrevoApiKey(value));
+  // Legacy: an unprefixed key was historically used directly as the API key.
+  for (const value of candidates) {
+    if (value && !isBrevoApiKey(value) && !isBrevoSmtpKey(value) && !keys.includes(value)) {
+      keys.push(value);
+    }
+  }
+  return [...new Set(keys)];
+};
+
+// Brevo SMTP credentials. The SMTP login is the Brevo account email; the
+// password is the SMTP key. Be forgiving about where they were stored.
+const getBrevoSmtpCredentials = () => {
+  const user = envVal("BREVO_SMTP_USER") || envVal("EMAIL_USER");
+  let pass = envVal("BREVO_SMTP_PASS");
+  if (isBrevoApiKey(pass)) pass = ""; // an API key cannot log in to SMTP
+  if (!pass && isBrevoSmtpKey(envVal("BREVO_API_KEY"))) pass = envVal("BREVO_API_KEY");
+  if (!pass && isBrevoSmtpKey(envVal("EMAIL_PASS"))) pass = envVal("EMAIL_PASS");
+  return { user, pass };
+};
+
+const getGmailCredentials = () => ({
+  user: envVal("EMAIL_USER"),
+  pass: envVal("EMAIL_PASS"),
+});
+
+const getEmailProviderStatus = () => ({
+  brevoApi: getBrevoApiKeys().length > 0,
+  brevoSmtp: Boolean(getBrevoSmtpCredentials().user && getBrevoSmtpCredentials().pass),
+  gmailSmtp: Boolean(getGmailCredentials().user && getGmailCredentials().pass),
+  sender: envVal("BREVO_FROM_EMAIL") || envVal("EMAIL_USER") || null,
+});
+
+const configuredProviders = Object.entries(getEmailProviderStatus())
+  .filter(([key, value]) => key !== "sender" && value)
+  .map(([key]) => key);
 if (configuredProviders.length > 0) {
   console.log(`[emailService] Providers available: ${configuredProviders.join(", ")}`);
+} else {
+  console.warn(
+    "[emailService] NO email provider is configured. Set BREVO_API_KEY, BREVO_SMTP_USER/BREVO_SMTP_PASS, or EMAIL_USER/EMAIL_PASS.",
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +122,21 @@ const getEmailQuotaConfig = async () => {
     dailyQuota: safeDaily,
     otpReserveThreshold: Math.min(Math.max(1, otpReserve), safeDaily),
     importantThreshold: Math.min(Math.max(1, important), safeDaily),
+    hardCeiling,
+  };
+};
+
+// Quota settings derived purely from env vars, used when the database read
+// fails so a transient DB problem can never stop us from sending email.
+const getEnvQuotaConfig = () => {
+  const dailyQuota = Math.max(1, asQuotaInt(process.env.EMAIL_DAILY_QUOTA) ?? 300);
+  const otpReserve = asQuotaInt(process.env.EMAIL_OTP_RESERVE) ?? 250;
+  const important = asQuotaInt(process.env.EMAIL_IMPORTANT_THRESHOLD) ?? dailyQuota;
+  const hardCeiling = Math.max(asQuotaInt(process.env.EMAIL_HARD_CAP) ?? 300, dailyQuota);
+  return {
+    dailyQuota,
+    otpReserveThreshold: Math.min(Math.max(1, otpReserve), dailyQuota),
+    importantThreshold: Math.min(Math.max(1, important), dailyQuota),
     hardCeiling,
   };
 };
@@ -189,6 +256,31 @@ const getEmailQuotaState = async () => {
 
 const recordEmailSent = async () => {
   await PlatformSetting.updateOne({ key: "emailQuota" }, { $inc: { "value.sent": 1 } });
+};
+
+// Bookkeeping must never turn a delivered email into a reported failure. If the
+// counter write fails (e.g. a brief primary failover), the mail was still sent,
+// so we log the problem and continue instead of retrying other providers (which
+// would deliver duplicates).
+const safeRecordEmailSent = async () => {
+  try {
+    await recordEmailSent();
+  } catch (err) {
+    console.error("[emailService] Email delivered but quota counter update failed:", err.message);
+  }
+};
+
+// Read the quota snapshot. If the database is unavailable we fall back to
+// env-based defaults with sent=0 so that email delivery is never blocked by a
+// quota read failure.
+const getQuotaSnapshot = async () => {
+  try {
+    const [state, config] = await Promise.all([getEmailQuotaState(), getEmailQuotaConfig()]);
+    return { sent: state.sent || 0, config };
+  } catch (err) {
+    console.error("[emailService] Quota check failed; sending without throttling:", err.message);
+    return { sent: 0, config: getEnvQuotaConfig() };
+  }
 };
 
 const getEmailQuotaStatus = async () => {
@@ -448,17 +540,14 @@ const brevoRequest = (apiKey, payload) => {
 const sendViaBrevo = async (to, subject, htmlContent) => {
   // Accept either env var name for backward compatibility. We attempt each
   // candidate that is present; invalid keys fail fast with 401 and we fall back.
-  const apiKeyCandidates = [
-    process.env.BREVO_API_KEY,
-    process.env.BREVO_SMTP_PASS,
-  ].filter(Boolean);
-  const senderEmail = process.env.EMAIL_USER;
+  const apiKeyCandidates = getBrevoApiKeys();
+  const senderEmail = envVal("BREVO_FROM_EMAIL") || envVal("EMAIL_USER");
 
   if (apiKeyCandidates.length === 0) {
-    return { ok: false, reason: "No BREVO_API_KEY/BREVO_SMTP_PASS configured" };
+    return { ok: false, reason: "No Brevo API key configured (BREVO_API_KEY)" };
   }
   if (!senderEmail) {
-    return { ok: false, reason: "No EMAIL_USER configured" };
+    return { ok: false, reason: "No sender configured (BREVO_FROM_EMAIL/EMAIL_USER)" };
   }
 
   const payload = JSON.stringify({
@@ -510,18 +599,17 @@ const getBrevoSmtpTransporter = (user, pass, port) => {
 // Brevo SMTP relay. Port 2525 is allowed on Render Free, where 25/465/587 are
 // blocked. Uses the SMTP credentials (not the API key).
 const sendViaBrevoSmtp = async (to, subject, htmlContent) => {
-  const user = process.env.BREVO_SMTP_USER || process.env.EMAIL_USER;
-  const pass = process.env.BREVO_SMTP_PASS;
+  const { user, pass } = getBrevoSmtpCredentials();
 
   if (!user || !pass) {
     return { ok: false, reason: "No BREVO_SMTP_USER/EMAIL_USER or BREVO_SMTP_PASS configured" };
   }
-  if (String(pass).startsWith("xkeysib-")) {
-    return { ok: false, reason: "BREVO_SMTP_PASS looks like an API key, not an SMTP key" };
+  if (isBrevoApiKey(pass)) {
+    return { ok: false, reason: "The configured Brevo SMTP password is an API key, not an SMTP key" };
   }
 
   const port = Number(process.env.BREVO_SMTP_PORT) || 2525;
-  const fromEmail = process.env.BREVO_FROM_EMAIL || process.env.EMAIL_USER || user;
+  const fromEmail = envVal("BREVO_FROM_EMAIL") || envVal("EMAIL_USER") || user;
   const transporter = getBrevoSmtpTransporter(user, pass, port);
 
   await transporter.sendMail({
@@ -549,8 +637,7 @@ const getGmailTransporter = (user, pass) => {
 
 // Gmail SMTP via nodemailer (works with a Gmail App Password)
 const sendViaGmail = async (to, subject, htmlContent) => {
-  const user = process.env.EMAIL_USER;
-  const pass = process.env.EMAIL_PASS;
+  const { user, pass } = getGmailCredentials();
 
   if (!user || !pass) {
     return { ok: false, reason: "No EMAIL_USER/EMAIL_PASS configured" };
@@ -572,7 +659,7 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
   if (!to) return false;
 
   const isImportant = importance === "important";
-  const [{ sent }, config] = await Promise.all([getEmailQuotaState(), getEmailQuotaConfig()]);
+  const { sent, config } = await getQuotaSnapshot();
 
   // HARD CEILING: the absolute wall for the day (provider limit, default 300).
   // At this point even OTP/critical mail is refused — the provider cannot
@@ -612,7 +699,7 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
   try {
     const brevoResult = await sendViaBrevo(to, subject, htmlContent);
     if (brevoResult.ok) {
-      await recordEmailSent();
+      await safeRecordEmailSent();
       console.log(`[emailService] Delivered "${subject}" to ${to} via ${brevoResult.via}.`);
       return true;
     }
@@ -631,7 +718,7 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
   try {
     const brevoSmtpResult = await sendViaBrevoSmtp(to, subject, htmlContent);
     if (brevoSmtpResult.ok) {
-      await recordEmailSent();
+      await safeRecordEmailSent();
       console.log(`[emailService] Delivered "${subject}" to ${to} via ${brevoSmtpResult.via}.`);
       return true;
     }
@@ -646,7 +733,7 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
   try {
     const gmailResult = await sendViaGmail(to, subject, htmlContent);
     if (gmailResult.ok) {
-      await recordEmailSent();
+      await safeRecordEmailSent();
       console.log(`[emailService] Delivered "${subject}" to ${to} via ${gmailResult.via}.`);
       return true;
     }
@@ -665,3 +752,4 @@ module.exports = sendStyledEmail;
 module.exports.getEmailQuotaStatus = getEmailQuotaStatus;
 module.exports.updateEmailQuotaConfig = updateEmailQuotaConfig;
 module.exports.resetEmailQuotaCounter = resetEmailQuotaCounter;
+module.exports.getEmailProviderStatus = getEmailProviderStatus;
