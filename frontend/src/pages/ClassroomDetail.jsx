@@ -2188,7 +2188,7 @@ const studentBreakdownItems = [
                     {/* Sessional activity breakdown */}
                     <div>
                       <p className="lm-eyebrow mb-2">Sessional Activities</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-1 xl:grid-cols-2 gap-2.5">
                         {sessionalActivitiesList.map(act => {
                           const catKey = getCategoryTargetKey(act.category);
                           const metric = getCategoryMetric(catKey);

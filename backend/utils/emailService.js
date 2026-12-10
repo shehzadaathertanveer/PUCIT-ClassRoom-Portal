@@ -49,7 +49,8 @@ const getEmailProviderStatus = () => ({
   brevoApi: getBrevoApiKeys().length > 0,
   brevoSmtp: Boolean(getBrevoSmtpCredentials().user && getBrevoSmtpCredentials().pass),
   gmailSmtp: Boolean(getGmailCredentials().user && getGmailCredentials().pass),
-  sender: envVal("BREVO_FROM_EMAIL") || envVal("EMAIL_USER") || null,
+  sender:
+    envVal("BREVO_FROM_EMAIL") || envVal("BREVO_SMTP_USER") || envVal("EMAIL_USER") || null,
 });
 
 const configuredProviders = Object.entries(getEmailProviderStatus())
@@ -541,7 +542,10 @@ const sendViaBrevo = async (to, subject, htmlContent) => {
   // Accept either env var name for backward compatibility. We attempt each
   // candidate that is present; invalid keys fail fast with 401 and we fall back.
   const apiKeyCandidates = getBrevoApiKeys();
-  const senderEmail = envVal("BREVO_FROM_EMAIL") || envVal("EMAIL_USER");
+  // The Brevo SMTP login is the account's own (verified) address, so it is a
+  // safer fallback sender than a different EMAIL_USER inbox.
+  const senderEmail =
+    envVal("BREVO_FROM_EMAIL") || envVal("BREVO_SMTP_USER") || envVal("EMAIL_USER");
 
   if (apiKeyCandidates.length === 0) {
     return { ok: false, reason: "No Brevo API key configured (BREVO_API_KEY)" };
@@ -609,7 +613,8 @@ const sendViaBrevoSmtp = async (to, subject, htmlContent) => {
   }
 
   const port = Number(process.env.BREVO_SMTP_PORT) || 2525;
-  const fromEmail = envVal("BREVO_FROM_EMAIL") || envVal("EMAIL_USER") || user;
+  const fromEmail =
+    envVal("BREVO_FROM_EMAIL") || user || envVal("EMAIL_USER");
   const transporter = getBrevoSmtpTransporter(user, pass, port);
 
   await transporter.sendMail({

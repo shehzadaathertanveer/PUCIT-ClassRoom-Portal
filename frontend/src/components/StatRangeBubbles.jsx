@@ -78,6 +78,49 @@ const StatRangeBubbles = ({
     },
   ];
 
+  const studentLabel = (student) =>
+    student && (student.rollNo || student.name) ? student.rollNo || student.name : '';
+  const hasStudents = showStudents && bubbles.some((bubble) => studentLabel(bubble.student));
+
+  // When a student is shown, three narrow columns squeeze a full roll number
+  // (e.g. BITF26A001) into an ellipsis. A stacked list gives the roll number
+  // the whole row to wrap onto, so staff can always read it in full.
+  if (hasStudents) {
+    return (
+      <div className={`space-y-1 min-w-0 ${className}`}>
+        {bubbles.map((bubble) => {
+          const label = studentLabel(bubble.student);
+          return (
+            <div
+              key={bubble.key}
+              className={`flex items-center gap-2 min-w-0 rounded-lg border px-2 py-1 ${bubble.tone}`}
+            >
+              <span className={`shrink-0 w-8 text-[9px] font-bold uppercase tracking-[0.12em] ${bubble.labelTone}`}>
+                {bubble.label}
+              </span>
+              <span className="shrink-0 font-mono text-xs font-black tabular-nums leading-none sm:text-sm">
+                {Number(bubble.value).toFixed(2)}{suffix}
+              </span>
+              {label && (
+                <span
+                  className="ml-auto min-w-0 break-all text-right font-mono text-[10px] leading-tight text-slate-400"
+                  title={bubble.student.name || label}
+                >
+                  {label}
+                </span>
+              )}
+            </div>
+          );
+        })}
+        {mode === 'marks' && Number(total) > 0 && (
+          <span className="block text-right font-mono text-[9px] text-slate-500">
+            out of {Number(total)} · {count} graded
+          </span>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className={`grid grid-cols-3 gap-1.5 min-w-0 ${className}`}>
       {bubbles.map((bubble) => (
@@ -88,17 +131,9 @@ const StatRangeBubbles = ({
           <span className={`block text-[8px] font-bold uppercase tracking-[0.14em] ${bubble.labelTone}`}>
             {bubble.label}
           </span>
-          <span className="block truncate font-mono text-xs font-black leading-tight sm:text-sm">
+          <span className="block font-mono text-xs font-black leading-tight sm:text-sm">
             {Number(bubble.value).toFixed(2)}{suffix}
           </span>
-          {showStudents && bubble.student && (bubble.student.rollNo || bubble.student.name) && (
-            <span
-              className="block truncate font-mono text-[9px] text-slate-400"
-              title={bubble.student.name || bubble.student.rollNo}
-            >
-              {bubble.student.rollNo || bubble.student.name}
-            </span>
-          )}
         </div>
       ))}
       {mode === 'marks' && Number(total) > 0 && (

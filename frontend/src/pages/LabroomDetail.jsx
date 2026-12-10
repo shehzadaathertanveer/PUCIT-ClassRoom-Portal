@@ -1795,7 +1795,7 @@ const LabroomDetail = () => {
                   </div>
                   <div className="lm-inset p-4 space-y-3">
                     <p className="text-xs font-bold uppercase text-slate-300">Deep Category Breakdown (Lab Averages)</p>
-                    <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 text-xs">
                       {sessionalActivitiesList.map((act, i) => {
                         const targetKey = getCategoryTargetKey(act.category);
                         const stats = getCategoryStats(targetKey);
