@@ -23,6 +23,37 @@ const emailPlainText = (value) => escapeEmailHtml(value).replace(/\r?\n/g, '<br>
 
 const clientBaseUrl = () => String(process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/$/, '');
 
+// Bulk enrollment paths (suffix list, numeric range, add/drop list, smart-approve)
+// used to add students without emailing them, so students never learned they were
+// enrolled. This sends one "course enrollment" email per newly added student,
+// mirroring the single-add and roster paths.
+const notifyEnrolledStudents = async (students, classroom, actor) => {
+  if (!Array.isArray(students) || students.length === 0) return;
+
+  const enrolledBy = actor && actor.name ? `${actor.name} (${actor.role})` : null;
+
+  await Promise.all(
+    students.map(async (student) => {
+      const studentEmail = student.personalNotificationEmail || student.email;
+      if (!studentEmail || studentEmail.includes('@temp.pucit.edu.pk')) return;
+
+      const details = [
+        { label: 'Credit Hours', value: classroom.creditHours },
+        { label: 'Instructor', value: classroom.teacher?.name || classroom.placeholderTeacherName },
+      ];
+      if (enrolledBy) details.push({ label: 'Enrolled By', value: enrolledBy });
+
+      await sendStyledEmail({
+        to: studentEmail,
+        subject: `Enrolled in ${classroom.className}`,
+        title: `Course Enrollment: ${classroom.className}`,
+        bodyText: `You have been officially enrolled in <strong>${classroom.className} (${classroom.sectionPrefix})</strong>.`,
+        details,
+      });
+    })
+  );
+};
+
 // Helper: Normalize Schema Target Keys Safely (Mapped to Fixed University Categories)
 const STANDARD_CATEGORY_KEYS = ['quizzes','assignments','presentations','projects','homework','classActivities','classParticipation','vivas','specialMarks','mids','finals','finalProject'];
 const getNormalizedTargetKey = (rawType = '') => {
@@ -1380,6 +1411,7 @@ exports.addStudentsBySuffixRolls = catchAsync(async (req, res, next) => {
       );
     });
     await Promise.all(markPromises);
+    await notifyEnrolledStudents(newStudents, classroom, req.user);
   }
 
   res.status(200).json({
@@ -1439,6 +1471,7 @@ exports.addBulkStudentsByRange = catchAsync(async (req, res, next) => {
       );
     });
     await Promise.all(markPromises);
+    await notifyEnrolledStudents(newStudents, classroom, req.user);
   }
 
   res.status(200).json({
@@ -1487,6 +1520,7 @@ exports.addDropSeniorsList = catchAsync(async (req, res, next) => {
       );
     });
     await Promise.all(markPromises);
+    await notifyEnrolledStudents(newStudents, classroom, req.user);
   }
 
   res.status(200).json({
@@ -1817,6 +1851,7 @@ exports.bulkApproveAvailableStudents = catchAsync(async (req, res, next) => {
       );
     });
     await Promise.all(markPromises);
+    await notifyEnrolledStudents(successfullyAdded, classroom, req.user);
   }
 
   res.status(200).json({

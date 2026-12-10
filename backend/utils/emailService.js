@@ -53,6 +53,33 @@ const getEmailProviderStatus = () => ({
     envVal("BREVO_FROM_EMAIL") || envVal("EMAIL_USER") || envVal("BREVO_SMTP_USER") || null,
 });
 
+// Guard against accidental duplicate deliveries: if the exact same email
+// (recipient + subject) was already delivered within the window, drop it. This
+// catches a controller action firing twice or a client retry. Different
+// recipients (bulk mail) use different keys, so distinct mail is unaffected.
+const recentSends = new Map();
+const DUPLICATE_WINDOW_MS = 90 * 1000;
+
+const wasSentRecently = (to, subject) => {
+  const key = `${String(to).toLowerCase()}|${subject}`;
+  const sentAt = recentSends.get(key);
+  if (!sentAt) return false;
+  if (Date.now() - sentAt > DUPLICATE_WINDOW_MS) {
+    recentSends.delete(key);
+    return false;
+  }
+  return true;
+};
+
+const markSent = (to, subject) => {
+  const key = `${String(to).toLowerCase()}|${subject}`;
+  const now = Date.now();
+  for (const [k, sentAt] of recentSends) {
+    if (now - sentAt > DUPLICATE_WINDOW_MS) recentSends.delete(k);
+  }
+  recentSends.set(key, now);
+};
+
 const configuredProviders = Object.entries(getEmailProviderStatus())
   .filter(([key, value]) => key !== "sender" && value)
   .map(([key]) => key);
@@ -662,6 +689,11 @@ const sendViaGmail = async (to, subject, htmlContent) => {
 const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode, importance = "normal", critical = false, kind = "", actionUrl = "", actionLabel = "View details" }) => {
   if (!to) return false;
 
+  if (!critical && !otpCode && wasSentRecently(to, subject)) {
+    console.warn(`[emailService] Skipped duplicate "${subject}" -> ${to} (already sent within ${DUPLICATE_WINDOW_MS / 1000}s).`);
+    return true;
+  }
+
   const isImportant = importance === "important";
   const { sent, config } = await getQuotaSnapshot();
 
@@ -703,6 +735,7 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
   try {
     const brevoResult = await sendViaBrevo(to, subject, htmlContent);
     if (brevoResult.ok) {
+      markSent(to, subject);
       await safeRecordEmailSent();
       console.log(`[emailService] Delivered "${subject}" to ${to} via ${brevoResult.via}.`);
       return true;
@@ -722,6 +755,7 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
   try {
     const brevoSmtpResult = await sendViaBrevoSmtp(to, subject, htmlContent);
     if (brevoSmtpResult.ok) {
+      markSent(to, subject);
       await safeRecordEmailSent();
       console.log(`[emailService] Delivered "${subject}" to ${to} via ${brevoSmtpResult.via}.`);
       return true;
@@ -737,6 +771,7 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
   try {
     const gmailResult = await sendViaGmail(to, subject, htmlContent);
     if (gmailResult.ok) {
+      markSent(to, subject);
       await safeRecordEmailSent();
       console.log(`[emailService] Delivered "${subject}" to ${to} via ${gmailResult.via}.`);
       return true;
