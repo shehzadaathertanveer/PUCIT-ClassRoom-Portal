@@ -9,12 +9,11 @@ process.on('uncaughtException', (err) => {
 
 const path = require('path');
 
-// Load config/config.env as DEFAULT values in every environment (override:false
-// means real process env vars always win). Previously the file was skipped when
-// NODE_ENV=production — e.g. on Render — so stale dashboard EMAIL_* values were
-// used silently and delivery broke. Now the current config.env always backs the
-// SMTP credentials, quota settings, and connection strings.
-dotenv.config({ path: path.join(__dirname, 'config/config.env'), override: false });
+// Load backend/.env first (preferred), then config/config.env as a legacy
+// fallback. `override:false` means real process env vars always win, which is
+// what Render uses in production.
+dotenv.config({ path: path.join(__dirname, '.env'), override: false, quiet: true });
+dotenv.config({ path: path.join(__dirname, 'config/config.env'), override: false, quiet: true });
 
 const app = require('./app');
 const connectDB = require('./config/db');

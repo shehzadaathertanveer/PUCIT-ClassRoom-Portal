@@ -47,7 +47,8 @@ const path = require('path');
 const dotenv = require('dotenv');
 const mongoose = require('mongoose');
 
-dotenv.config({ path: path.join(__dirname, '..', 'config', 'config.env'), override: false });
+dotenv.config({ path: path.join(__dirname, '..', '.env'), override: false, quiet: true });
+dotenv.config({ path: path.join(__dirname, '..', 'config', 'config.env'), override: false, quiet: true });
 
 // Multiple-entry activity arrays.
 const CLASSROOM_ARRAYS = [

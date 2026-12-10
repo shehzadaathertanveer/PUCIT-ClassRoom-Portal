@@ -2,6 +2,15 @@ const https = require("https");
 const nodemailer = require("nodemailer");
 const PlatformSetting = require("../models/platformSettingSchema");
 
+const configuredProviders = [
+  process.env.BREVO_API_KEY ? "Brevo API" : null,
+  process.env.BREVO_SMTP_PASS ? "Brevo SMTP" : null,
+  process.env.EMAIL_PASS ? "Gmail SMTP" : null,
+].filter(Boolean);
+if (configuredProviders.length > 0) {
+  console.log(`[emailService] Providers available: ${configuredProviders.join(", ")}`);
+}
+
 // ---------------------------------------------------------------------------
 // Daily email quota accounting (fixed calendar-day window).
 //
@@ -204,8 +213,11 @@ const getEmailQuotaStatus = async () => {
 // Delivery order (first success wins):
 //   1. Brevo Transactional API (api.brevo.com)  — used when a Brevo API key is
 //      configured. `family: 4` forces IPv4, fixing Render's ENETUNREACH issue.
-//   2. Gmail SMTP via nodemailer                — uses EMAIL_USER + EMAIL_PASS
-//      (A Gmail App Password). `family: 4` is forced here too.
+//   2. Brevo SMTP relay on port 2525             — Render Free blocks 25/465/587
+//      but allows 2525. Uses BREVO_SMTP_USER + BREVO_SMTP_PASS.
+//   3. Gmail SMTP via nodemailer                 — uses EMAIL_USER + EMAIL_PASS
+//      (A Gmail App Password). Blocked on Render Free (465/587), so this is
+//      mainly a local / paid-plan fallback.
 //
 // Never throws. Returns true if ANY provider delivered the email, otherwise
 // logs every failure loudly and returns false so callers can surface the issue.
@@ -477,6 +489,51 @@ const sendViaBrevo = async (to, subject, htmlContent) => {
 
 let gmailTransporter;
 
+let brevoSmtpTransporter;
+
+const getBrevoSmtpTransporter = (user, pass, port) => {
+  if (!brevoSmtpTransporter) {
+    brevoSmtpTransporter = nodemailer.createTransport({
+      host: process.env.BREVO_SMTP_HOST || "smtp-relay.brevo.com",
+      port,
+      secure: port === 465,
+      family: 4,
+      auth: { user, pass },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 12000,
+    });
+  }
+  return brevoSmtpTransporter;
+};
+
+// Brevo SMTP relay. Port 2525 is allowed on Render Free, where 25/465/587 are
+// blocked. Uses the SMTP credentials (not the API key).
+const sendViaBrevoSmtp = async (to, subject, htmlContent) => {
+  const user = process.env.BREVO_SMTP_USER || process.env.EMAIL_USER;
+  const pass = process.env.BREVO_SMTP_PASS;
+
+  if (!user || !pass) {
+    return { ok: false, reason: "No BREVO_SMTP_USER/EMAIL_USER or BREVO_SMTP_PASS configured" };
+  }
+  if (String(pass).startsWith("xkeysib-")) {
+    return { ok: false, reason: "BREVO_SMTP_PASS looks like an API key, not an SMTP key" };
+  }
+
+  const port = Number(process.env.BREVO_SMTP_PORT) || 2525;
+  const fromEmail = process.env.BREVO_FROM_EMAIL || process.env.EMAIL_USER || user;
+  const transporter = getBrevoSmtpTransporter(user, pass, port);
+
+  await transporter.sendMail({
+    from: `"PUCIT Portal System" <${fromEmail}>`,
+    to,
+    subject: `[PUCIT Portal] ${subject}`,
+    html: htmlContent,
+  });
+
+  return { ok: true, via: `Brevo SMTP:${port}` };
+};
+
 const getGmailTransporter = (user, pass) => {
   if (!gmailTransporter) {
     gmailTransporter = nodemailer.createTransport({
@@ -570,7 +627,22 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
     failures.push(`Brevo: ${err.message}`);
   }
 
-  // Attempt 2: Gmail SMTP fallback
+  // Attempt 2: Brevo SMTP relay (port 2525 works on Render Free)
+  try {
+    const brevoSmtpResult = await sendViaBrevoSmtp(to, subject, htmlContent);
+    if (brevoSmtpResult.ok) {
+      await recordEmailSent();
+      console.log(`[emailService] Delivered "${subject}" to ${to} via ${brevoSmtpResult.via}.`);
+      return true;
+    }
+    console.error(`[emailService] Brevo SMTP attempt failed for "${subject}" -> ${to}: ${brevoSmtpResult.reason}`);
+    failures.push(`Brevo SMTP: ${brevoSmtpResult.reason}`);
+  } catch (err) {
+    console.error(`[emailService] Brevo SMTP attempt threw for "${subject}" -> ${to}:`, err.message);
+    failures.push(`Brevo SMTP: ${err.message}`);
+  }
+
+  // Attempt 3: Gmail SMTP fallback
   try {
     const gmailResult = await sendViaGmail(to, subject, htmlContent);
     if (gmailResult.ok) {

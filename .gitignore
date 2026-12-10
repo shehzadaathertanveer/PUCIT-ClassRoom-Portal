@@ -13,6 +13,7 @@ dist/
 build/
 
 # Environment / secrets
+backend/.env
 backend/config/config.env
 frontend/.env
 *.env
