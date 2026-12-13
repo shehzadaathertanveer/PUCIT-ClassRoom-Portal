@@ -1894,6 +1894,21 @@ const LabroomDetail = () => {
                       {totalPendingCount > 0 && <p className="text-[10px] text-slate-500">Click to view pending activities</p>}
                     </button>
                   </div>
+                  {isStaffOrAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setIsAttendanceOpen(true)}
+                      className="lm-btn-ghost shrink-0 border-emerald-500/40 text-emerald-300 hover:text-emerald-100 relative"
+                    >
+                      <CheckIcon className="w-4 h-4" />
+                      Attendance
+                      {isAttendanceOpen && (
+                        <span className="lm-badge border-emerald-400/40 bg-emerald-950/20 text-emerald-200 font-mono">
+                          {isAttendanceOpen}
+                        </span>
+                      )}
+                    </button>
+                  )}
                   <div className="lm-inset p-4 space-y-3">
                     <p className="text-xs font-bold uppercase text-slate-300">Deep Category Breakdown (Lab Averages)</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 text-xs">
