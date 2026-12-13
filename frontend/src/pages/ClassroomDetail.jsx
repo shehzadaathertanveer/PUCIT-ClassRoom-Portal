@@ -1896,6 +1896,21 @@ const studentBreakdownItems = [
                 )}
               </button>
             )}
+            {isStaffOrAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsAttendanceOpen(true)}
+                className="lm-btn-ghost shrink-0 border-emerald-500/40 text-emerald-300 hover:text-emerald-100 relative"
+              >
+                <CheckIcon className="w-4 h-4" />
+                Attendance
+                {isAttendanceOpen && (
+                  <span className="lm-badge border-emerald-400/40 bg-emerald-950/20 text-emerald-200 font-mono">
+                    {isAttendanceOpen}
+                  </span>
+                )}
+              </button>
+            )}
             {isTeacherOrAdmin && (
               <button
                 type="button"
