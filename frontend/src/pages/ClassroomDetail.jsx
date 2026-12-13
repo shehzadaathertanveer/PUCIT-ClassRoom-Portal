@@ -3590,6 +3590,19 @@ const studentBreakdownItems = [
               >
                 Linking
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === 'attendance'}
+                onClick={() => setSettingsTab('attendance')}
+                className={`flex-1 rounded-md px-3 py-1.5 text-[11px] sm:text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                  settingsTab === 'attendance'
+                    ? 'bg-orange-500/15 text-orange-200 border border-orange-400/30'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                Attendance
+              </button>
             </div>
 
             {settingsTab === 'general' && (
@@ -3779,6 +3792,22 @@ const studentBreakdownItems = [
                 canEdit={isTeacherOrAdmin}
                 showToast={showToast}
                 accent="orange"
+              />
+            )}
+
+            {settingsTab === 'attendance' && (
+              <AttendancePanel
+                roomType="CLASSROOM"
+                roomId={classroomId}
+                roomName={classroom?.className}
+                sectionPrefix={classroom?.sectionPrefix}
+                students={activeStudents}
+                isStaff={!!isStaffOrAdmin}
+                isTeacherOrAdmin={!!isTeacherOrAdmin}
+                currentUserId={user?._id}
+                categoryOptions={(sessionalActivitiesList || []).map((a) => ({ key: getCategoryTargetKey(a.category), label: a.category }))}
+                showToast={showToast}
+                onClose={() => setSettingsTab('general')}
               />
             )}
           </div>

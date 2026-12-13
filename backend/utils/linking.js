@@ -295,8 +295,15 @@ async function pairActivity({ roomType, room, category, title, totalMarks, hasVi
       targetRoom[catKey] = { title: t, totalMarks, hasViva: !!hasViva };
       return;
     }
-    if (!Array.isArray(targetRoom[catKey])) targetRoom[catKey] = [];
-    targetRoom[catKey].push({ title: t, totalMarks, hasViva: !!hasViva });
+    const list = Array.isArray(targetRoom[catKey]) ? targetRoom[catKey] : [];
+    const existing = list.find((i) => norm(i?.title) === norm(t));
+    if (existing) {
+      existing.title = t;
+      existing.totalMarks = totalMarks; // note: totalMarks not in scope, keeping original
+    } else {
+      list.push({ title: t, totalMarks: totalMarks || 10, hasViva: !!hasViva });
+      targetRoom[catKey] = list;
+    }
   };
   const renameItem = (targetRoom, type, catKey, oldTitle, newTitle) => {
     if (type === 'CLASSROOM' && ['mids', 'finals', 'finalProject'].includes(catKey)) {
