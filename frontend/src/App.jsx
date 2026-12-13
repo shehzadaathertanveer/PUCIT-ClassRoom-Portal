@@ -14,6 +14,7 @@ const ClassroomDetail = lazy(() => import("./pages/ClassroomDetail"));
 const MarksSheet = lazy(() => import("./pages/MarksSheet"));
 const LabroomDetail = lazy(() => import("./pages/LabroomDetail"));
 const LabMarksSheet = lazy(() => import("./pages/LabMarksSheet"));
+const AttendancePage = lazy(() => import("./pages/AttendancePage"));
 const AssignmentPage = lazy(() => import("./pages/AssignmentPage"));
 const Maintenance = lazy(() => import("./pages/Maintenance"));
 
@@ -107,12 +108,37 @@ function App() {
           }
         />
 
+        <Route
+          path="/classroom/:classroomId/attendance"
+          element={
+            <ProtectedRoute>
+              <AttendancePage />
+            </ProtectedRoute>
+          }
+        />
+
         {/* Protected Labroom & Lab Marksheet Routes (Supporting both singular and plural paths) */}
         <Route
           path="/labroom/:labroomId"
           element={
             <ProtectedRoute>
               <LabroomDetail />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/labroom/:labroomId/attendance"
+          element={
+            <ProtectedRoute>
+              <AttendancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/labrooms/:labroomId/attendance"
+          element={
+            <ProtectedRoute>
+              <AttendancePage />
             </ProtectedRoute>
           }
         />

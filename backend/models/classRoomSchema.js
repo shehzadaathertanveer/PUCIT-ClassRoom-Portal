@@ -118,6 +118,10 @@ const classroomSchema = new mongoose.Schema(
     room: { type: mongoose.Schema.Types.ObjectId, refPath: 'linkedRoom.roomModel', default: null },
     roomModel: { type: String, enum: ['Labroom','Classroom',''], default: '' },
     categoryMap: { type: [{ classKey: String, classLabel: String, labKey: String, labLabel: String }], default: [] },
+    // True once the teacher has saved the mapping by hand. While it is false the
+    // server may fill in obvious counterparts for newly configured sessional
+    // activities; afterwards the stored map is left exactly as they set it.
+    mapEdited: { type: Boolean, default: false },
     // Per-room perspective of paired activities: selfKey/selfTitle is this
     // room's activity, peerKey/peerTitle is its counterpart in the linked room.
     itemPairs: { type: [{ selfKey: String, selfTitle: String, peerKey: String, peerTitle: String, totalMarks: Number }], default: [] },

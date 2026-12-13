@@ -160,6 +160,9 @@ const labRoomSchema = new mongoose.Schema(
       room: { type: mongoose.Schema.Types.ObjectId, refPath: 'linkedRoom.roomModel', default: null },
       roomModel: { type: String, enum: ['Classroom','Labroom',''], default: '' },
       categoryMap: { type: [{ classKey: String, classLabel: String, labKey: String, labLabel: String }], default: [] },
+      // True once the teacher has saved the mapping by hand; see the classroom
+      // schema for why the server stops filling gaps after that.
+      mapEdited: { type: Boolean, default: false },
       itemPairs: { type: [{ selfKey: String, selfTitle: String, peerKey: String, peerTitle: String, totalMarks: Number }], default: [] },
     },
     maxCapacity: { 

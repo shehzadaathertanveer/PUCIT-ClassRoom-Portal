@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownTrayIcon,
+  ArrowPathIcon,
   CalendarDaysIcon,
   CheckIcon,
   LockClosedIcon,
@@ -42,6 +44,10 @@ export default function AttendancePanel({
   categoryOptions = [], // [{key,label}]
   showToast,
   onClose,
+  // 'modal' keeps the floating sheet used by the settings tab; 'page' renders
+  // only the content so the caller can wrap it in a full page shell, the same
+  // way the marksheet page does.
+  variant = 'modal',
 }) {
   const [mode, setMode] = useState('menu'); // menu | mark | dates | viewDate | full | my
   const [loading, setLoading] = useState(false);
@@ -55,6 +61,9 @@ export default function AttendancePanel({
   const [saving, setSaving] = useState(false);
   const [config, setConfig] = useState({ autoEnabled: false, dayOfWeek: 1, categoryKey: '', categoryLabel: '' });
   const [configSaving, setConfigSaving] = useState(false);
+  // The menu renders before the config request lands, so without this flag the
+  // Auto Attendance chip reads "Off" for a moment even when it is on.
+  const [configLoaded, setConfigLoaded] = useState(false);
   // Full sheet editing (teacher/admin only): draft statuses keyed by date -> studentId
   const [fullEditEnabled, setFullEditEnabled] = useState(false);
   const [fullDraft, setFullDraft] = useState(null);
@@ -62,11 +71,12 @@ export default function AttendancePanel({
   const base = `/attendance/${roomType}/${roomId}`;
 
   const loadConfig = async () => {
-    if (!isStaff) return;
+    if (!isStaff) { setConfigLoaded(true); return; }
     try {
       const res = await API.get(`${base}/config`);
       setConfig(res.data?.data?.config || config);
     } catch { /* ignore */ }
+    finally { setConfigLoaded(true); }
   };
 
   useEffect(() => { loadConfig(); }, [roomId, roomType]); // eslint-disable-line
@@ -283,21 +293,35 @@ export default function AttendancePanel({
 
   const pctColor = (p) => p >= 75 ? 'text-emerald-300' : p >= 60 ? 'text-amber-300' : 'text-rose-300';
 
-  return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4">
-      <div className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-6xl max-h-[92vh] overflow-hidden rounded-3xl border border-white/10 bg-slate-900/95 shadow-2xl flex flex-col">
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-white/10">
-          <div className="min-w-0">
-            <p className="text-[10px] uppercase tracking-[0.25em] text-cyan-300 font-bold">Attendance</p>
-            <h3 className="text-base sm:text-lg font-extrabold text-slate-100 truncate">{roomName} <span className="text-slate-400 font-mono text-sm">{sectionPrefix}</span></h3>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close" title="Close" className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:text-slate-100 hover:bg-white/5"><XMarkIcon className="w-5 h-5" /></button>
-        </div>
+  // Page variant drops the floating chrome entirely so the caller can render
+  // this inside a full page shell that mirrors the marksheet layout.
+  const isPage = variant === 'page';
 
-        <div className="flex-1 overflow-auto p-4 sm:p-6 space-y-4">
+  return (
+    <div className={isPage
+      ? 'relative z-10 w-full min-w-0'
+      : 'fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4'}>
+      {!isPage && <div className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm" onClick={onClose} />}
+      <div className={isPage
+        ? 'w-full min-w-0'
+        : 'relative w-full max-w-6xl max-h-[92vh] overflow-hidden rounded-3xl border border-white/10 bg-slate-900/95 shadow-2xl flex flex-col'}>
+        {!isPage && (
+          <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-white/10">
+            <div className="min-w-0">
+              <p className="text-[10px] uppercase tracking-[0.25em] text-cyan-300 font-bold">Attendance</p>
+              <h3 className="text-base sm:text-lg font-extrabold text-slate-100 truncate">{roomName} <span className="text-slate-400 font-mono text-sm">{sectionPrefix}</span></h3>
+            </div>
+            <button type="button" onClick={onClose} aria-label="Close" title="Close" className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:text-slate-100 hover:bg-white/5"><XMarkIcon className="w-5 h-5" /></button>
+          </div>
+        )}
+
+        <div className={isPage ? 'space-y-4' : 'flex-1 overflow-auto p-4 sm:p-6 space-y-4'}>
           {mode === 'menu' && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className={`grid grid-cols-1 gap-3 ${
+              (isStaff ? 2 : 0) + 1 + (isTeacherOrAdmin ? 1 : 0) >= 4
+                ? 'sm:grid-cols-2 lg:grid-cols-4'
+                : (isStaff ? 2 : 0) + 1 === 3 ? 'sm:grid-cols-3' : ''
+            }`}>
               {isStaff && (
                 <button type="button" onClick={() => setMode('mark')} className="lm-card p-5 text-left hover:border-cyan-400/40 transition-colors">
                   <CalendarDaysIcon className="w-6 h-6 text-cyan-300 mb-2" />
@@ -319,38 +343,84 @@ export default function AttendancePanel({
               </button>
 
               {isTeacherOrAdmin && (
-                <div className="sm:col-span-3 lm-card p-4 sm:p-5 space-y-3">
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div>
-                      <p className="font-bold text-slate-100">Auto Attendance Sync</p>
-                      <p className="text-xs text-slate-400">Ask for a reference activity and day: marks uploaded for that activity mark attendance for that weekday's week. No marks uploaded that week = week skipped (no lab held).</p>
-                    </div>
-                    <label className="inline-flex items-center gap-2 text-sm text-slate-200">
-                      <input type="checkbox" checked={!!config.autoEnabled} onChange={(e)=>setConfig(c=>({...c, autoEnabled: e.target.checked}))} />
-                      Enable
-                    </label>
+                <button type="button" onClick={() => setMode('auto')} className="lm-card p-5 text-left hover:border-purple-400/40 transition-colors">
+                  <div className="flex items-start justify-between gap-2">
+                    <ArrowPathIcon className="w-6 h-6 text-purple-300" />
+                    <span className={`lm-badge shrink-0 ${!configLoaded
+                      ? 'border-white/10 text-slate-500'
+                      : config.autoEnabled
+                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                        : 'border-white/10 text-slate-400'}`}>
+                      {!configLoaded ? '…' : config.autoEnabled ? 'Enabled' : 'Off'}
+                    </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <label className="text-xs text-slate-300 space-y-1">
-                      <span className="block">Day of week</span>
-                      <select className="lm-input w-full" value={config.dayOfWeek} onChange={(e)=>setConfig(c=>({...c, dayOfWeek: Number(e.target.value)}))}>
-                        {DAY_NAMES.map((n,i)=>(<option key={n} value={i}>{n}</option>))}
-                      </select>
-                    </label>
-                    <label className="text-xs text-slate-300 space-y-1 sm:col-span-2">
-                      <span className="block">Reference activity (marks source)</span>
-                      <select className="lm-input w-full" value={config.categoryKey} onChange={(e)=>setConfig(c=>({...c, categoryKey: e.target.value}))}>
-                        <option value="">Select activity...</option>
-                        {categoryOptions.map((o)=>(<option key={o.key} value={o.key}>{o.label}</option>))}
-                      </select>
-                    </label>
-                  </div>
-                  <div className="flex justify-end">
-                    <button type="button" onClick={saveConfig} disabled={configSaving} className="lm-btn px-4 py-2 text-sm">{configSaving ? 'Saving...' : 'Save Auto-Attendance Settings'}</button>
-                  </div>
-                </div>
+                  <p className="font-bold text-slate-100 mt-2">Auto Attendance Sync</p>
+                  <p className="text-xs text-slate-400 mt-1">Reference activity + weekday. No marks that week = week skipped.</p>
+                </button>
               )}
             </div>
+          )}
+
+          {mode === 'auto' && isTeacherOrAdmin && createPortal(
+            <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+              <div className="w-full max-w-xl max-h-[88vh] overflow-auto rounded-2xl border border-white/10 bg-slate-900 p-5 space-y-4 shadow-2xl">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-[0.25em] text-purple-300 font-bold">Auto Attendance Sync</p>
+                    <h4 className="text-base font-extrabold text-slate-100">Automatic weekly attendance</h4>
+                  </div>
+                  <button type="button" onClick={() => setMode('menu')} aria-label="Close" title="Close" className="shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/5">
+                    <XMarkIcon className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Pick a reference activity and the weekday your class meets. When marks are uploaded for that
+                  activity, attendance is written for that weekday's week. <span className="text-slate-300">No marks uploaded that week = the week is skipped</span> (no class held), so nothing is invented.
+                </p>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!!config.autoEnabled}
+                  onClick={() => setConfig((c) => ({ ...c, autoEnabled: !c.autoEnabled }))}
+                  className="w-full flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-left cursor-pointer"
+                >
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-300">Auto attendance</span>
+                  <span className={`lm-chip shrink-0 ${config.autoEnabled ? 'lm-chip-active' : ''}`}>{config.autoEnabled ? 'On' : 'Off'}</span>
+                </button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="text-xs text-slate-300 space-y-1">
+                    <span className="block lm-eyebrow">Day of week</span>
+                    <select className="lm-input w-full" value={config.dayOfWeek} onChange={(e) => setConfig((c) => ({ ...c, dayOfWeek: Number(e.target.value) }))}>
+                      {DAY_NAMES.map((n, i) => (<option key={n} value={i}>{n}</option>))}
+                    </select>
+                  </label>
+                  <label className="text-xs text-slate-300 space-y-1 sm:col-span-2">
+                    <span className="block lm-eyebrow">Reference activity (marks source)</span>
+                    <select className="lm-input w-full" value={config.categoryKey} onChange={(e) => setConfig((c) => ({ ...c, categoryKey: e.target.value }))}>
+                      <option value="">Select activity...</option>
+                      {categoryOptions.map((o) => (<option key={o.key} value={o.key}>{o.label}</option>))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-slate-500">
+                    Currently: <span className={!configLoaded ? 'text-slate-400 font-bold' : config.autoEnabled ? 'text-emerald-300 font-bold' : 'text-slate-400 font-bold'}>{!configLoaded ? 'Loading…' : config.autoEnabled ? 'Enabled' : 'Disabled'}</span>
+                    {configLoaded && config.autoEnabled && config.categoryKey ? ` · ${DAY_NAMES[config.dayOfWeek]}` : ''}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => setMode('menu')} className="lm-btn-ghost px-4 py-2 text-sm">Close</button>
+                    <button type="button" onClick={saveConfig} disabled={configSaving || !configLoaded} className="lm-btn px-4 py-2 text-sm">
+                      {!configLoaded ? 'Loading...' : configSaving ? 'Saving...' : 'Save Settings'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>,
+            document.body,
           )}
 
           {mode === 'mark' && isStaff && (
@@ -414,11 +484,14 @@ export default function AttendancePanel({
               </div>
               {sheet.isAutoLocked && <p className="text-[11px] text-amber-300">Auto attendance is read-only for TAs. Teacher/Admin can enable editing.</p>}
               {loading ? <p className="text-sm text-slate-400">Loading...</p> : (
-                <div className="overflow-auto max-h-[60vh] rounded-2xl border border-white/[0.06] shadow-chrome">
-                  <table className="lm-table keep-roll">
+                <div className="lm-scroll-x rounded-2xl border border-white/[0.06] shadow-chrome">
+                  <table className="lm-table keep-roll att-tight">
                     <thead>
                       <tr>
-                        <th>Roll Number</th>
+                        {/* Short header: the roll number column is pinned on a
+                            phone, so its width is the width of the frozen
+                            strip - every extra letter eats the screen. */}
+                        <th>Roll No</th>
                         <th>Student Name</th>
                         <th className="text-center">Status (A / P)</th>
                       </tr>
@@ -492,11 +565,13 @@ export default function AttendancePanel({
               {loading ? <p className="text-sm text-slate-400">Loading...</p> : full.dates.length === 0 ? (
                 <p className="text-sm text-slate-400">No attendance marked yet.</p>
               ) : (
-                <div className="overflow-auto max-h-[60vh] rounded-2xl border border-white/[0.06] shadow-chrome">
-                  <table className="lm-table keep-roll">
+                <div className="lm-scroll-x rounded-2xl border border-white/[0.06] shadow-chrome">
+                  <table className="lm-table keep-roll att-tight">
                     <thead>
                       <tr>
-                        <th>Roll Number</th>
+                        {/* Same short header as the date sheet: this column is
+                            the frozen strip on a phone. */}
+                        <th>Roll No</th>
                         <th>Student Name</th>
                         {full.dates.map((d) => (
                           <th key={d} className="text-center font-mono normal-case tracking-normal">{d.slice(5)}</th>
@@ -563,19 +638,19 @@ export default function AttendancePanel({
                 <button type="button" onClick={exportMy} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
               </div>
               {my.records.length === 0 ? <p className="text-sm text-slate-400">No attendance marked yet.</p> : (
-                <div className="overflow-auto border border-white/10 rounded-2xl max-h-[55vh]">
-                  <table className="min-w-full text-sm border-separate border-spacing-0">
-                    <thead className="sticky top-0 bg-slate-900">
+                <div className="lm-scroll-x rounded-2xl border border-white/[0.06] shadow-chrome">
+                  <table className="lm-table att-tight">
+                    <thead>
                       <tr>
-                        <th className="px-4 py-2 text-left text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10">Date</th>
-                        <th className="px-4 py-2 text-center text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10">Status</th>
+                        <th>Date</th>
+                        <th className="text-center">Status</th>
                       </tr>
                     </thead>
                     <tbody>
                       {my.records.map((r) => (
                         <tr key={r.date}>
-                          <td className="px-4 py-2 font-mono text-slate-200 border-b border-white/5">{r.date}</td>
-                          <td className={`px-4 py-2 text-center font-bold border-b border-white/5 ${r.status === 'P' ? 'text-emerald-300' : 'text-rose-300'}`}>{r.status === 'P' ? 'Present' : 'Absent'}</td>
+                          <td className="font-mono text-slate-200 whitespace-nowrap">{r.date}</td>
+                          <td className={`text-center font-bold whitespace-nowrap ${r.status === 'P' ? 'text-emerald-300' : 'text-rose-300'}`}>{r.status === 'P' ? 'Present' : 'Absent'}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -592,8 +667,8 @@ export default function AttendancePanel({
       </div>
 
       {/* Confirm absentees modal */}
-      {confirmAbsentees && (
-        <div className="absolute inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/60">
+      {confirmAbsentees && createPortal(
+        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/60">
           <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-slate-900 p-5 space-y-4 shadow-2xl">
             <h4 className="text-base font-extrabold text-slate-100">Confirm Absentees</h4>
             <p className="text-xs text-slate-400">These students will be marked <span className="text-rose-300 font-bold">Absent (A)</span>. Confirm before saving.</p>
@@ -615,7 +690,8 @@ export default function AttendancePanel({
               <button type="button" onClick={confirmSave} disabled={saving} className="lm-btn px-4 py-2 text-sm">{saving ? 'Saving...' : 'Confirm & Save'}</button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

@@ -4,7 +4,7 @@ const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const linking = require('../utils/linking');
 
-const { ROOM, roomMeta, categoryOptions, suggestCategoryMap, norm, normKey } = linking;
+const { ROOM, roomMeta, categoryOptions, suggestCategoryMap, ensureSessionalCoverage, norm, normKey } = linking;
 
 const getContext = (roomType, roomId) => {
   const ctx = ROOM[roomType];
@@ -30,9 +30,53 @@ const assertCanConfigure = (user, room) => {
 
 const prefixOf = (room) => String(room.sectionPrefix || '').trim().toUpperCase();
 
-/** Full link status for one room, from that room's perspective. */
-const buildStatus = async (roomType, room) => {
+/**
+ * Bring an existing link up to date with the sessional-coverage rules.
+ *
+ * The labroom gets a sessional slot for every classroom sessional activity
+ * (added with 0 marks, so weights and existing grades never move), and - until
+ * the teacher has saved a mapping by hand - any classroom sessional category
+ * without a mapping gets the obvious counterpart filled in. Both operations are
+ * additive and idempotent, so nothing the teacher set is ever removed and it is
+ * safe to run on every read.
+ */
+const healLink = async (roomType, room, peerInfo) => {
+  const [classroom, labroom] = roomType === 'CLASSROOM' ? [room, peerInfo.room] : [peerInfo.room, room];
+  const added = linking.ensureSessionalCoverage(classroom, labroom);
+
+  let filled = 0;
+  if (!room.linkedRoom?.mapEdited) {
+    const existing = Array.isArray(room.linkedRoom?.categoryMap) ? room.linkedRoom.categoryMap : [];
+    const have = new Set(existing.map((m) => normKey(m.classKey)));
+    const missing = linking.suggestCategoryMap(
+      linking.categoryOptions('CLASSROOM', classroom),
+      linking.categoryOptions('LABROOM', labroom),
+    ).filter((s) => !have.has(normKey(s.classKey)));
+    if (missing.length) {
+      const merged = existing.concat(missing.map((s) => ({
+        classKey: s.classKey, classLabel: s.classLabel, labKey: s.labKey, labLabel: s.labLabel,
+      })));
+      room.linkedRoom.categoryMap = merged;
+      peerInfo.room.linkedRoom.categoryMap = merged;
+      filled = missing.length;
+    }
+  }
+
+  if (added.length || filled) {
+    await room.save();
+    await peerInfo.room.save();
+  }
+  return { added, filled };
+};
+
+/** Full link status for one room, from that room's perspective.
+ *
+ *  `canHeal` gates the write-back: healing a link mutates room settings, so a
+ *  read by someone who is not allowed to configure linking (a student opening
+ *  the status endpoint) must leave the stored documents untouched. */
+const buildStatus = async (roomType, room, canHeal = true) => {
   const peerInfo = await linking.getLinkedPeer(roomType, room);
+  if (peerInfo && canHeal) await healLink(roomType, room, peerInfo);
   const selfOptions = categoryOptions(roomType, room);
   const peerOptions = peerInfo ? categoryOptions(peerInfo.roomType, peerInfo.room) : [];
   const categoryMap = (room.linkedRoom?.categoryMap || []).map((m) => ({
@@ -92,7 +136,11 @@ exports.listCandidates = catchAsync(async (req, res, next) => {
 exports.getStatus = catchAsync(async (req, res, next) => {
   const { roomType, roomId } = req.params;
   const room = await loadRoom(roomType, roomId);
-  const status = await buildStatus(roomType, room);
+  // Healing writes to room settings, so only do it for a viewer who could have
+  // changed linking anyway; everyone else gets a read-only snapshot.
+  let canHeal = false;
+  try { assertCanConfigure(req.user, room); canHeal = true; } catch { canHeal = false; }
+  const status = await buildStatus(roomType, room, canHeal);
   res.status(200).json({ status: 'success', data: status });
 });
 
@@ -130,9 +178,18 @@ exports.connect = catchAsync(async (req, res, next) => {
     target.linkedRoom.roomModel = otherType === 'CLASSROOM' ? 'Classroom' : 'Labroom';
     if (!Array.isArray(target.linkedRoom.itemPairs)) target.linkedRoom.itemPairs = [];
     if (!Array.isArray(target.linkedRoom.categoryMap)) target.linkedRoom.categoryMap = [];
+    // A fresh link starts from the server's own suggestions, so the gap-filling
+    // heal is allowed to keep up with sessional activities added later.
+    target.linkedRoom.mapEdited = false;
   };
   applyLink(room, roomType, peer, peerType);
   applyLink(peer, peerType, room, roomType);
+
+  // Give the labroom a sessional slot for every classroom sessional activity
+  // BEFORE suggestions are computed, so the new slots take part in the mapping
+  // and anything mirrored across later is rendered by the lab page.
+  const [classroom, labroom] = roomType === 'CLASSROOM' ? [room, peer] : [peer, room];
+  const addedSessionals = ensureSessionalCoverage(classroom, labroom);
 
   // Pre-fill the category map from same-named categories so the teacher only has
   // to review, not re-enter, the obvious pairings.
@@ -153,9 +210,12 @@ exports.connect = catchAsync(async (req, res, next) => {
   await peer.save();
 
   const status = await buildStatus(roomType, room);
+  const coverageNote = addedSessionals.length
+    ? ` Added to the labroom: ${addedSessionals.join(', ')} (0 marks - adjust in lab settings).`
+    : '';
   res.status(200).json({
     status: 'success',
-    message: `Connected to ${status.peer?.name || 'the linked room'}.`,
+    message: `Connected to ${status.peer?.name || 'the linked room'}.${coverageNote}`,
     data: status,
   });
 });
@@ -175,6 +235,7 @@ exports.disconnect = catchAsync(async (req, res, next) => {
     target.linkedRoom.room = null;
     target.linkedRoom.roomModel = '';
     target.linkedRoom.categoryMap = [];
+    target.linkedRoom.mapEdited = false;
     target.linkedRoom.itemPairs = [];
   };
   clear(room);
@@ -218,6 +279,9 @@ exports.saveCategoryMap = catchAsync(async (req, res, next) => {
 
   room.linkedRoom.categoryMap = map;
   peerInfo.room.linkedRoom.categoryMap = map;
+  // The teacher owns the mapping from now on: the server stops filling gaps.
+  room.linkedRoom.mapEdited = true;
+  peerInfo.room.linkedRoom.mapEdited = true;
   await room.save();
   await peerInfo.room.save();
 
@@ -325,6 +389,13 @@ exports.resolvePair = catchAsync(async (req, res, next) => {
   if (!peerInfo) {
     return res.status(200).json({ status: 'success', data: { linked: false, pair: null } });
   }
+  // The create dialog and the marksheet both resolve through here, so this is
+  // where an older link picks up a lab slot it was missing. Only staff may
+  // write: a student opening their marksheet must not trigger a save.
+  try {
+    assertCanConfigure(req.user, room);
+    await healLink(roomType, room, peerInfo);
+  } catch { /* read-only viewer: leave the stored link untouched */ }
   const pair = (room.linkedRoom?.itemPairs || []).find(
     (p) => normKey(p.selfKey) === normKey(category) && norm(p.selfTitle) === norm(title),
   ) || null;

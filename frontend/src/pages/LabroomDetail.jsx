@@ -44,7 +44,6 @@ import RoomColorPicker from '../components/RoomColorPicker';
 import ExportMenu from '../components/ExportMenu';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
-import AttendancePanel from '../components/AttendancePanel';
 import { effectiveMarks } from '../utils/viva';
 import {
   getItemMarkStats,
@@ -140,7 +139,6 @@ const LabroomDetail = () => {
 
   // Student recheck request + staff recheck inbox
   const [isRecheckModalOpen, setIsRecheckModalOpen] = useState(false);
-  const [isAttendanceOpen, setIsAttendanceOpen] = useState(false);
   const [recheckTarget, setRecheckTarget] = useState(null);
   const [recheckTitle, setRecheckTitle] = useState('');
   const [recheckDescription, setRecheckDescription] = useState('');
@@ -236,7 +234,8 @@ const LabroomDetail = () => {
   // Lab Settings & Weights modal state
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   // Settings tab: 'general' (details, colour, weights, danger zone), 'bypass'
-  // (per-category bypass caps), 'linking', or 'attendance'.
+  // (per-category bypass caps), or 'linking'. Attendance has its own header
+  // button and full page, so it is not a settings tab any more.
   const [settingsTab, setSettingsTab] = useState('general');
   // Persisted inline error for the settings form. The toast auto-hides and can
   // render behind the modal scrim, so a failed save must also be reported
@@ -1509,7 +1508,7 @@ const LabroomDetail = () => {
             )}
             <button
               type="button"
-              onClick={() => setIsAttendanceOpen(true)}
+              onClick={() => navigate(`/labroom/${labroomId}/attendance`)}
               className="lm-btn-ghost uppercase text-emerald-300 border border-emerald-500/30"
             >
               <CheckIcon className="w-4 h-4" />
@@ -2333,21 +2332,6 @@ const LabroomDetail = () => {
           );
         })}
 
-        {isAttendanceOpen && (
-          <AttendancePanel
-            roomType="LABROOM"
-            roomId={labroomId}
-            roomName={labroom?.labName}
-            sectionPrefix={labroom?.sectionPrefix}
-            students={activeStudents}
-            isStaff={!!isStaffOrAdmin}
-            isTeacherOrAdmin={!!isTeacherOrAdmin}
-            currentUserId={user?._id}
-            categoryOptions={(sessionalActivitiesList || []).map((a) => ({ key: getCategoryTargetKey(a.category), label: a.category }))}
-            showToast={showToast}
-            onClose={() => setIsAttendanceOpen(false)}
-          />
-        )}
       </main>
 
       {/* MODALS */}
@@ -3186,19 +3170,6 @@ const LabroomDetail = () => {
               >
                 Linking
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={settingsTab === 'attendance'}
-                onClick={() => setSettingsTab('attendance')}
-                className={`flex-1 rounded-md px-3 py-1.5 text-[11px] sm:text-xs font-bold uppercase transition-colors cursor-pointer ${
-                  settingsTab === 'attendance'
-                    ? 'bg-blue-500/15 text-blue-200 border border-blue-400/30'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                }`}
-              >
-                Attendance
-              </button>
             </div>
 
             {settingsTab === 'general' && (
@@ -3372,22 +3343,6 @@ const LabroomDetail = () => {
                 canEdit={isTeacherOrAdmin}
                 showToast={showToast}
                 accent="blue"
-              />
-            )}
-
-            {settingsTab === 'attendance' && (
-              <AttendancePanel
-                roomType="LABROOM"
-                roomId={labroomId}
-                roomName={labroom?.labName}
-                sectionPrefix={labroom?.sectionPrefix}
-                students={activeStudents}
-                isStaff={!!isStaffOrAdmin}
-                isTeacherOrAdmin={!!isTeacherOrAdmin}
-                currentUserId={user?._id}
-                categoryOptions={(sessionalActivitiesList || []).map((a) => ({ key: getCategoryTargetKey(a.category), label: a.category }))}
-                showToast={showToast}
-                onClose={() => setSettingsTab('general')}
               />
             )}
 

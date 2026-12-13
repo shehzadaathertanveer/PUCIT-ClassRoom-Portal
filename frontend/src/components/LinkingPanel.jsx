@@ -79,8 +79,12 @@ const LinkingPanel = ({ roomType, roomId, canEdit = true, showToast, accent = 'o
     setBusy(true);
     setError('');
     try {
-      await fn();
-      if (successMessage) showToast?.(successMessage, 'success');
+      // The handler may return the server's own message (connect reports the
+      // sessional activities it had to add), which is more useful than a
+      // hardcoded one.
+      const returned = await fn();
+      const message = returned || successMessage;
+      if (message) showToast?.(message, 'success');
       await refresh();
     } catch (err) {
       const message = err.response?.data?.message || 'Something went wrong.';
@@ -97,8 +101,9 @@ const LinkingPanel = ({ roomType, roomId, canEdit = true, showToast, accent = 'o
       return;
     }
     run(async () => {
-      await API.post(`${base}/connect`, { peerId: selectedPeer });
-    }, `Connected to ${candidates.find((c) => c._id === selectedPeer)?.name || 'the linked room'}.`);
+      const res = await API.post(`${base}/connect`, { peerId: selectedPeer });
+      return res.data?.message;
+    });
   };
 
   const disconnect = () => {

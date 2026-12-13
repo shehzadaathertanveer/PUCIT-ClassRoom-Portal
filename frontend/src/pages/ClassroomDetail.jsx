@@ -52,7 +52,6 @@ import {
 import ExportMenu from '../components/ExportMenu';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
-import AttendancePanel from '../components/AttendancePanel';
 
 const MAX_NOTICE_ATTACHMENTS = 10;
 
@@ -142,7 +141,6 @@ const ClassroomDetail = () => {
 
   // Student recheck request + staff recheck inbox
   const [isRecheckModalOpen, setIsRecheckModalOpen] = useState(false);
-  const [isAttendanceOpen, setIsAttendanceOpen] = useState(false);
   const [recheckTarget, setRecheckTarget] = useState(null);
   const [recheckTitle, setRecheckTitle] = useState('');
   const [recheckDescription, setRecheckDescription] = useState('');
@@ -243,7 +241,8 @@ const ClassroomDetail = () => {
   // Class Settings & Weights modal state
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   // Which settings tab is showing: 'general' (details, colour, weights, danger
-  // zone) or 'bypass' (per-category bypass caps).
+  // zone), 'bypass' (per-category bypass caps), or 'linking'. Attendance lives
+  // behind its own header button and full page instead.
   const [settingsTab, setSettingsTab] = useState('general');
   // Persisted inline error for the settings form. The toast auto-hides and can
   // render behind the modal scrim, so a failed save must also be reported
@@ -274,6 +273,10 @@ const ClassroomDetail = () => {
 
   const getCategoryTargetKey = (catName = '') => {
     const clean = catName.trim().toLowerCase();
+    // "Final Project" has to be tested before the generic final/project rules,
+    // otherwise it resolves to the Finals slot and the marks land in the wrong
+    // column of the marksheet.
+    if (clean.includes('final project') || clean.includes('finalproject')) return 'finalProject';
     if (clean.includes('quiz')) return 'quizzes';
     if (clean.includes('assign')) return 'assignments';
     if (clean.includes('mid')) return 'mids';
@@ -1898,7 +1901,7 @@ const studentBreakdownItems = [
             )}
             <button
               type="button"
-              onClick={() => setIsAttendanceOpen(true)}
+              onClick={() => navigate(`/classroom/${classroomId}/attendance`)}
               className="lm-btn-ghost shrink-0 border-emerald-500/40 text-emerald-300 hover:text-emerald-100 relative"
             >
               <CheckIcon className="w-4 h-4" />
@@ -3598,19 +3601,6 @@ const studentBreakdownItems = [
               >
                 Linking
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={settingsTab === 'attendance'}
-                onClick={() => setSettingsTab('attendance')}
-                className={`flex-1 rounded-md px-3 py-1.5 text-[11px] sm:text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                  settingsTab === 'attendance'
-                    ? 'bg-orange-500/15 text-orange-200 border border-orange-400/30'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
-                }`}
-              >
-                Attendance
-              </button>
             </div>
 
             {settingsTab === 'general' && (
@@ -3802,22 +3792,6 @@ const studentBreakdownItems = [
                 accent="orange"
               />
             )}
-
-            {settingsTab === 'attendance' && (
-              <AttendancePanel
-                roomType="CLASSROOM"
-                roomId={classroomId}
-                roomName={classroom?.className}
-                sectionPrefix={classroom?.sectionPrefix}
-                students={activeStudents}
-                isStaff={!!isStaffOrAdmin}
-                isTeacherOrAdmin={!!isTeacherOrAdmin}
-                currentUserId={user?._id}
-                categoryOptions={(sessionalActivitiesList || []).map((a) => ({ key: getCategoryTargetKey(a.category), label: a.category }))}
-                showToast={showToast}
-                onClose={() => setSettingsTab('general')}
-              />
-            )}
           </div>
         </div>
       )}
@@ -3999,21 +3973,6 @@ const studentBreakdownItems = [
       )}
 
       
-      {isAttendanceOpen && (
-        <AttendancePanel
-          roomType="CLASSROOM"
-          roomId={classroomId}
-          roomName={classroom?.className}
-          sectionPrefix={classroom?.sectionPrefix}
-          students={activeStudents}
-          isStaff={!!isStaffOrAdmin}
-          isTeacherOrAdmin={!!isTeacherOrAdmin}
-          currentUserId={user?._id}
-          categoryOptions={(sessionalActivitiesList || []).map((a) => ({ key: getCategoryTargetKey(a.category), label: a.category }))}
-          showToast={showToast}
-          onClose={() => setIsAttendanceOpen(false)}
-        />
-      )}
       {/* 12. Staff Recheck Inbox */}
       {isRecheckListOpen && (
         <div className="lm-scrim">

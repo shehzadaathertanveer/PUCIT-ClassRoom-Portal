@@ -49,6 +49,37 @@ const ROOM = {
   LABROOM: { model: Labroom, markModelName: 'LabMark', nameField: 'labName', opposite: 'CLASSROOM' },
 };
 
+// What a room shows when it has never configured sessional activities. These
+// mirror the fallbacks the room pages render, so linking never offers a
+// category the room itself would not display.
+const DEFAULT_SESSIONAL = {
+  CLASSROOM: ['Quizzes', 'Assignments'],
+  LABROOM: ['Lab Tasks', 'Vivas', 'Lab Tests'],
+};
+
+/**
+ * The lab category that plays the same role as a classroom category.
+ *
+ * A classroom's "Homework" has no lab twin under the same name, but the lab
+ * schema has a Worksheets slot for exactly this kind of submitted work. Pairing
+ * them here is what lets every classroom sessional activity find a home in the
+ * lab instead of being mirrored into a category the lab page never renders.
+ */
+const CLASS_TO_LAB_COUNTERPART = {
+  quizzes: 'quizzes',
+  assignments: 'assignments',
+  presentations: 'presentations',
+  projects: 'projects',
+  vivas: 'vivas',
+  finalProject: 'finalProject',
+  mids: 'labMids',
+  finals: 'labFinals',
+  classActivities: 'labActivities',
+  homework: 'labWorksheets',
+  classParticipation: 'labBehavior',
+  specialMarks: 'labBehavior',
+};
+
 const norm = (s) => String(s || '').trim().toLowerCase();
 const normKey = (s) => norm(s).replace(/[^a-z0-9]/g, '');
 const roomName = (room, type) => (type === 'CLASSROOM' ? room?.className : room?.labName) || 'Room';
@@ -67,24 +98,35 @@ function roomMeta(type, room) {
 
 /** Categories that can be mapped. Standard keys are always offered so a teacher
  *  can map a category that has not been used yet; custom classroom categories
- *  only appear once they hold an activity. */
+ *  only appear once they hold an activity.
+ *
+ *  Only categories the room actually grades (its sessional activities) are
+ *  offered. The room pages render activities by walking sessionalActivities, so
+ *  a category outside that list can hold marks and still be invisible - listing
+ *  them here would promise a link that shows nothing. Rooms with no sessional
+ *  activities configured fall back to the same defaults the room pages use. */
 function categoryOptions(type, room) {
   if (!room) return [];
+  const allowed = sessionalCategoryKeys(type, room);
+  const keep = (key) => allowed.has(normKey(key));
   if (type === 'CLASSROOM') {
     const out = [];
     Object.entries(CLASS_CATEGORY_LABELS).forEach(([key, label]) => {
+      if (!keep(key)) return;
       const v = room[key];
       const count = Array.isArray(v) ? v.filter((i) => i && i.title).length : (v && v.title ? 1 : 0);
       out.push({ key, label, count });
     });
     (room.customActivities || []).forEach((cat) => {
       const count = (cat.items || []).filter((i) => i && i.title).length;
-      if (count > 0) out.push({ key: String(cat.categoryName || ''), label: String(cat.categoryName || ''), count, custom: true });
+      const key = String(cat.categoryName || '');
+      if (count > 0 && keep(key)) out.push({ key, label: key, count, custom: true });
     });
     return out;
   }
   const out = [];
   Object.entries(LAB_CATEGORY_LABELS).forEach(([key, label]) => {
+    if (!keep(key)) return;
     const v = room[key];
     const count = Array.isArray(v) ? v.filter((i) => i && i.title).length : 0;
     out.push({ key, label, count });
@@ -92,15 +134,155 @@ function categoryOptions(type, room) {
   return out;
 }
 
-/** Category suggestions: same schema key on both sides when both exist. */
+/** The schema key a sessional-activity name refers to for this room type, or ''. */
+function categoryKeyFromLabel(type, rawLabel) {
+  const clean = norm(rawLabel);
+  if (!clean) return '';
+  const labels = type === 'CLASSROOM' ? CLASS_CATEGORY_LABELS : LAB_CATEGORY_LABELS;
+  if (labels[clean]) return clean;
+  const exact = Object.entries(labels).find(([, label]) => norm(label) === clean);
+  if (exact) return exact[0];
+
+  if (type === 'CLASSROOM') {
+    // "Final Project" must be tested before the generic "final"/"project"
+    // rules, otherwise it resolves to the Finals slot and the marks land in the
+    // wrong column.
+    if (clean.includes('final project') || clean.includes('finalproject')) return 'finalProject';
+    if (clean.includes('quiz')) return 'quizzes';
+    if (clean.includes('assign')) return 'assignments';
+    if (clean.includes('present')) return 'presentations';
+    if (clean.includes('project')) return 'projects';
+    if (clean.includes('homework') || clean.includes('home work')) return 'homework';
+    if (clean.includes('class activ') || clean.includes('classactiv')) return 'classActivities';
+    if (clean.includes('particip')) return 'classParticipation';
+    if (clean.includes('viva')) return 'vivas';
+    if (clean.includes('special')) return 'specialMarks';
+    if (clean.includes('mid')) return 'mids';
+    if (clean.includes('final')) return 'finals';
+    return '';
+  }
+  if (clean.includes('final project') || clean.includes('finalproject')) return 'finalProject';
+  if (clean.includes('task')) return 'labTasks';
+  if (clean.includes('test')) return 'labTests';
+  if (clean.includes('quiz')) return 'quizzes';
+  if (clean.includes('assign')) return 'assignments';
+  if (clean.includes('present')) return 'presentations';
+  if (clean.includes('viva')) return 'vivas';
+  if (clean.includes('project')) return 'projects';
+  if (clean.includes('worksheet')) return 'labWorksheets';
+  if (clean.includes('behavior') || clean.includes('behaviour')) return 'labBehavior';
+  if (clean.includes('troubleshoot')) return 'troubleshooting';
+  if (clean.includes('activ')) return 'labActivities';
+  if (clean.includes('mid')) return 'labMids';
+  if (clean.includes('final')) return 'labFinals';
+  return '';
+}
+
+/** Keys the room grades, i.e. what its page renders. */
+function sessionalCategoryKeys(type, room) {
+  const list = Array.isArray(room?.sessionalActivities) ? room.sessionalActivities : [];
+  const source = list.length ? list : DEFAULT_SESSIONAL[type].map((category) => ({ category }));
+  const keys = new Set();
+  source.forEach((a) => {
+    const key = categoryKeyFromLabel(type, a?.category);
+    if (key) keys.add(normKey(key));
+  });
+  return keys;
+}
+
+/** Lab schema keys already configured as sessional activities on the lab. */
+function labSessionalKeys(labroom) {
+  const list = Array.isArray(labroom?.sessionalActivities) ? labroom.sessionalActivities : [];
+  return new Set(list.map((a) => categoryKeyFromLabel('LABROOM', a?.category)).filter(Boolean));
+}
+
+/**
+ * Make sure the labroom has a sessional slot for every classroom sessional
+ * activity, so a mirrored activity is actually rendered by the lab page.
+ *
+ * Additive and inert: a missing slot is appended with 0 allocated marks, which
+ * leaves the lab's weight distribution (and every existing grade) untouched.
+ * Existing entries are never edited or removed, and the lab's own defaults are
+ * seeded first when it has never been configured.
+ *
+ * Returns the labels that were added.
+ */
+function ensureSessionalCoverage(classroom, labroom) {
+  if (!classroom || !labroom) return [];
+  const current = Array.isArray(labroom.sessionalActivities) ? labroom.sessionalActivities : [];
+  const list = current.slice();
+  if (!list.length) {
+    DEFAULT_SESSIONAL.LABROOM.forEach((category) => list.push({ category, allocatedMarks: 0 }));
+  }
+  const have = new Set(list.map((a) => categoryKeyFromLabel('LABROOM', a?.category)).filter(Boolean));
+
+  const added = [];
+  sessionalCategoryKeys('CLASSROOM', classroom).forEach((rawKey) => {
+    const classKey = Object.keys(CLASS_TO_LAB_COUNTERPART).find((k) => normKey(k) === rawKey);
+    const labKey = classKey ? CLASS_TO_LAB_COUNTERPART[classKey] : '';
+    if (!labKey || have.has(labKey)) return;
+    const label = LAB_CATEGORY_LABELS[labKey] || labKey;
+    list.push({ category: label, allocatedMarks: 0 });
+    have.add(labKey);
+    added.push(label);
+  });
+
+  if (added.length) labroom.sessionalActivities = list;
+  return added;
+}
+
+/**
+ * Safety net used right before an activity is paired: whatever category the
+ * peer activity lands in must be a sessional slot on the peer, otherwise the
+ * mirrored result exists in the database but the peer's page never shows it.
+ * Returns true when a slot had to be added.
+ */
+function ensureCategorySessional(room, roomType, categoryKey) {
+  if (!room || !categoryKey) return false;
+  const key = categoryKeyFromLabel(roomType, categoryKey) || normKey(categoryKey);
+  if (!key) return false;
+  const current = Array.isArray(room.sessionalActivities) ? room.sessionalActivities : [];
+  const list = current.slice();
+  if (!list.length) {
+    DEFAULT_SESSIONAL[roomType].forEach((category) => list.push({ category, allocatedMarks: 0 }));
+  }
+  const have = new Set(list.map((a) => categoryKeyFromLabel(roomType, a?.category)).filter(Boolean));
+  if (have.has(normKey(key))) return false;
+
+  const labels = roomType === 'CLASSROOM' ? CLASS_CATEGORY_LABELS : LAB_CATEGORY_LABELS;
+  list.push({ category: labels[key] || String(categoryKey), allocatedMarks: 0 });
+  room.sessionalActivities = list;
+  return true;
+}
+
+/** The lab slot a classroom category pairs with, or '' when there is none. */
+function labCounterpartKey(classKey) {
+  const match = Object.keys(CLASS_TO_LAB_COUNTERPART).find((k) => normKey(k) === normKey(classKey));
+  return match ? CLASS_TO_LAB_COUNTERPART[match] : '';
+}
+
+/** Category suggestions: same schema key on both sides, then the known twins. */
 function suggestCategoryMap(classOptions, labOptions) {
-  const labKeys = new Set(labOptions.map((o) => normKey(o.key)));
-  return classOptions
-    .filter((c) => labKeys.has(normKey(c.key)))
-    .map((c) => {
-      const lab = labOptions.find((l) => normKey(l.key) === normKey(c.key));
-      return { classKey: c.key, classLabel: c.label, labKey: lab.key, labLabel: lab.label };
-    });
+  const labByKey = new Map(labOptions.map((o) => [normKey(o.key), o]));
+  const out = [];
+  const taken = new Set();
+
+  // Exact key first: "quizzes" -> "quizzes" beats any synonym.
+  classOptions.forEach((c) => {
+    const lab = labByKey.get(normKey(c.key));
+    if (!lab) return;
+    taken.add(normKey(c.key));
+    out.push({ classKey: c.key, classLabel: c.label, labKey: lab.key, labLabel: lab.label });
+  });
+  classOptions.forEach((c) => {
+    const selfKey = normKey(c.key);
+    if (taken.has(selfKey)) return;
+    const lab = labByKey.get(normKey(labCounterpartKey(c.key)));
+    if (!lab) return;
+    taken.add(selfKey);
+    out.push({ classKey: c.key, classLabel: c.label, labKey: lab.key, labLabel: lab.label });
+  });
+  return out;
 }
 
 /** The peer room of a linked room, or null. */
@@ -317,6 +499,12 @@ async function pairActivity({ roomType, room, category, title, totalMarks, hasVi
 
   const selfExisting = findItem(room, roomType, category, selfTitle);
   let peerExisting = findItem(peer, peerType, peerCategory, otherTitle);
+
+  // The peer page renders activities by walking sessionalActivities, so a
+  // category outside that list would receive the mirrored result and never
+  // show it. Add the slot (0 marks) when it is missing - existing entries are
+  // left exactly as they are.
+  ensureCategorySessional(peer, peerType, peerCategory);
   if (peerExisting && !renameExisting) {
     const err = new Error('An activity with that name already exists in the linked room.');
     err.code = 'PEER_EXISTS';
@@ -461,6 +649,10 @@ module.exports = {
   LAB_CATEGORY_LABELS,
   roomMeta,
   categoryOptions,
+  categoryKeyFromLabel,
+  sessionalCategoryKeys,
+  ensureSessionalCoverage,
+  ensureCategorySessional,
   suggestCategoryMap,
   getLinkedPeer,
   resolvePairTarget,

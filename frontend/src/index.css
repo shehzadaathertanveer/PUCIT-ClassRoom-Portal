@@ -1416,6 +1416,15 @@ select:-webkit-autofill {
     .lm-table.keep-roll tbody tr:nth-child(even) td:nth-child(1) {
       background-color: #121924;
     }
+
+    /* Attendance carries three or four columns, not the six-plus of a
+       marksheet. The generic 44rem floor exists so a marks table never squeezes
+       its text, but here it stretches the pinned Roll Number column until it
+       swallows most of a phone screen. Let these tables keep their natural
+       width and scroll sideways instead. */
+    .lm-table.att-tight {
+      min-width: 0;
+    }
   }
 }
 
