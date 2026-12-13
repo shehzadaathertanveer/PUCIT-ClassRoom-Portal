@@ -235,8 +235,8 @@ const LabroomDetail = () => {
 
   // Lab Settings & Weights modal state
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
-  // Settings tab: 'general' (details, colour, weights, danger zone) or
-  // 'bypass' (per-category bypass caps).
+  // Settings tab: 'general' (details, colour, weights, danger zone), 'bypass'
+  // (per-category bypass caps), 'linking', or 'attendance'.
   const [settingsTab, setSettingsTab] = useState('general');
   // Persisted inline error for the settings form. The toast auto-hides and can
   // render behind the modal scrim, so a failed save must also be reported
@@ -3178,6 +3178,19 @@ const LabroomDetail = () => {
               >
                 Linking
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === 'attendance'}
+                onClick={() => setSettingsTab('attendance')}
+                className={`flex-1 rounded-md px-3 py-1.5 text-[11px] sm:text-xs font-bold uppercase transition-colors cursor-pointer ${
+                  settingsTab === 'attendance'
+                    ? 'bg-blue-500/15 text-blue-200 border border-blue-400/30'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                Attendance
+              </button>
             </div>
 
             {settingsTab === 'general' && (
@@ -3353,6 +3366,22 @@ const LabroomDetail = () => {
                 accent="blue"
               />
             )}
+
+            {settingsTab === 'attendance' && (
+              <AttendancePanel
+                roomType="LABROOM"
+                roomId={labroomId}
+                roomName={labroom?.name}
+                sectionPrefix={labroom?.sectionPrefix}
+                students={labroom?.roster || []}
+                isStaff={!!isStaffOrAdmin}
+                isTeacherOrAdmin={!!isTeacherOrAdmin}
+                currentUserId={user?._id}
+                showToast={showToast}
+                onClose={() => setSettingsTab('general')}
+              />
+            )}
+
           </div>
         </div>
       )}
