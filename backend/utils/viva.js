@@ -100,6 +100,10 @@ const applyVivaMultiplier = (obtainedMarks, vivaMarks) => {
  */
 const effectiveMarks = (item) => {
   if (!item) return 0;
+  // Referenced rows store their final marks in obtainedMarks already (the
+  // controller folded in the own slice, any viva and every reference). Applying
+  // the viva multiplier again here would double-count it, so short-circuit.
+  if (item.refGradingEnabled) return Number(item.obtainedMarks) || 0;
   if (item.hasViva) return applyVivaMultiplier(item.obtainedMarks, item.vivaMarks);
   return Number(item.obtainedMarks) || 0;
 };
@@ -111,6 +115,11 @@ const effectiveMarks = (item) => {
  */
 const withVivaAdjusted = (item) => {
   if (!item) return item;
+  if (item.refGradingEnabled) {
+    // Final marks already computed by controller (includes own viva + refs). Never re-apply viva.
+    item.vivaAdjustedMarks = Number(item.obtainedMarks) || 0;
+    return item;
+  }
   if (item.hasViva) {
     item.vivaAdjustedMarks = applyVivaMultiplier(item.obtainedMarks, item.vivaMarks);
   } else {

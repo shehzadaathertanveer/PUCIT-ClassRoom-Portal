@@ -12,6 +12,8 @@ const marksRoutes = require("./routes/marksRoutes");
 const labRoutes = require("./routes/labRoutes");
 const labMarkRoutes = require("./routes/labMarkRoutes");
 const assignmentRoutes = require("./routes/assignmentRoutes");
+const attendanceRoutes = require("./routes/attendanceRoutes");
+const linkingRoutes = require("./routes/linkingRoutes");
 
 const app = express();
 
@@ -52,7 +54,7 @@ app.get("/", (req, res) => {
   });
 });
 
-// 🛑 GLOBAL MAINTENANCE MODE INTERCEPTOR
+// dY>` GLOBAL MAINTENANCE MODE INTERCEPTOR
 app.use(authController.checkMaintenanceMode);
 
 // Route Export Safety Validations
@@ -95,6 +97,8 @@ app.use("/api/v1/classroommarks", marksRoutes);
 app.use("/api/v1/labrooms", labRoutes);
 app.use("/api/v1/labmarks", labMarkRoutes);
 app.use("/api/v1/assignments", assignmentRoutes);
+app.use("/api/v1/attendance", attendanceRoutes);
+app.use("/api/v1/linking", linkingRoutes);
 
 // Legacy / Direct /api Fallback Mounts (Prevents 404s if frontend base URL omits /v1)
 app.use("/api/auth", authRoutes);
@@ -104,6 +108,8 @@ app.use("/api/classroommarks", marksRoutes);
 app.use("/api/labrooms", labRoutes);
 app.use("/api/labmarks", labMarkRoutes);
 app.use("/api/assignments", assignmentRoutes);
+app.use("/api/attendance", attendanceRoutes);
+app.use("/api/linking", linkingRoutes);
 
 // Handle Unhandled Routes (Fixed for Express 5 path-to-regexp compatibility)
 app.all(/(.*)/, (req, res, next) => {
@@ -114,7 +120,7 @@ app.all(/(.*)/, (req, res, next) => {
 // GLOBAL ERROR HANDLER (Consolidated to prevent request hanging)
 // =============================================================================
 app.use((err, req, res, next) => {
-  console.error("ERROR 💥", err);
+  console.error("ERROR dY'?", err);
 
   err.statusCode = err.statusCode || 500;
   err.status = err.status || "error";
@@ -154,5 +160,3 @@ app.use((err, req, res, next) => {
 });
 
 module.exports = app;
-
-

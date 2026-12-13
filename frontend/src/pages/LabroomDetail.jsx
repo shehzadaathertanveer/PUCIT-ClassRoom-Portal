@@ -38,11 +38,13 @@ import NoticeCard from '../components/NoticeCard';
 import AssignmentCreateModal from '../components/AssignmentCreateModal';
 import AssignmentNoticeBar, { useMyAssignments } from '../components/AssignmentNoticeBar';
 import BypassLimitsPanel from '../components/BypassLimitsPanel';
+import LinkingPanel from '../components/LinkingPanel';
 import GradeBadge from '../components/GradeBadge';
 import RoomColorPicker from '../components/RoomColorPicker';
 import ExportMenu from '../components/ExportMenu';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
+import AttendancePanel from '../components/AttendancePanel';
 import { effectiveMarks } from '../utils/viva';
 import {
   getItemMarkStats,
@@ -138,6 +140,7 @@ const LabroomDetail = () => {
 
   // Student recheck request + staff recheck inbox
   const [isRecheckModalOpen, setIsRecheckModalOpen] = useState(false);
+  const [isAttendanceOpen, setIsAttendanceOpen] = useState(false);
   const [recheckTarget, setRecheckTarget] = useState(null);
   const [recheckTitle, setRecheckTitle] = useState('');
   const [recheckDescription, setRecheckDescription] = useState('');
@@ -173,6 +176,13 @@ const LabroomDetail = () => {
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
   const [creatingItem, setCreatingItem] = useState(false);
+  // Linking: if the chosen lab category maps to a classroom category, the dialog
+  // offers to create the activity (and mirror its marks) in both rooms.
+  const [itemLinkInfo, setItemLinkInfo] = useState(null);
+  const [itemMirrorLinked, setItemMirrorLinked] = useState(false);
+  const [linkConflict, setLinkConflict] = useState(null);
+  const [conflictClassTitle, setConflictClassTitle] = useState('');
+  const [conflictLabTitle, setConflictLabTitle] = useState('');
 
   // Excel / CSV Sync states for Staff
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
@@ -269,6 +279,21 @@ const LabroomDetail = () => {
     if (clean.includes('troubleshoot')) return 'troubleshooting';
     return 'labTasks';
   };
+
+  // Resolve the link mapping for the selected lab category while the create
+  // dialog is open; only mapped categories offer the mirror toggle.
+  useEffect(() => {
+    if (!isItemModalOpen || !labroomId) { setItemLinkInfo(null); return undefined; }
+    let alive = true;
+    setItemMirrorLinked(false);
+    API.get(`/linking/LABROOM/${labroomId}/pair/resolve`, {
+      params: { category: getCategoryTargetKey(itemCategory) },
+    })
+      .then((res) => { if (alive) setItemLinkInfo(res.data.data || null); })
+      .catch(() => { if (alive) setItemLinkInfo(null); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isItemModalOpen, itemCategory, labroomId]);
 
   const fetchLabroomData = async () => {
     try {
@@ -677,6 +702,30 @@ const LabroomDetail = () => {
     }
   };
 
+  const finishCreateAndOpenSheet = ({ catKey, title: titleUsed, total: tMarks }) => {
+    setIsItemModalOpen(false);
+    setEvaluationMode(null);
+    setLinkConflict(null);
+    setItemTitle('');
+    setItemTotalMarks(10);
+    setItemHasViva(false);
+    setRangeStart('');
+    setRangeEnd('');
+    setItemMirrorLinked(false);
+    showToast('Opening lab result sheet...');
+
+    // hasViva rides along so the sheet shows the viva column immediately
+    // instead of flashing the old layout until a refetch lands.
+    const sheetState = { totalMarks: tMarks, hasViva: itemHasViva };
+    if (evaluationMode === 'range') {
+      sheetState.filterRange = { start: Number(rangeStart), end: Number(rangeEnd) };
+    }
+
+    navigate(`/labrooms/${labroomId}/sheet/${catKey}/${encodeURIComponent(titleUsed)}`, {
+      state: sheetState
+    });
+  };
+
   const handleCreateAndOpenSheet = async (e) => {
     e.preventDefault();
     setCreatingItem(true);
@@ -691,6 +740,32 @@ const LabroomDetail = () => {
       const tMarks = Number(itemTotalMarks) || 10;
       const catKey = getCategoryTargetKey(itemCategory);
 
+      // Mirrored creation: one action creates the activity in both rooms and
+      // records the pair, so every saved mark is copied to the classroom.
+      if (itemMirrorLinked && itemLinkInfo?.categoryMapping) {
+        try {
+          await API.post(`/linking/LABROOM/${labroomId}/pair`, {
+            category: catKey,
+            title: trimmedTitle,
+            totalMarks: tMarks,
+            hasViva: itemHasViva,
+            peerCategory: itemLinkInfo.categoryMapping.key,
+            peerTitle: trimmedTitle,
+          });
+        } catch (err) {
+          if (err.response?.status === 409 && err.response?.data?.code === 'PEER_EXISTS') {
+            const peerTitle = err.response.data.data?.peerTitle || trimmedTitle;
+            setLinkConflict({ catKey, total: tMarks, title: trimmedTitle, peerTitle });
+            setConflictClassTitle(trimmedTitle);
+            setConflictLabTitle(trimmedTitle);
+            return;
+          }
+          throw err;
+        }
+        finishCreateAndOpenSheet({ catKey, title: trimmedTitle, total: tMarks });
+        return;
+      }
+
       await API.post(`/labrooms/${labroomId}/items`, {
         category: catKey,
         title: trimmedTitle,
@@ -698,27 +773,53 @@ const LabroomDetail = () => {
         hasViva: itemHasViva
       });
 
-      setIsItemModalOpen(false);
-      setEvaluationMode(null);
-      setItemTitle('');
-      setItemTotalMarks(10);
-      setItemHasViva(false);
-      setRangeStart('');
-      setRangeEnd('');
-      showToast('Opening lab result sheet...');
-
-      // hasViva rides along so the sheet shows the viva column immediately
-      // instead of flashing the old layout until a refetch lands.
-      const sheetState = { totalMarks: tMarks, hasViva: itemHasViva };
-      if (evaluationMode === 'range') {
-        sheetState.filterRange = { start: Number(rangeStart), end: Number(rangeEnd) };
-      }
-
-      navigate(`/labrooms/${labroomId}/sheet/${catKey}/${encodeURIComponent(trimmedTitle)}`, {
-        state: sheetState
-      });
+      finishCreateAndOpenSheet({ catKey, title: trimmedTitle, total: tMarks });
     } catch (err) {
       showToast(err.response?.data?.message || 'Failed to open lab result sheet.', 'error');
+    } finally {
+      setCreatingItem(false);
+    }
+  };
+
+  /** Same three-way resolution as the classroom: rename this, suffix the peer, or name both. */
+  const resolveLinkConflict = async (mode) => {
+    if (!linkConflict) return;
+    const peerCategory = itemLinkInfo?.categoryMapping?.key;
+    if (!peerCategory) { showToast('The category mapping is missing.', 'error'); return; }
+
+    const body = {
+      category: linkConflict.catKey,
+      totalMarks: linkConflict.total,
+      hasViva: itemHasViva,
+      peerCategory,
+    };
+    let selfTitle = linkConflict.title;
+
+    if (mode === 'rename') {
+      body.title = linkConflict.title;
+      body.peerTitle = linkConflict.peerTitle;
+      body.renameExisting = true;
+    } else if (mode === 'custom') {
+      const classTitle = conflictClassTitle.trim();
+      const labTitle = conflictLabTitle.trim();
+      if (!classTitle || !labTitle) {
+        showToast('Enter a name for both the classroom and labroom result.', 'error');
+        return;
+      }
+      selfTitle = labTitle;
+      body.title = labTitle;
+      body.peerTitle = classTitle;
+    } else {
+      setLinkConflict(null);
+      return;
+    }
+
+    setCreatingItem(true);
+    try {
+      await API.post(`/linking/LABROOM/${labroomId}/pair`, body);
+      finishCreateAndOpenSheet({ catKey: linkConflict.catKey, title: selfTitle, total: linkConflict.total });
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Could not add the result to both rooms.', 'error');
     } finally {
       setCreatingItem(false);
     }
@@ -2020,6 +2121,11 @@ const LabroomDetail = () => {
                     const obtained = effectiveMarks(studentItemScore);
                     const isVivaGated = !!studentItemScore?.hasViva;
                     const vivaScore = studentItemScore?.vivaMarks;
+                    // A referenced activity's total is partly borrowed from other
+                    // activities, so the student is shown where each slice came from.
+                    const refBreakdown = (studentItemScore?.refGradingEnabled && Array.isArray(studentItemScore.refBreakdown))
+                      ? studentItemScore.refBreakdown.filter((b) => b && b.itemTitle)
+                      : [];
                     // Students see a single marker name; showing both the creator
                     // and last editor was confusing.
                     const gradedBy = studentItemScore?.lastUpdatedByName || studentItemScore?.createdByName;
@@ -2071,6 +2177,16 @@ const LabroomDetail = () => {
                                   {isVivaGated && !studentItemScore.isAbsent && (
                                     <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug">
                                       {rawObtained} raw × viva {vivaScore}/10
+                                    </span>
+                                  )}
+                                  {!!studentItemScore?.refGradingEnabled && !studentItemScore.isAbsent && (
+                                    <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug">
+                                      own {studentItemScore.ownObtainedMarks ?? 0}/{total}
+                                      {refBreakdown.map((b, bi) => (
+                                        <span key={bi} className="block">
+                                          from {b.itemTitle}: {b.missing ? 'not uploaded yet' : b.bypassed ? 'Bypassed' : b.absent ? 'Absent' : `${b.sourceObtained}/${b.sourceTotal}`} · {b.weightage}%
+                                        </span>
+                                      ))}
                                     </span>
                                   )}
                                   {studentItemScore.isBypassed && (
@@ -2208,6 +2324,22 @@ const LabroomDetail = () => {
             </div>
           );
         })}
+
+        {isAttendanceOpen && (
+          <AttendancePanel
+            roomType="LABROOM"
+            roomId={labroomId}
+            roomName={labroom?.labName}
+            sectionPrefix={labroom?.sectionPrefix}
+            students={activeStudents}
+            isStaff={!!isStaffOrAdmin}
+            isTeacherOrAdmin={!!isTeacherOrAdmin}
+            currentUserId={user?._id}
+            categoryOptions={(sessionalActivitiesList || []).map((a) => ({ key: getCategoryTargetKey(a.category), label: a.category }))}
+            showToast={showToast}
+            onClose={() => setIsAttendanceOpen(false)}
+          />
+        )}
       </main>
 
       {/* MODALS */}
@@ -2349,12 +2481,19 @@ const LabroomDetail = () => {
                         const vivaNote = score?.hasViva && !score.isAbsent
                           ? ` (${score.obtainedMarks} raw × viva ${score.vivaMarks}/10)`
                           : '';
+                        const refNote = score?.refGradingEnabled && !score.isAbsent
+                          ? `own ${score.ownObtainedMarks ?? 0}/${total}${(score.refBreakdown || [])
+                              .filter((b) => b.itemTitle)
+                              .map((b) => ` · ${b.itemTitle}: ${b.missing ? 'not uploaded' : b.bypassed ? 'B' : b.absent ? 'absent' : `${b.sourceObtained}/${b.sourceTotal}`} (${b.weightage}%)`)
+                              .join('')}`
+                          : '';
                         return (
                           <div key={idx} className="flex items-center justify-between gap-2 text-xs">
                             <span className="text-slate-300 truncate min-w-0">{item.title}</span>
                             <span className={`font-mono font-bold shrink-0 ml-2 ${obtained === null ? 'text-slate-600' : score.isAbsent ? 'text-amber-400' : 'text-emerald-400'}`}>
                               {score && score.isAbsent ? 'ABSENT' : obtained === null ? 'Ungraded' : `${obtained} / ${total}`}
                               {vivaNote && <span className="block text-[9px] text-slate-400 font-normal leading-snug">{vivaNote.trim()}</span>}
+                              {refNote && <span className="block text-[9px] text-slate-400 font-normal leading-snug whitespace-normal max-w-[16rem]">{refNote.trim()}</span>}
                             </span>
                           </div>
                         );
@@ -2447,6 +2586,28 @@ const LabroomDetail = () => {
                   </p>
                 </div>
 
+                {itemLinkInfo?.linked && itemLinkInfo?.categoryMapping && (
+                  <div className="lm-inset p-3 space-y-2.5 border-emerald-500/25">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={itemMirrorLinked}
+                      onClick={() => setItemMirrorLinked(!itemMirrorLinked)}
+                      className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+                    >
+                      <span className="text-[10px] sm:text-xs font-bold uppercase text-slate-300">
+                        Add marks in linked {itemLinkInfo.peer?.roomType === 'CLASSROOM' ? 'classroom' : 'labroom'}
+                      </span>
+                      <span className={`lm-chip shrink-0 ${itemMirrorLinked ? 'lm-chip-active' : ''}`}>{itemMirrorLinked ? 'On' : 'Off'}</span>
+                    </button>
+                    <p className="text-[10px] sm:text-xs text-slate-400 leading-relaxed">
+                      {itemMirrorLinked
+                        ? `“${itemTitle.trim() || 'This activity'}” will also be created in ${itemLinkInfo.peer?.name || 'the linked room'} → ${itemLinkInfo.categoryMapping.label}, and every mark you save here is copied there. Students get one result and one email.`
+                        : `This category is linked to ${itemLinkInfo.peer?.name || 'the linked room'} → ${itemLinkInfo.categoryMapping.label}. Turn this on to record the same activity and marks in both rooms.`}
+                    </p>
+                  </div>
+                )}
+
                 {evaluationMode === 'range' && (
                   <div className="grid grid-cols-2 gap-3 lm-inset p-3">
                     <div className="min-w-0">
@@ -2471,6 +2632,77 @@ const LabroomDetail = () => {
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Name clash with the linked room: choose how to resolve it. */}
+      {linkConflict && (
+        <div className="lm-scrim z-[90]">
+          <div className="lm-modal max-w-md p-4 sm:p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <ExclamationTriangleIcon className="w-5 h-5 shrink-0 mt-0.5 text-amber-300" />
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-amber-200 uppercase">Already in the linked room</h3>
+                <p className="mt-1 text-[11px] sm:text-xs text-slate-300 leading-relaxed break-words">
+                  <span className="font-semibold text-amber-200">“{linkConflict.peerTitle}”</span> already exists in
+                  <span className="font-semibold text-slate-100"> {itemLinkInfo?.peer?.name || 'the linked room'}</span>.
+                  Choose how to add this result to both rooms.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => resolveLinkConflict('rename')}
+                disabled={creatingItem}
+                className="lm-btn-ghost w-full !py-2.5 text-xs text-left justify-start"
+              >
+                Add to both, rename the existing one to “{linkConflict.peerTitle} (ref)”
+              </button>
+
+              <div className="lm-inset p-3 space-y-2">
+                <p className="text-[10px] sm:text-xs font-bold uppercase text-slate-300">Give each room its own name</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="block text-[10px] text-slate-400 mb-1">Classroom name</span>
+                    <input
+                      type="text"
+                      value={conflictClassTitle}
+                      onChange={(e) => setConflictClassTitle(e.target.value)}
+                      className="lm-field px-2 py-1.5 text-xs"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="block text-[10px] text-slate-400 mb-1">Labroom name</span>
+                    <input
+                      type="text"
+                      value={conflictLabTitle}
+                      onChange={(e) => setConflictLabTitle(e.target.value)}
+                      className="lm-field px-2 py-1.5 text-xs"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => resolveLinkConflict('custom')}
+                  disabled={creatingItem}
+                  className="lm-btn w-full !py-2 text-xs"
+                >
+                  {creatingItem ? 'Adding…' : 'Add to both with these names'}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => resolveLinkConflict('change')}
+                disabled={creatingItem}
+                className="lm-btn-ghost w-full !py-2 text-xs"
+              >
+                Change this activity's name instead
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -2933,6 +3165,19 @@ const LabroomDetail = () => {
               >
                 Bypass Limits
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === 'linking'}
+                onClick={() => setSettingsTab('linking')}
+                className={`flex-1 rounded-md px-3 py-1.5 text-[11px] sm:text-xs font-bold uppercase transition-colors cursor-pointer ${
+                  settingsTab === 'linking'
+                    ? 'bg-blue-500/15 text-blue-200 border border-blue-400/30'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                Linking
+              </button>
             </div>
 
             {settingsTab === 'general' && (
@@ -3096,6 +3341,16 @@ const LabroomDetail = () => {
                 customCategories={editSessionalActivities}
                 canEdit={isTeacherOrAdmin}
                 showToast={showToast}
+              />
+            )}
+
+            {settingsTab === 'linking' && (
+              <LinkingPanel
+                roomType="LABROOM"
+                roomId={labroomId}
+                canEdit={isTeacherOrAdmin}
+                showToast={showToast}
+                accent="blue"
               />
             )}
           </div>
@@ -3511,6 +3766,16 @@ const LabroomDetail = () => {
                   {sScore?.hasViva && !sScore.isAbsent && (
                     <p className="text-[10px] sm:text-xs font-mono text-slate-400">
                       {sScore.obtainedMarks} raw × viva {sScore.vivaMarks}/10
+                    </p>
+                  )}
+                  {sScore?.refGradingEnabled && !sScore.isAbsent && (
+                    <p className="text-[10px] sm:text-xs font-mono text-slate-400 leading-snug break-words">
+                      own {sScore.ownObtainedMarks ?? 0}/{selectedActivityItem.item.totalMarks}
+                      {(sScore.refBreakdown || []).filter((b) => b && b.itemTitle).map((b, bi) => (
+                        <span key={bi} className="block">
+                          from {b.itemTitle}: {b.missing ? 'not uploaded yet' : b.bypassed ? 'Bypassed' : b.absent ? 'Absent' : `${b.sourceObtained}/${b.sourceTotal}`} · {b.weightage}%
+                        </span>
+                      ))}
                     </p>
                   )}
                 </div>

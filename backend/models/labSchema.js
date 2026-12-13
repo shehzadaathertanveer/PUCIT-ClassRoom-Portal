@@ -11,6 +11,15 @@ const labEvaluationItemSchema = new mongoose.Schema({
   totalMarks: { type: Number, required: true, min: 1 },
     hasViva: { type: Boolean, default: false },
     assignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null },
+    refGradingEnabled: { type: Boolean, default: false },
+    ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
+    gradingRefs: [{
+      categoryKey: { type: String, default: '' },
+      categoryLabel: { type: String, default: '' },
+      itemTitle: { type: String, default: '' },
+      weightage: { type: Number, default: 0, min: 0, max: 100 },
+      isFuture: { type: Boolean, default: false },
+    }],
     createdAt: { type: Date, default: Date.now }
   });
 
@@ -50,6 +59,16 @@ const recheckRequestSchema = new mongoose.Schema({
   penaltyApplied: { type: Number, default: 0, min: 0 },
   readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
 }, { timestamps: true });
+
+// Auto-attendance configuration, matching the classroom shape so the shared
+// AttendancePanel works identically in labs. Labs previously had no field here,
+// so saved lab attendance settings were silently dropped by Mongoose.
+const labAttendanceConfigSchema = new mongoose.Schema({
+  autoEnabled: { type: Boolean, default: false },
+  dayOfWeek: { type: Number, min: 0, max: 6, default: 1 },
+  categoryKey: { type: String, default: '' },
+  categoryLabel: { type: String, default: '' },
+}, { _id: false });
 
 const labRoomSchema = new mongoose.Schema(
   {
@@ -135,6 +154,14 @@ const labRoomSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId, 
       ref: 'User' 
     }],
+    attendanceConfig: { type: labAttendanceConfigSchema, default: () => ({}) },
+    linkedRoom: {
+      roomType: { type: String, enum: ['CLASSROOM','LABROOM',''], default: '' },
+      room: { type: mongoose.Schema.Types.ObjectId, refPath: 'linkedRoom.roomModel', default: null },
+      roomModel: { type: String, enum: ['Classroom','Labroom',''], default: '' },
+      categoryMap: { type: [{ classKey: String, classLabel: String, labKey: String, labLabel: String }], default: [] },
+      itemPairs: { type: [{ selfKey: String, selfTitle: String, peerKey: String, peerTitle: String, totalMarks: Number }], default: [] },
+    },
     maxCapacity: { 
       type: Number, 
       default: 40,

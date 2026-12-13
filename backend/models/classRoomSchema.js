@@ -1,10 +1,6 @@
 const mongoose = require('mongoose');
 const { ROOM_COLOR_KEYS, DEFAULT_ROOM_COLOR } = require('../utils/roomColors');
 
-// Whether this activity is viva gated. Stored on the ROOM side as well as on each
-// student's mark row so the marksheet knows to show the second viva input before
-// any marks have been entered. Defaults to false, which is why every activity
-// that predates the viva feature keeps behaving exactly as before.
 const vivaGateFields = {
   hasViva: { type: Boolean, default: false }
 };
@@ -14,6 +10,15 @@ const evaluationItemSchema = new mongoose.Schema({
   totalMarks: { type: Number, required: true, min: 1 },
     ...vivaGateFields,
     assignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null },
+    refGradingEnabled: { type: Boolean, default: false },
+    ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
+    gradingRefs: [{
+      categoryKey: { type: String, default: '' },
+      categoryLabel: { type: String, default: '' },
+      itemTitle: { type: String, default: '' },
+      weightage: { type: Number, default: 0, min: 0, max: 100 },
+      isFuture: { type: Boolean, default: false },
+    }],
     createdAt: { type: Date, default: Date.now }
   }, { _id: true });
 
@@ -21,11 +26,21 @@ const singleEvaluationSchema = new mongoose.Schema({
   title: { type: String, required: true, trim: true, default: 'Exam' },
   totalMarks: { type: Number, required: true, min: 1, default: 30 },
   ...vivaGateFields,
+  // Exam slots are referenceable too, so they carry the same referenced-grading
+  // configuration as list activities. Without these fields Mongoose would strip
+  // a teacher's reference setup when the slot is saved.
+  refGradingEnabled: { type: Boolean, default: false },
+  ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
+  gradingRefs: [{
+    categoryKey: { type: String, default: '' },
+    categoryLabel: { type: String, default: '' },
+    itemTitle: { type: String, default: '' },
+    weightage: { type: Number, default: 0, min: 0, max: 100 },
+    isFuture: { type: Boolean, default: false },
+  }],
   createdAt: { type: Date, default: Date.now }
 }, { _id: false });
 
-// Shared shape for a notice file. Kept as a sub-schema so the single legacy
-// `attachment` and the new `attachments` array cannot drift apart.
 const noticeAttachmentSchema = new mongoose.Schema({
   url: { type: String, default: '' },
   public_id: { type: String, default: '' },
@@ -33,9 +48,6 @@ const noticeAttachmentSchema = new mongoose.Schema({
   fileName: { type: String, default: '' }
 }, { _id: false });
 
-// A student's request to re-check one specific result. The target is identified
-// by category + item title (exams use the exam title) so it survives renames of
-// the room's evaluation list; `itemTitle` is the snapshot shown in the log.
 const recheckRequestSchema = new mongoose.Schema({
   student: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   studentName: { type: String, trim: true, default: '' },
@@ -59,9 +71,17 @@ const recheckRequestSchema = new mongoose.Schema({
   marksIncreased: { type: Number, default: 0, min: 0 },
   marksDecreased: { type: Number, default: 0, min: 0 },
   penaltyApplied: { type: Number, default: 0, min: 0 },
-  // Per-staff seen tracking, same pattern as complaints.
   readBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
 }, { timestamps: true });
+
+const attendanceConfigSchema = new mongoose.Schema({
+  autoEnabled: { type: Boolean, default: false },
+  // 0=Sunday..6=Saturday
+  dayOfWeek: { type: Number, min: 0, max: 6, default: 1 },
+  // category key like 'labTasks', 'quizzes' (matches mark/lab schema keys)
+  categoryKey: { type: String, default: '' },
+  categoryLabel: { type: String, default: '' },
+}, { _id: false });
 
 const classroomSchema = new mongoose.Schema(
   {
@@ -87,17 +107,21 @@ const classroomSchema = new mongoose.Schema(
       midsWeight: { type: Number, default: 35, min: 0 },
       finalsWeight: { type: Number, default: 40, min: 0 }
     },
-    // Max number of activities per category that a single student may have
-    // bypassed ("B"). Keyed by the normalised category key so it lines up with
-    // the mark arrays. 0 or absent means that category cannot be bypassed.
-    // Enforced server-side so a TA cannot exceed it; editable by teacher/admin.
     bypassLimits: {
       type: Map,
       of: Number,
       default: () => new Map()
     },
-    // Room tint so students can tell rooms apart on the dashboard. Validated
-    // against the shared palette so a hand-crafted request cannot inject CSS.
+    attendanceConfig: { type: attendanceConfigSchema, default: () => ({}) },
+  linkedRoom: {
+    roomType: { type: String, enum: ['LABROOM','CLASSROOM',''], default: '' },
+    room: { type: mongoose.Schema.Types.ObjectId, refPath: 'linkedRoom.roomModel', default: null },
+    roomModel: { type: String, enum: ['Labroom','Classroom',''], default: '' },
+    categoryMap: { type: [{ classKey: String, classLabel: String, labKey: String, labLabel: String }], default: [] },
+    // Per-room perspective of paired activities: selfKey/selfTitle is this
+    // room's activity, peerKey/peerTitle is its counterpart in the linked room.
+    itemPairs: { type: [{ selfKey: String, selfTitle: String, peerKey: String, peerTitle: String, totalMarks: Number }], default: [] },
+  },
     colorKey: {
       type: String,
       enum: ROOM_COLOR_KEYS,
@@ -117,8 +141,6 @@ const classroomSchema = new mongoose.Schema(
       default: 'Faculty / TBD',
       trim: true
     },
-
-    // TA ASSIGNMENTS
     tas: [{ 
       type: mongoose.Schema.Types.ObjectId, 
       ref: 'User' 
@@ -128,8 +150,6 @@ const classroomSchema = new mongoose.Schema(
       uppercase: true, 
       trim: true 
     }],
-
-    // STUDENT ASSIGNMENTS & ROSTER SECURITY
     students: [{ 
       type: mongoose.Schema.Types.ObjectId, 
       ref: 'User' 
@@ -155,8 +175,6 @@ const classroomSchema = new mongoose.Schema(
       type: [String],
       default: []
     },
-
-    // NOTICE BOARD FOR ANNOUNCEMENTS
     notices: [{
       title: { type: String, required: true, trim: true },
       content: { type: String, required: true, trim: true },
@@ -168,12 +186,6 @@ const classroomSchema = new mongoose.Schema(
       attachments: { type: [noticeAttachmentSchema], default: [] },
       createdAt: { type: Date, default: Date.now }
     }],
-
-    // ANONYMOUS COMPLAINT BOX
-    // Feedback stays anonymous: no author is stored. `readBy` tracks which staff
-    // have seen each item so every TA gets their own unread count instead of one
-    // shared flag, and `deletedBy`/`deletedAt` keep a soft-delete audit trail
-    // without needing a second collection.
     complaints: [{
       message: { type: String, required: true, trim: true },
       createdAt: { type: Date, default: Date.now },
@@ -181,17 +193,8 @@ const classroomSchema = new mongoose.Schema(
       deletedAt: { type: Date, default: null },
       deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
     }],
-
-    // Marks deducted from the specific result when a recheck turns out to be a
-    // false alarm. Configurable per room by a teacher/admin; defaults to 3 marks.
     recheckPenaltyMarks: { type: Number, default: 3, min: 0 },
     recheckRequests: [recheckRequestSchema],
-
-    // =========================================================================
-    // FIXED UNIVERSITY EVALUATION STRUCTURE (Strict Validation & No Dynamic Bugs)
-    // =========================================================================
-    
-    // Multiple-entry sessional activities
     quizzes: [evaluationItemSchema],
     assignments: [evaluationItemSchema],
     presentations: [evaluationItemSchema],
@@ -201,8 +204,6 @@ const classroomSchema = new mongoose.Schema(
     classParticipation: [evaluationItemSchema],
     vivas: [evaluationItemSchema],
     specialMarks: [evaluationItemSchema],
-
-    // Strictly single-entry exams & major milestones
     mids: { 
       type: singleEvaluationSchema, 
       default: null 
@@ -215,7 +216,6 @@ const classroomSchema = new mongoose.Schema(
       type: singleEvaluationSchema, 
       default: null 
     },
-
     isActive: { 
       type: Boolean, 
       default: true, 
@@ -228,11 +228,10 @@ const classroomSchema = new mongoose.Schema(
   },
   { 
     timestamps: true,
-    strict: true // Locked down tightly to prevent arbitrary schema pollution
+    strict: true
   }
 );
 
-// Performance Indexes for Roster Lookups and Auto-Enrollment Sync
 classroomSchema.index({ isActive: 1, sectionPrefix: 1 });
 classroomSchema.index({ isActive: 1, approvedRollNumbers: 1 });
 classroomSchema.index({ isActive: 1, taRollNumbers: 1 });

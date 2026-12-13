@@ -17,12 +17,31 @@ import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { normalizeVivaScore, VIVA_MAX, rowFinalMarks } from '../utils/viva';
+import { computeRefPreview } from '../utils/refGrading';
+import RefGradingPanel from '../components/RefGradingPanel';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 
 const UNGRADED_MARK = '-99';
 // "B" bypasses this activity: the backend drops it from BOTH the earned and the
 // possible total, so it counts for nothing rather than counting as zero.
 const BYPASS_MARK = 'B';
+
+// Categories a classroom reference can point at. Only ones that already hold
+// activities are offered, so the reference builder never presents a dead end.
+const CLASSROOM_REF_CATEGORIES = [
+  { key: 'quizzes', label: 'Quizzes' },
+  { key: 'assignments', label: 'Assignments' },
+  { key: 'presentations', label: 'Presentations' },
+  { key: 'projects', label: 'Projects' },
+  { key: 'homework', label: 'Homework' },
+  { key: 'classActivities', label: 'Class Activities' },
+  { key: 'classParticipation', label: 'Class Participation' },
+  { key: 'vivas', label: 'Vivas' },
+  { key: 'specialMarks', label: 'Special Marks' },
+  { key: 'mids', label: 'Mids' },
+  { key: 'finals', label: 'Finals' },
+  { key: 'finalProject', label: 'Final Project' },
+];
 
 const CATEGORY_MAP = {
   quiz: 'quizzes',
@@ -116,6 +135,26 @@ const MarksSheet = () => {
   const [hasViva, setHasViva] = useState(!!location.state?.hasViva);
   const [vivaInputs, setVivaInputs] = useState({});
 
+  // Referenced grading
+  const [refGradingEnabled, setRefGradingEnabled] = useState(!!location.state?.refGradingEnabled);
+  const [refRows, setRefRows] = useState(Array.isArray(location.state?.gradingRefs) && location.state.gradingRefs.length ? location.state.gradingRefs : [{ category: category || '', itemTitle: '', weightage: 0, isFuture: false, exists: null }]);
+  const [ownWeightage, setOwnWeightage] = useState(Number.isFinite(Number(location.state?.ownWeightage)) ? Number(location.state.ownWeightage) : 100);
+  const [refChecking, setRefChecking] = useState({});
+
+  // When this activity is paired with the same activity in the linked room, every
+  // save mirrors the marks across, so the student gets one result and one email.
+  const [linkPair, setLinkPair] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    const title = itemId && itemId !== 'new' ? decodeURIComponent(itemId) : '';
+    if (!classroomId || !title) { setLinkPair(null); return undefined; }
+    API.get(`/linking/CLASSROOM/${classroomId}/pair/resolve`, { params: { category, title } })
+      .then((res) => { if (alive) setLinkPair(res.data.data?.pair || null); })
+      .catch(() => { if (alive) setLinkPair(null); });
+    return () => { alive = false; };
+  }, [classroomId, category, itemId]);
+
+
   // Saving & Deleting states
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -176,6 +215,10 @@ const MarksSheet = () => {
           foundActivity = currentClass[category].find(
             act => act.title?.toLowerCase() === activeTitle?.toLowerCase()
           );
+        } else if (currentClass[category] && typeof currentClass[category] === 'object' && currentClass[category] !== null) {
+          // Exam slots (mids / finals / final project) are single objects, not
+          // lists. There is only one per category, so it is the activity.
+          foundActivity = currentClass[category];
         } else if (currentClass.customActivities && Array.isArray(currentClass.customActivities)) {
           const customCat = currentClass.customActivities.find(
             c => c.categoryName?.trim().toLowerCase() === category?.trim().toLowerCase()
@@ -192,6 +235,13 @@ const MarksSheet = () => {
         }
         if (foundActivity && foundActivity.hasViva !== undefined) {
           setHasViva(!!foundActivity.hasViva);
+        }
+        if (foundActivity && foundActivity.refGradingEnabled !== undefined) {
+          setRefGradingEnabled(!!foundActivity.refGradingEnabled);
+          setOwnWeightage(Number.isFinite(Number(foundActivity.ownWeightage)) ? Number(foundActivity.ownWeightage) : 100);
+          if (Array.isArray(foundActivity.gradingRefs) && foundActivity.gradingRefs.length) {
+            setRefRows(foundActivity.gradingRefs.map(r => ({ category: r.categoryKey || r.category || category, itemTitle: r.itemTitle || r.title || '', weightage: Number(r.weightage)||0, isFuture: !!r.isFuture, exists: r.isFuture ? false : true })));
+          }
         }
       }
 
@@ -243,7 +293,13 @@ const MarksSheet = () => {
           );
           if (item) {
             hydratedRowIdsRef.current.add(studentId);
-            const rawStored = item.obtainedMarks;
+            // For a referenced-graded activity `obtainedMarks` holds the FINAL
+            // computed figure; the teacher must keep editing the activity's own
+            // marks, which live in ownObtainedMarks. Reading the final figure
+            // back into the input would compound the references on every save.
+            const rawStored = (item.refGradingEnabled && item.ownObtainedMarks !== null && item.ownObtainedMarks !== undefined)
+              ? item.ownObtainedMarks
+              : item.obtainedMarks;
             const hasStored = rawStored !== undefined && rawStored !== null && String(rawStored).trim() !== '';
             isBypassed = !!item.isBypassed;
             obtained = isBypassed ? BYPASS_MARK : (item.isAbsent ? 'A' : (hasStored ? rawStored : UNGRADED_MARK));
@@ -369,6 +425,50 @@ const MarksSheet = () => {
   // Disabling the viva from this sheet is irreversible in effect once saved:
   // final marks drop back to the raw score. The entered viva scores are never
   // cleared, only hidden, so flipping the switch back on restores them.
+  const checkRefRow = async (idx) => {
+    const row = refRows[idx];
+    if (!row?.itemTitle?.trim()) return;
+    setRefChecking(prev => ({ ...prev, [idx]: true }));
+    try {
+      const res = await API.get(`/classroommarks/check-activity/${classroomId}?category=${encodeURIComponent(row.category || category)}&title=${encodeURIComponent(row.itemTitle.trim())}`);
+      const exists = !!res.data?.data?.exists;
+      setRefRows(prev => prev.map((r,i)=> i===idx ? { ...r, exists, isFuture: exists ? false : !!r.isFuture } : r));
+    } catch {
+      setRefRows(prev => prev.map((r,i)=> i===idx ? { ...r, exists: false } : r));
+    } finally {
+      setRefChecking(prev => ({ ...prev, [idx]: false }));
+    }
+  };
+  const updateRefRow = (idx, patch) => setRefRows(prev => prev.map((r,i)=> i===idx ? { ...r, ...patch, ...(patch.itemTitle !== undefined || patch.category !== undefined ? { exists: null } : {}) } : r));
+  const addRefRow = () => setRefRows(prev => [...prev, { category: category || '', itemTitle: '', weightage: 0, isFuture: false, exists: null }]);
+  const removeRefRow = (idx) => setRefRows(prev => prev.length <= 1 ? prev : prev.filter((_,i)=>i!==idx));
+  useEffect(() => {
+    if (!refGradingEnabled) { setOwnWeightage(100); return; }
+    const sum = refRows.reduce((s,r)=>s + (Number(r.weightage)||0), 0);
+    setOwnWeightage(Math.max(0, 100 - sum));
+  }, [refRows, refGradingEnabled]);
+
+  // Reference options: only categories this classroom actually uses, so the
+  // dropdown can never point at an empty category.
+  const refCategoryOptions = useMemo(() => CLASSROOM_REF_CATEGORIES.filter((c) => {
+    const v = classroom?.[c.key];
+    if (c.key === 'mids' || c.key === 'finals' || c.key === 'finalProject') {
+      return !!(v && (v.title || v.totalMarks));
+    }
+    return Array.isArray(v) && v.some((it) => it && it.title);
+  }), [classroom]);
+
+  // Per-student mark documents, used to preview what each reference currently
+  // earns for that student without another round-trip.
+  const refDocsByStudent = useMemo(() => {
+    const map = {};
+    (existingMarks || []).forEach((doc) => {
+      const id = doc?.student?.toString?.() || doc?.student?._id?.toString?.() || '';
+      if (id) map[id] = doc;
+    });
+    return map;
+  }, [existingMarks]);
+
   const handleVivaToggle = async () => {
     if (!isEditing) return;
     if (hasViva) {
@@ -506,6 +606,24 @@ const MarksSheet = () => {
       // deleted merely because it failed to hydrate into the form.
       const clearedStudentIds = [...hydratedRowIdsRef.current].filter(id => !submittedIds.has(id));
 
+      const refPayload = {
+        enabled: !!refGradingEnabled,
+        refs: (refRows || []).map(r => ({ category: r.category || category, categoryLabel: r.categoryLabel || r.category || category, title: (r.itemTitle||'').trim(), weightage: Number(r.weightage)||0, isFuture: !!r.isFuture })),
+      };
+      if (refPayload.enabled) {
+        const bad = refPayload.refs.find(r => !r.title);
+        if (bad) { showToast('Enter a reference activity name for each reference.'); setSaving(false); return; }
+        const sum = refPayload.refs.reduce((s,r)=>s+(Number(r.weightage)||0),0);
+        if (sum > 100) { showToast('Reference weightage cannot exceed 100%.'); setSaving(false); return; }
+        // A reference that was never resolved would silently contribute 0 and
+        // make the saved grade look wrong with no explanation.
+        const unresolved = refRows.find(r => String(r.itemTitle||'').trim() && r.exists !== true && !r.isFuture);
+        if (unresolved) {
+          showToast(`"${unresolved.itemTitle}" is not confirmed — check it, or mark it as a future reference.`);
+          setSaving(false);
+          return;
+        }
+      }
       await API.post('/classroommarks/batch-submit', {
         classroomId,
         category,
@@ -513,6 +631,8 @@ const MarksSheet = () => {
         originalTitle,
         totalMarks: parsedTotalMarks,
         hasViva,
+        refGrading: refPayload,
+        syncLinked: Boolean(linkPair),
         marksData,
         clearedStudentIds
       });
@@ -527,7 +647,7 @@ const MarksSheet = () => {
         const basePath = location.pathname.substring(0, location.pathname.lastIndexOf('/'));
         navigate(`${basePath}/${encodeURIComponent(resolvedTitle)}`, {
           replace: true,
-          state: { totalMarks: parsedTotalMarks, category, hasViva }
+          state: { totalMarks: parsedTotalMarks, category, hasViva, refGradingEnabled, gradingRefs: refRows, ownWeightage }
         });
       } else {
         fetchSheetData();
@@ -576,7 +696,8 @@ const MarksSheet = () => {
       let csvContent = "data:text/csv;charset=utf-8,";
       // The viva and final columns only exist when the gate is on, so a plain
       // sheet exports exactly what it always did.
-      if (hasViva) csvContent += "Viva (0-10 / A),Final Marks (after viva),";
+      if (hasViva) csvContent += "Viva (0-10 / A),";
+      if (hasViva || refGradingEnabled) csvContent += `Final Marks (after ${refGradingEnabled ? 'refs' : 'viva'}),`;
       csvContent += "Roll Number,Student Name,Marks Obtained,Total Marks,Status\r\n";
 
       students.forEach(student => {
@@ -593,17 +714,32 @@ const MarksSheet = () => {
         // Export the raw marks AND the viva-adjusted figure, so the spreadsheet
         // explains the grade instead of just restating it.
         const vivaValue = normalizeVivaScore(vivaInputs[studentId]);
-        const finalValue = rowFinalMarks({
-          obtainedMarks: rawMark,
-          isAbsent: inputData.isAbsent,
-          isBypassed,
-          isUngraded,
-          vivaEnabled: hasViva,
-          vivaMarks: vivaValue
-        });
-        const vivaCols = hasViva
-          ? `${vivaValue === null ? '' : vivaValue},${finalValue === null ? '' : finalValue},`
-          : '';
+        const refPreview = refGradingEnabled
+          ? computeRefPreview({
+              ownMarks: rawMark,
+              ownTotal: totalMarks,
+              isAbsent: inputData.isAbsent,
+              isBypassed,
+              refs: refRows,
+              refDoc: refDocsByStudent[studentId] || null,
+              vivaEnabled: hasViva,
+              vivaMarks: vivaValue,
+              ownWeightage,
+            })
+          : null;
+        const finalValue = refGradingEnabled
+          ? (inputData.isAbsent || isBypassed || isUngraded ? null : refPreview.finalObtained)
+          : rowFinalMarks({
+              obtainedMarks: rawMark,
+              isAbsent: inputData.isAbsent,
+              isBypassed,
+              isUngraded,
+              vivaEnabled: hasViva,
+              vivaMarks: vivaValue
+            });
+        const vivaCells = hasViva ? `${vivaValue === null ? '' : vivaValue},` : '';
+        const finalCell = (hasViva || refGradingEnabled) ? `${finalValue === null ? '' : finalValue},` : '';
+        const vivaCols = `${vivaCells}${finalCell}`;
 
         csvContent += `${vivaCols}${roll},${name},${score},${totalMarks},${status}\r\n`;
       });
@@ -636,14 +772,28 @@ const MarksSheet = () => {
       const isUngraded = raw === UNGRADED_MARK || raw === '';
       const isAbsent = !!input.isAbsent || raw.toUpperCase() === 'A';
       const isBypassed = !!input.isBypassed || raw.toUpperCase() === BYPASS_MARK;
-      const marks = rowFinalMarks({
-        obtainedMarks: raw,
-        isAbsent,
-        isBypassed,
-        isUngraded,
-        vivaEnabled: hasViva,
-        vivaMarks: normalizeVivaScore(vivaInputs[id]),
-      });
+      const marks = refGradingEnabled
+        ? (isAbsent || isBypassed || isUngraded
+            ? null
+            : computeRefPreview({
+                ownMarks: raw,
+                ownTotal: totalMarks,
+                isAbsent,
+                isBypassed,
+                refs: refRows,
+                refDoc: refDocsByStudent[id] || null,
+                vivaEnabled: hasViva,
+                vivaMarks: normalizeVivaScore(vivaInputs[id]),
+                ownWeightage,
+              }).finalObtained)
+        : rowFinalMarks({
+            obtainedMarks: raw,
+            isAbsent,
+            isBypassed,
+            isUngraded,
+            vivaEnabled: hasViva,
+            vivaMarks: normalizeVivaScore(vivaInputs[id]),
+          });
       if (marks === null || !Number.isFinite(marks)) return null;
       return { name: student.name || '', rollNo: student.rollNo || '', marks: Number(marks) };
     }).filter(Boolean);
@@ -665,7 +815,7 @@ const MarksSheet = () => {
       minStudent: { name: min.name, rollNo: min.rollNo },
       maxStudent: { name: max.name, rollNo: max.rollNo },
     };
-  }, [students, markInputs, vivaInputs, hasViva, totalMarks]);
+  }, [students, markInputs, vivaInputs, hasViva, totalMarks, refGradingEnabled, refRows, refDocsByStudent, ownWeightage]);
 
   const sheetCreatedBy = useMemo(() => {
     const names = [...new Set(Object.values(markInputs).map((entry) => entry?.createdByName).filter(Boolean))];
@@ -828,6 +978,15 @@ const MarksSheet = () => {
                   </span>
                 </button>
               </div>
+              <div className="w-full lg:w-1/4 min-w-0">
+                <label className="block lm-eyebrow text-orange-300 mb-1.5">Referenced Grading</label>
+                <button type="button" role="switch" aria-checked={refGradingEnabled} disabled={!isEditing}
+                  onClick={() => { if(!isEditing) return; setRefGradingEnabled(v=>!v); }}
+                  className={`w-full flex items-center justify-between gap-2 lm-field cursor-pointer ${refGradingEnabled ? 'lm-chip-active' : ''}`}>
+                  <span className="text-[10px] sm:text-xs font-bold uppercase">{refGradingEnabled ? 'On' : 'Off'}</span>
+                  <span className="text-[10px] text-slate-400 hidden sm:inline">{refGradingEnabled ? `${ownWeightage}% own + refs` : 'normal grading'}</span>
+                </button>
+              </div>
               <div className="w-full lg:w-auto min-w-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 {!isEditing ? (
                   <button
@@ -863,6 +1022,21 @@ const MarksSheet = () => {
               </div>
             </div>
 
+            {refGradingEnabled && (
+              <RefGradingPanel
+                rows={refRows}
+                onUpdateRow={updateRefRow}
+                onAddRow={addRefRow}
+                onRemoveRow={removeRefRow}
+                onCheckRow={checkRefRow}
+                checking={refChecking}
+                categoryOptions={refCategoryOptions}
+                ownWeightage={ownWeightage}
+                readOnly={!isEditing}
+                accent="orange"
+              />
+            )}
+
             <div className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs ${isEditing ? 'border-emerald-400/25 bg-emerald-950/25 text-emerald-200' : 'border-white/[0.07] bg-white/[0.02] text-slate-400'}`}>
               {isEditing ? (
                 <LockOpenIcon className="h-4 w-4 shrink-0 text-emerald-300" />
@@ -889,6 +1063,12 @@ const MarksSheet = () => {
               {hasViva && (
                 <span className="lm-badge border-emerald-500/40 text-emerald-300">Final = marks × viva ÷ 10, rounded up</span>
               )}
+              {refGradingEnabled && (
+                <span className="lm-badge border-orange-500/40 text-orange-300">Final = rounded-up total of own marks + references</span>
+              )}
+              {linkPair && (
+                <span className="lm-badge border-emerald-500/40 text-emerald-300">Mirrored to linked room as “{linkPair.peerTitle}”</span>
+              )}
               <span className="lm-badge border-red-500/60 text-red-300">Red glow = Fix this box</span>
             </div>
 
@@ -902,10 +1082,10 @@ const MarksSheet = () => {
                     <th>Student Name</th>
                     <th>Marks (or 'A') / Out of {totalMarks}</th>
                     {hasViva && (
-                      <>
-                        <th>Viva (0-10 / A)</th>
-                        <th>Final (after viva)</th>
-                      </>
+                      <th>Viva (0-10 / A)</th>
+                    )}
+                    {(hasViva || refGradingEnabled) && (
+                      <th>{refGradingEnabled ? 'Final (after refs)' : 'Final (after viva)'}</th>
                     )}
                     <th>Attachment Script</th>
                   </tr>
@@ -913,7 +1093,7 @@ const MarksSheet = () => {
                 <tbody>
                   {displayedStudents.length === 0 ? (
                     <tr>
-                      <td colSpan={hasViva ? 7 : 5} className="p-0">
+                      <td colSpan={5 + (hasViva ? 1 : 0) + ((hasViva || refGradingEnabled) ? 1 : 0)} className="p-0">
                         <div className="m-2.5 sm:m-3 rounded-2xl border border-dashed border-white/[0.09] bg-slate-950/50 flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center">
                           <UserGroupIcon className="w-7 h-7 text-slate-500" />
                           <span className="text-slate-500 text-xs sm:text-sm italic">No students found matching filter.</span>
@@ -942,17 +1122,34 @@ const MarksSheet = () => {
                               : 'border-white/10 text-slate-100';
 
                       // Live preview of what this row will actually be worth, so the
-                      // teacher never has to save first to discover what the viva did.
+                      // teacher never has to save first to discover what the viva or
+                      // the references did.
                       const vivaValue = normalizeVivaScore(vivaInputs[studentId]);
                       const rowHasError = errorStudentIds.has(studentId);
-                      const finalValue = rowFinalMarks({
-                        obtainedMarks: rawMarkValue,
-                        isAbsent: inputData.isAbsent,
-                        isBypassed: isBypassDisplay,
-                        isUngraded: isUngradedDisplay,
-                        vivaEnabled: hasViva,
-                        vivaMarks: vivaValue
-                      });
+                      const refRowInactive = isUngradedDisplay || inputData.isAbsent || isBypassDisplay;
+                      const refPreview = refGradingEnabled
+                        ? computeRefPreview({
+                            ownMarks: rawMarkValue,
+                            ownTotal: totalMarks,
+                            isAbsent: inputData.isAbsent,
+                            isBypassed: isBypassDisplay,
+                            refs: refRows,
+                            refDoc: refDocsByStudent[studentId] || null,
+                            vivaEnabled: hasViva,
+                            vivaMarks: vivaValue,
+                            ownWeightage,
+                          })
+                        : null;
+                      const finalValue = refGradingEnabled
+                        ? (refRowInactive ? null : refPreview.finalObtained)
+                        : rowFinalMarks({
+                            obtainedMarks: rawMarkValue,
+                            isAbsent: inputData.isAbsent,
+                            isBypassed: isBypassDisplay,
+                            isUngraded: isUngradedDisplay,
+                            vivaEnabled: hasViva,
+                            vivaMarks: vivaValue
+                          });
                       const vivaMissingButRequired =
                         hasViva && !isBypassDisplay && !inputData.isAbsent && !isUngradedDisplay && vivaValue === null;
 
@@ -983,30 +1180,40 @@ const MarksSheet = () => {
                             />
                           </td>
                           {hasViva && (
-                            <>
-                              <td>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  value={inputData.isAbsent ? '0' : (vivaInputs[studentId] ?? '')}
-                                  onChange={(e) => handleVivaChange(studentId, e.target.value)}
-                                  placeholder={isBypassDisplay || inputData.isAbsent || isUngradedDisplay ? '—' : `0-${VIVA_MAX} or A`}
-                                  disabled={!isEditing || isBypassDisplay || inputData.isAbsent || isUngradedDisplay}
-                                  className={`lm-field lm-num w-full min-w-[3.5rem] text-center px-2 py-2 text-xs sm:text-sm ${
-                                    vivaMissingButRequired || (rowHasError && vivaValue === null)
-                                      ? 'border-red-500 text-red-300 bg-red-950/40 ring-2 ring-red-500/50 animate-pulse'
-                                      : 'border-white/10 text-slate-100'
-                                  }`}
-                                />
-                              </td>
-                              <td className="text-center font-mono">
-                                {finalValue === null ? (
-                                  <span className="text-slate-600">—</span>
-                                ) : (
-                                  <span className="text-emerald-300 font-bold whitespace-nowrap">{finalValue}</span>
-                                )}
-                              </td>
-                            </>
+                            <td>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={inputData.isAbsent ? '0' : (vivaInputs[studentId] ?? '')}
+                                onChange={(e) => handleVivaChange(studentId, e.target.value)}
+                                placeholder={isBypassDisplay || inputData.isAbsent || isUngradedDisplay ? '—' : `0-${VIVA_MAX} or A`}
+                                disabled={!isEditing || isBypassDisplay || inputData.isAbsent || isUngradedDisplay}
+                                className={`lm-field lm-num w-full min-w-[3.5rem] text-center px-2 py-2 text-xs sm:text-sm ${
+                                  vivaMissingButRequired || (rowHasError && vivaValue === null)
+                                    ? 'border-red-500 text-red-300 bg-red-950/40 ring-2 ring-red-500/50 animate-pulse'
+                                    : 'border-white/10 text-slate-100'
+                                }`}
+                              />
+                            </td>
+                          )}
+                          {(hasViva || refGradingEnabled) && (
+                            <td className="text-center font-mono align-top">
+                              {finalValue === null ? (
+                                <span className="text-slate-600">—</span>
+                              ) : (
+                                <span className="text-emerald-300 font-bold whitespace-nowrap">{finalValue}</span>
+                              )}
+                              {refGradingEnabled && refPreview && !refRowInactive && (
+                                <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug whitespace-normal max-w-[16rem] mx-auto">
+                                  own {refPreview.ownWeightage}%
+                                  {refPreview.breakdown.filter((b) => b.itemTitle).map((b, bi) => (
+                                    <span key={bi} className="block">
+                                      {b.itemTitle}: {b.missing ? 'not uploaded' : b.bypassed ? 'B' : b.absent ? 'absent' : `${b.sourceObtained}/${b.sourceTotal}`} ({b.weightage}%)
+                                    </span>
+                                  ))}
+                                </span>
+                              )}
+                            </td>
                           )}
                           <td>
                             <div className="flex items-center gap-2">

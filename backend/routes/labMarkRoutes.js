@@ -32,6 +32,9 @@ router.route('/:labroomId/pending').get(restrictToLabStaff, labMarkController.ge
 router.route('/unassigned/:labroomId').get(restrictToLabStaff, labMarkController.getUnassignedLabStudents);
 router.route('/:labroomId/unassigned').get(restrictToLabStaff, labMarkController.getUnassignedLabStudents);
 
+// Check whether an activity exists (for referenced grading UI)
+router.route('/check-activity/:labroomId').get(restrictToLabStaff, labMarkController.checkLabActivity);
+
 // Batch Submit / Save Marks Routes
 router.route('/batch-submit').post(restrictToLabStaff, labMarkController.batchSubmitLabMarks);
 router.route('/:labroomId/batch').post(restrictToLabStaff, labMarkController.batchSubmitLabMarks);

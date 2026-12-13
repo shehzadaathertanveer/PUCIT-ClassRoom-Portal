@@ -1,5 +1,6 @@
 const Mark = require('../models/markSchema');
 const Classroom = require('../models/classRoomSchema');
+const Labroom = require('../models/labSchema');
 const User = require('../models/userSchema');
 const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
@@ -9,6 +10,9 @@ const { createBypassRules, BYPASS_SENTINEL, UNGRADED_SENTINEL } = require('../ut
 const { computeSessionalBreakdown } = require('../utils/sessionalWeights');
 const { getGradeAndGpa } = require('../utils/gradeScale');
 const { deleteAssignmentById } = require('./assignmentController');
+const { syncAutoAttendanceForRoom } = require('./attendanceController');
+const { computeReferencedMarks, recalcDependentRefs } = require('../utils/refGrading');
+const { syncMarksToLinked, clearSyncedFromLinked, renamePairTitle, removePairedActivity } = require('../utils/linking');
 const {
   applyVivaMultiplier,
   effectiveMarks,
@@ -986,6 +990,8 @@ exports.saveSingleEvaluationSheet = catchAsync(async (req, res, next) => {
       if (!customCat) {
         classroom.customActivities.push({
           categoryName: cleanCategory,
+          // Referenced grading is driven by the batch-submit marksheet; this
+          // legacy single-sheet path stores plain activities only.
           items: [{ title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled }]
         });
       } else {
@@ -1247,18 +1253,35 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
   // behaviour is exactly what every already-graded activity must keep.
   const vivaEnabled = hasViva === true || hasViva === 'true';
 
+  // Referenced grading (optional)
+  const refGradingInput = req.body.refGrading && typeof req.body.refGrading === 'object' ? req.body.refGrading : null;
+  const refGradingEnabled = Boolean(refGradingInput && refGradingInput.enabled);
+  const normalizeRefs = (refs) => (Array.isArray(refs) ? refs : []).map((r) => {
+    const catRaw = String(r.category || r.categoryKey || '').trim();
+    const catKey = getNormalizedTargetKey(catRaw.toLowerCase()) || catRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return { categoryKey: catKey, categoryLabel: String(r.categoryLabel || catRaw || catKey).trim(), itemTitle: String(r.title || r.itemTitle || '').trim(), weightage: Math.max(0, Math.min(100, Number(r.weightage) || 0)), isFuture: Boolean(r.isFuture) };
+  }).filter((r) => r.itemTitle && r.categoryKey);
+  const gradingRefs = refGradingEnabled ? normalizeRefs(refGradingInput.refs) : [];
+  const refSum = gradingRefs.reduce((s,r)=>s + (Number(r.weightage)||0), 0);
+  if (refGradingEnabled) {
+    if (gradingRefs.length === 0) return next(new AppError('Add at least one reference, or turn off referencing grading.', 400));
+    if (refSum > 100) return next(new AppError('Reference weightage cannot exceed 100%.', 400));
+  }
+  const ownWeightage = refGradingEnabled ? Math.max(0, 100 - refSum) : 100;
+
   const validEntries = marksData
     .map(item => ({
       studentId: item.studentId || item.student || item._id,
       obtainedMarks: item.obtainedMarks !== undefined ? item.obtainedMarks : (item.marks !== undefined ? item.marks : item.score),
+      ownObtainedMarks: item.ownObtainedMarks,
       isAbsent: Boolean(item.isAbsent),
       vivaMarks: item.vivaMarks,
       file: parseCloudinaryFile(item)
     }))
     .filter(item => {
       if (!item.studentId) return false;
-      const val = item.obtainedMarks;
-      const strVal = val !== undefined && val !== null ? String(val).trim() : '';
+      const src = (refGradingEnabled && item.ownObtainedMarks !== undefined && item.ownObtainedMarks !== null && String(item.ownObtainedMarks).trim() !== '') ? item.ownObtainedMarks : item.obtainedMarks;
+      const strVal = src !== undefined && src !== null ? String(src).trim() : '';
       // "B" requests a bypass, so it must survive this filter.
       if (strVal.toUpperCase() === BYPASS_SENTINEL) return true;
       // -99 is the UI sentinel for "ungraded" - never persist it as a real mark.
@@ -1313,7 +1336,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
   // The room-side definition carries hasViva so the marksheet can show the viva
   // input from the moment the evaluation is opened, before any marks exist.
   if (['mids', 'finals', 'finalProject'].includes(resolvedCategory)) {
-    classroom[resolvedCategory] = { title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled };
+    classroom[resolvedCategory] = { title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled, refGradingEnabled, ownWeightage, gradingRefs };
     await classroom.save();
   } else {
     if (isStandard) {
@@ -1332,8 +1355,11 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
       if (existingClassItem) {
         existingClassItem.totalMarks = parsedTotal;
         existingClassItem.hasViva = vivaEnabled;
+        existingClassItem.refGradingEnabled = refGradingEnabled;
+        existingClassItem.ownWeightage = ownWeightage;
+        existingClassItem.gradingRefs = gradingRefs;
       } else {
-        classroom[resolvedCategory].push({ title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled });
+        classroom[resolvedCategory].push({ title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled, refGradingEnabled, ownWeightage, gradingRefs });
       }
     } else {
       if (!Array.isArray(classroom.customActivities)) classroom.customActivities = [];
@@ -1344,7 +1370,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
       if (!customCat) {
         classroom.customActivities.push({
           categoryName: cleanCategory,
-          items: [{ title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled }]
+          items: [{ title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled, refGradingEnabled, ownWeightage, gradingRefs }]
         });
       } else {
         if (!Array.isArray(customCat.items)) customCat.items = [];
@@ -1357,7 +1383,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
           existingCustomItem.totalMarks = parsedTotal;
           existingCustomItem.hasViva = vivaEnabled;
         } else {
-          customCat.items.push({ title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled });
+          customCat.items.push({ title: cleanTitle, totalMarks: parsedTotal, hasViva: vivaEnabled, refGradingEnabled, ownWeightage, gradingRefs });
         }
       }
     }
@@ -1374,13 +1400,25 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
   });
 
   const docMap = new Map(existingDocs.map((doc) => [doc.student.toString(), doc]));
+  // Preload ref docs for referenced grading (single query)
+  let refDocsByStudent = new Map();
+  if (refGradingEnabled && gradingRefs.length > 0) {
+    const refDocs = await Mark.find({ classroom: classroomId }).lean();
+    refDocs.forEach((d) => refDocsByStudent.set(String(d.student), d));
+  }
+
   const docsToSave = [];
   const emailDispatchList = [];
+  // Mirrored grades for the linked classroom/labroom, when the teacher confirmed
+  // "add marks in the linked room" while creating this activity.
+  const syncLinkedRequested = req.body.syncLinked === true || req.body.syncLinked === 'true';
+  const linkedMarks = [];
 
   for (const item of validEntries) {
     const { studentId, obtainedMarks, isAbsent, file } = item;
     const studentIdStr = studentId.toString();
-    const rawVal = String(obtainedMarks).trim();
+    const ownSource = (refGradingEnabled && item.ownObtainedMarks !== undefined && item.ownObtainedMarks !== null && String(item.ownObtainedMarks).trim() !== '') ? item.ownObtainedMarks : obtainedMarks;
+    const rawVal = String(ownSource ?? '').trim();
     const absentFlag = isAbsent || rawVal.toUpperCase() === 'A';
     const bypassFlag = !absentFlag && rawVal.toUpperCase() === BYPASS_SENTINEL;
     if (!absentFlag && !bypassFlag && (isNaN(Number(rawVal)) || Number(rawVal) < 0)) {
@@ -1420,6 +1458,19 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
     const incomingViva = normalizeVivaScore(item.vivaMarks);
     const parsedViva = incomingViva !== null ? incomingViva : storedViva;
 
+    // Referenced grading compute (classroom batch)
+    let refFinalObtained = null;
+    let refBreakdownComputed = [];
+    if (refGradingEnabled && !bypassFlag) {
+      const refMarkDoc = refDocsByStudent.get(studentIdStr);
+      const computed = computeReferencedMarks({ ownMarks: Math.max(0, Number(rawVal) || 0), ownTotal: parsedTotal, isAbsent: absentFlag, refs: gradingRefs, refMarkDoc, vivaMarks: parsedViva, hasViva: vivaEnabled });
+      refFinalObtained = Math.min(computed.finalObtained, parsedTotal);
+      refBreakdownComputed = computed.breakdown || [];
+    } else if (refGradingEnabled && bypassFlag) {
+      refFinalObtained = 0;
+      refBreakdownComputed = [];
+    }
+
     // Cap bypasses per student per category. Checked before any write so a
     // rejected request leaves the sheet untouched, and enforced here rather
     // than in the UI so a TA cannot bypass the cap by calling the API.
@@ -1441,7 +1492,8 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
     }
 
     let marksChanged = !markDoc;
-    const parsedObtained = (absentFlag || bypassFlag) ? 0 : Math.max(0, Number(rawVal) || 0);
+    const ownParsedObtainedVal = (absentFlag || bypassFlag) ? 0 : Math.max(0, Number(rawVal) || 0);
+    const parsedObtained = (refGradingEnabled && refFinalObtained !== null) ? refFinalObtained : ownParsedObtainedVal;
 
     // A viva change on its own is a grade change: it can move the student's
     // marks even when the raw score is untouched, so it must count towards
@@ -1517,6 +1569,11 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         title: cleanTitle,
         totalMarks: parsedTotal,
         obtainedMarks: parsedObtained,
+        ownObtainedMarks: refGradingEnabled ? ownParsedObtainedVal : undefined,
+        refGradingEnabled,
+        gradingRefs: refGradingEnabled ? gradingRefs : [],
+        ownWeightage: refGradingEnabled ? ownWeightage : 100,
+        refBreakdown: refGradingEnabled ? refBreakdownComputed : [],
         isAbsent: absentFlag,
         isBypassed: bypassFlag,
         hasViva: vivaEnabled,
@@ -1542,6 +1599,11 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         const existingItem = markDoc[resolvedCategory][existingIdx];
         existingItem.totalMarks = parsedTotal;
         existingItem.obtainedMarks = parsedObtained;
+        existingItem.ownObtainedMarks = refGradingEnabled ? ownParsedObtainedVal : undefined;
+        existingItem.refGradingEnabled = refGradingEnabled;
+        existingItem.gradingRefs = refGradingEnabled ? gradingRefs : [];
+        existingItem.ownWeightage = refGradingEnabled ? ownWeightage : 100;
+        existingItem.refBreakdown = refGradingEnabled ? refBreakdownComputed : [];
         existingItem.isAbsent = absentFlag;
         existingItem.isBypassed = bypassFlag;
         existingItem.hasViva = vivaEnabled;
@@ -1556,6 +1618,11 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
       } else {
         const newItem = {
           title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained,
+          ownObtainedMarks: refGradingEnabled ? ownParsedObtainedVal : undefined,
+          refGradingEnabled,
+          gradingRefs: refGradingEnabled ? gradingRefs : [],
+          ownWeightage: refGradingEnabled ? ownWeightage : 100,
+          refBreakdown: refGradingEnabled ? refBreakdownComputed : [],
           isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva,
           createdBy: req.user._id, createdByName: req.user.name || '',
           lastUpdatedBy: req.user._id, lastUpdatedByName: req.user.name || '',
@@ -1574,6 +1641,11 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
           categoryName: cleanCategory,
           items: [{
             title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained,
+            ownObtainedMarks: refGradingEnabled ? ownParsedObtainedVal : undefined,
+            refGradingEnabled,
+            gradingRefs: refGradingEnabled ? gradingRefs : [],
+            ownWeightage: refGradingEnabled ? ownWeightage : 100,
+            refBreakdown: refGradingEnabled ? refBreakdownComputed : [],
             isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva,
             file: file || { url: '' },
             createdBy: req.user._id, createdByName: req.user.name || '',
@@ -1591,6 +1663,11 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
           const existingItem = customCat.items[existingItemIdx];
           existingItem.totalMarks = parsedTotal;
           existingItem.obtainedMarks = parsedObtained;
+          existingItem.ownObtainedMarks = refGradingEnabled ? ownParsedObtainedVal : undefined;
+          existingItem.refGradingEnabled = refGradingEnabled;
+          existingItem.gradingRefs = refGradingEnabled ? gradingRefs : [];
+          existingItem.ownWeightage = refGradingEnabled ? ownWeightage : 100;
+          existingItem.refBreakdown = refGradingEnabled ? refBreakdownComputed : [];
           existingItem.isAbsent = absentFlag;
           existingItem.isBypassed = bypassFlag;
           existingItem.hasViva = vivaEnabled;
@@ -1616,6 +1693,15 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
 
     docsToSave.push(markDoc);
 
+    if (syncLinkedRequested) {
+      linkedMarks.push({
+        studentId,
+        obtainedMarks: parsedObtained,
+        isAbsent: absentFlag,
+        isBypassed: bypassFlag,
+      });
+    }
+
     // Only notify students whose grade actually changed (avoids duplicate emails
     // when the same marksheet is re-submitted or ungraded entries are added).
     if (!marksChanged) continue;
@@ -1634,36 +1720,52 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         const displayRole = req.user.role === 'STUDENT' ? 'Teaching Assistant' : req.user.role;
         emailDispatchList.push({
           email: targetStudentEmail,
-          title: `${cleanTitle} (${resolvedCategory.toUpperCase()})`,
-          bodyText: absentFlag
-            ? `You were marked <strong>ABSENT ('A')</strong> for <strong>${cleanTitle}</strong> in <strong>${classroom?.className || 'Course'}</strong>.`
-            : bypassFlag
-              ? `<strong>${cleanTitle}</strong> in <strong>${classroom?.className || 'Course'}</strong> was marked as bypassed ('B') and is excluded from your grade.`
-              : `Your grade for <strong>${cleanTitle}</strong> in <strong>${classroom?.className || 'Course'}</strong> has been uploaded.`,
-          details: [
-            { label: 'Evaluation', value: cleanTitle },
-            { label: 'Score', value: absentFlag
-                ? `Absent (0 / ${parsedTotal})`
-                : bypassFlag
-                  ? 'Bypassed (excluded from grade)'
-                  : `${parsedObtained} / ${parsedTotal} (${percentage}%)` },
-            // Shown only when a viva actually applied, and always showing BOTH
-            // numbers so the student can see why their mark is what it is.
-            // Absent/bypassed rows never show one even with a stored score.
-            ...(vivaEnabled && !absentFlag && !bypassFlag && parsedViva !== null
-              ? [
-                  { label: 'Viva (out of 10)', value: `${parsedViva}` },
-                  { label: 'Marks after viva', value: `${effectiveObtained} / ${parsedTotal}` }
-                ]
-              : []),
-            { label: 'Graded By', value: `${req.user.name} (${displayRole})` }
-          ]
+          evaluationTitle: cleanTitle,
+          category: resolvedCategory,
+          absentFlag,
+          bypassFlag,
+          effectiveObtained,
+          parsedTotal,
+          percentage,
+          parsedViva,
+          vivaApplied: vivaEnabled,
+          displayRole,
         });
       }
     }
   }
 
   await Promise.all(docsToSave.map((doc) => doc.save()));
+
+  let linkedSummary = null;
+  if (originalTitle && originalTitle.toLowerCase() !== cleanTitle.toLowerCase()) {
+    try {
+      await renamePairTitle({
+        roomType: 'CLASSROOM',
+        room: classroom,
+        categoryKey: resolvedCategory,
+        oldTitle: originalTitle,
+        newTitle: cleanTitle,
+      });
+    } catch (err) {
+      console.warn('Linked-room pair rename (classroom) failed:', err.message);
+    }
+  }
+  if (syncLinkedRequested && linkedMarks.length) {
+    try {
+      linkedSummary = await syncMarksToLinked({
+        roomType: 'CLASSROOM',
+        room: classroom,
+        categoryKey: resolvedCategory,
+        title: cleanTitle,
+        marksData: linkedMarks,
+        actor: req.user,
+        totalMarks: parsedTotal,
+      });
+    } catch (err) {
+      console.warn('Linked-room mark sync (classroom) failed:', err.message);
+    }
+  }
 
   // Neutralize ONLY the rows the teacher deliberately cleared. The client reports
   // which students had a stored row at load and are now blank; the old behaviour
@@ -1716,17 +1818,59 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
       if (changed) await Promise.all(neutralDocs.map(d => d.save()));
     }
     if (clearedIds.length) await safeDestroyPublicIds(clearedIds);
+
+    if (syncLinkedRequested) {
+      try {
+        await clearSyncedFromLinked({
+          roomType: 'CLASSROOM',
+          room: classroom,
+          categoryKey: resolvedCategory,
+          title: cleanTitle,
+          studentIds: excludedIds,
+        });
+      } catch (err) {
+        console.warn('Linked-room clear (classroom) failed:', err.message);
+      }
+    }
   }
+
+  const roomLabel = linkedSummary
+    ? `${classroom?.className || 'Course'}–${linkedSummary.peerName}`
+    : (classroom?.className || 'Course');
 
   await Promise.all(
     emailDispatchList.map(async (mail) => {
       try {
+        const title = `${mail.evaluationTitle} (${mail.category.toUpperCase()})`;
+        const bodyText = mail.absentFlag
+          ? `You were marked <strong>ABSENT ('A')</strong> for <strong>${mail.evaluationTitle}</strong> in <strong>${roomLabel}</strong>.`
+          : mail.bypassFlag
+            ? `<strong>${mail.evaluationTitle}</strong> in <strong>${roomLabel}</strong> was marked as bypassed ('B') and is excluded from your grade.`
+            : `Your grade for <strong>${mail.evaluationTitle}</strong> in <strong>${roomLabel}</strong> has been uploaded.`;
+        const details = [
+          { label: 'Evaluation', value: mail.evaluationTitle },
+          { label: 'Score', value: mail.absentFlag
+              ? `Absent (0 / ${mail.parsedTotal})`
+              : mail.bypassFlag
+                ? 'Bypassed (excluded from grade)'
+                : `${mail.effectiveObtained} / ${mail.parsedTotal} (${mail.percentage}%)` },
+          // Shown only when a viva actually applied, and always showing BOTH
+          // numbers so the student can see why their mark is what it is.
+          // Absent/bypassed rows never show one even with a stored score.
+          ...(mail.vivaApplied && !mail.absentFlag && !mail.bypassFlag && mail.parsedViva !== null
+            ? [
+                { label: 'Viva (out of 10)', value: `${mail.parsedViva}` },
+                { label: 'Marks after viva', value: `${mail.effectiveObtained} / ${mail.parsedTotal}` }
+              ]
+            : []),
+          { label: 'Graded By', value: `${req.user.name} (${mail.displayRole})` }
+        ];
         await sendStyledEmail({
           to: mail.email,
-          subject: `Marks Uploaded: ${mail.title}`,
-          title: mail.title,
-          bodyText: mail.bodyText,
-          details: mail.details
+          subject: `Marks Uploaded: ${title}${linkedSummary ? ' (Classroom–Labroom)' : ''}`,
+          title,
+          bodyText,
+          details
         });
       } catch (err) {
         console.warn('Failed to send mark email:', err.message);
@@ -1734,6 +1878,33 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
     })
   );
 
+  try {
+    await syncAutoAttendanceForRoom({ roomType: 'CLASSROOM', room: classroom, categoryKey: resolvedCategory, itemTitle: cleanTitle, actor: req.user, referenceDate: new Date() });
+  } catch (e) { console.warn('Auto attendance sync (class) failed:', e.message); }
+
+  // The mirrored marks live in the peer room too, so its auto-attendance must
+  // see them as well - otherwise the same class would show present in one room
+  // and unrecorded in the other.
+  if (linkedSummary) {
+    try {
+      const PeerModel = linkedSummary.peerType === 'CLASSROOM' ? Classroom : Labroom;
+      const peerRoom = await PeerModel.findById(linkedSummary.peerRoomId);
+      if (peerRoom) {
+        await syncAutoAttendanceForRoom({
+          roomType: linkedSummary.peerType,
+          room: peerRoom,
+          categoryKey: linkedSummary.peerCategory,
+          itemTitle: linkedSummary.peerTitle,
+          actor: req.user,
+          referenceDate: new Date(),
+        });
+      }
+    } catch (e) { console.warn('Auto attendance sync (linked room) failed:', e.message); }
+  }
+
+  try {
+    await recalcDependentRefs({ model: Mark, roomField: 'classroom', roomId: classroomId, sourceCategoryKey: resolvedCategory, sourceTitle: cleanTitle });
+  } catch (e) { console.warn('Ref recalc (classroom) failed:', e.message); }
   res.status(200).json({
     status: 'success',
     message: `Successfully recorded grades for ${docsToSave.length} student(s)!`,
@@ -2168,6 +2339,20 @@ exports.deleteEvaluationEntry = catchAsync(async (req, res, next) => {
     }
   }
 
+  // A deleted activity is still referenced by other activities: recompute those
+  // dependents so their final marks stop counting a source that no longer exists.
+  try {
+    await recalcDependentRefs({ model: Mark, roomField: 'classroom', roomId: classroomId, sourceCategoryKey: resolvedCategory, sourceTitle: itemTitle });
+  } catch (e) { console.warn('Ref recalc after delete (classroom) failed:', e.message); }
+
+  // A paired activity disappears from the other room too, so the two rooms do
+  // not end up with one side showing an activity the other has deleted.
+  if (classroom) {
+    try {
+      await removePairedActivity({ roomType: 'CLASSROOM', room: classroom, categoryKey: resolvedCategory, title: itemTitle });
+    } catch (e) { console.warn('Linked-room delete (classroom) failed:', e.message); }
+  }
+
   res.status(200).json({
     status: 'success',
     message: `Removed "${itemTitle}" successfully.`,
@@ -2409,4 +2594,37 @@ exports.updateBypassLimits = catchAsync(async (req, res, next) => {
     message: 'Bypass limits updated.',
     data: { limits: toPlainBypassLimits(classroom.bypassLimits) }
   });
+});
+
+
+
+exports.checkClassActivity = catchAsync(async (req, res, next) => {
+  const { classroomId } = req.params;
+  const categoryRaw = String(req.query.category || '').trim();
+  const title = String(req.query.title || '').trim();
+  if (!categoryRaw || !title) return next(new AppError('category and title are required', 400));
+  const classroom = await Classroom.findById(classroomId).lean();
+  if (!classroom) return next(new AppError('Classroom not found', 404));
+
+  const key = getNormalizedTargetKey(categoryRaw.toLowerCase()) || categoryRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const titleLower = title.toLowerCase();
+  let exists = false;
+  let totalMarks = null;
+  let hasViva = false;
+
+  if (['mids', 'finals', 'finalproject'].includes(key)) {
+    const v = classroom[key === 'finalproject' ? 'finalProject' : key];
+    if (v && String(v.title || '').trim().toLowerCase() === titleLower) { exists = true; totalMarks = v.totalMarks; hasViva = !!v.hasViva; }
+  } else {
+    const list = Array.isArray(classroom[key]) ? classroom[key] : [];
+    const found = list.find((i) => String(i?.title || '').trim().toLowerCase() === titleLower);
+    if (found) { exists = true; totalMarks = found.totalMarks; hasViva = !!found.hasViva; }
+    if (!exists) {
+      const cat = (classroom.customActivities || []).find((c) => String(c?.categoryName || '').trim().toLowerCase() === categoryRaw.toLowerCase() || String(c?.categoryName || '').trim().toLowerCase().replace(/[^a-z0-9]/g,'') === key);
+      const item = (cat?.items || []).find((i) => String(i?.title || '').trim().toLowerCase() === titleLower);
+      if (item) { exists = true; totalMarks = item.totalMarks; hasViva = !!item.hasViva; }
+    }
+  }
+
+  res.status(200).json({ status: 'success', data: { exists, categoryKey: key, title, totalMarks, hasViva } });
 });

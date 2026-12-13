@@ -62,6 +62,10 @@ export const rowFinalMarks = ({ obtainedMarks, isAbsent, isBypassed, vivaEnabled
  */
 export const effectiveMarks = (item) => {
   if (!item) return 0;
+  // Referenced rows already store their final figure in obtainedMarks (the
+  // controller resolved the own slice + references before saving), so applying
+  // the viva multiplier again would double-count it.
+  if (item.refGradingEnabled) return Number(item.obtainedMarks) || 0;
   if (item.hasViva) return applyVivaMultiplier(item.obtainedMarks, item.vivaMarks);
   return Number(item.obtainedMarks) || 0;
 };

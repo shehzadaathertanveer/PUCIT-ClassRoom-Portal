@@ -34,6 +34,9 @@ router.get('/pending-activities/:classroomId', restrictToClassStaff, markControl
 // BATCH & INDIVIDUAL MANAGEMENT ROUTES
 // =============================================================================
 
+// Check whether an activity exists (for referenced grading UI)
+router.get('/check-activity/:classroomId', restrictToClassStaff, markController.checkClassActivity);
+
 // Batch submit marks for entire class (Quizzes, Assignments, Mids, Finals)
 router.post('/batch-submit', restrictToClassStaff, markController.batchSubmitMarks);
 

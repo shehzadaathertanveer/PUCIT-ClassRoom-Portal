@@ -40,6 +40,27 @@ const individualMarkSchema = new mongoose.Schema({
   percentage: { type: Number, default: 0 },
   file: { type: cloudinaryFileSchema, default: () => ({}) },
   assignmentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null },
+  gradingRefs: [{
+    categoryKey: { type: String, default: '' },
+    categoryLabel: { type: String, default: '' },
+    itemTitle: { type: String, default: '' },
+    weightage: { type: Number, default: 0, min: 0, max: 100 },
+    isFuture: { type: Boolean, default: false },
+  }],
+  ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
+  refGradingEnabled: { type: Boolean, default: false },
+  ownObtainedMarks: { type: Number, default: null },
+  refBreakdown: [{
+    categoryKey: { type: String, default: '' },
+    categoryLabel: { type: String, default: '' },
+    itemTitle: { type: String, default: '' },
+    weightage: { type: Number, default: 0 },
+    sourceObtained: { type: Number, default: 0 },
+    sourceTotal: { type: Number, default: 0 },
+    contribution: { type: Number, default: 0 },
+    isFuture: { type: Boolean, default: false },
+    missing: { type: Boolean, default: false },
+  }],
   // Attribution is stored as both id and name so the marksheet can show "added
   // by" / "last updated by" without an extra populate round-trip. The name is a
   // snapshot; the id remains the source of truth.
@@ -82,6 +103,28 @@ const singleMarkSchema = new mongoose.Schema({
   vivaAdjustedMarks: { type: Number, default: null },
   percentage: { type: Number, default: 0 },
   file: { type: cloudinaryFileSchema, default: () => ({}) },
+  // Referenced grading applies to exam slots as well as list activities.
+  gradingRefs: [{
+    categoryKey: { type: String, default: '' },
+    categoryLabel: { type: String, default: '' },
+    itemTitle: { type: String, default: '' },
+    weightage: { type: Number, default: 0, min: 0, max: 100 },
+    isFuture: { type: Boolean, default: false },
+  }],
+  ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
+  refGradingEnabled: { type: Boolean, default: false },
+  ownObtainedMarks: { type: Number, default: null },
+  refBreakdown: [{
+    categoryKey: { type: String, default: '' },
+    categoryLabel: { type: String, default: '' },
+    itemTitle: { type: String, default: '' },
+    weightage: { type: Number, default: 0 },
+    sourceObtained: { type: Number, default: 0 },
+    sourceTotal: { type: Number, default: 0 },
+    contribution: { type: Number, default: 0 },
+    isFuture: { type: Boolean, default: false },
+    missing: { type: Boolean, default: false },
+  }],
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   createdByName: { type: String, default: '' },
   lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -163,6 +206,12 @@ markSchema.pre("save", async function () {
   const finalizeItem = (item) => {
     if (item.isBypassed) { item.vivaAdjustedMarks = 0; item.percentage = 0; return; }
     if (item.isAbsent) item.obtainedMarks = 0;
+    if (item.refGradingEnabled) {
+      // obtainedMarks is already final (ceil, capped) computed by controller.
+      item.vivaAdjustedMarks = Number(item.obtainedMarks) || 0;
+      item.percentage = getPercentage(item.vivaAdjustedMarks, item.totalMarks);
+      return;
+    }
     item.vivaAdjustedMarks = item.hasViva
       ? applyVivaMultiplier(item.obtainedMarks, item.vivaMarks)
       : (Number(item.obtainedMarks) || 0);
@@ -193,9 +242,12 @@ markSchema.pre("save", async function () {
     if (this.mids.isBypassed) { this.mids.vivaAdjustedMarks = 0; this.mids.percentage = 0; }
     else {
       if (this.mids.isAbsent) this.mids.obtainedMarks = 0;
-      this.mids.vivaAdjustedMarks = this.mids.hasViva
-        ? applyVivaMultiplier(this.mids.obtainedMarks, this.mids.vivaMarks)
-        : (Number(this.mids.obtainedMarks) || 0);
+      // A referenced exam's obtainedMarks is already the final, rounded figure.
+      this.mids.vivaAdjustedMarks = this.mids.refGradingEnabled
+        ? (Number(this.mids.obtainedMarks) || 0)
+        : (this.mids.hasViva
+          ? applyVivaMultiplier(this.mids.obtainedMarks, this.mids.vivaMarks)
+          : (Number(this.mids.obtainedMarks) || 0));
       this.mids.percentage = getPercentage(this.mids.vivaAdjustedMarks, this.mids.totalMarks);
     }
   }
@@ -205,9 +257,11 @@ markSchema.pre("save", async function () {
     if (this.finals.isBypassed) { this.finals.vivaAdjustedMarks = 0; this.finals.percentage = 0; }
     else {
       if (this.finals.isAbsent) this.finals.obtainedMarks = 0;
-      this.finals.vivaAdjustedMarks = this.finals.hasViva
-        ? applyVivaMultiplier(this.finals.obtainedMarks, this.finals.vivaMarks)
-        : (Number(this.finals.obtainedMarks) || 0);
+      this.finals.vivaAdjustedMarks = this.finals.refGradingEnabled
+        ? (Number(this.finals.obtainedMarks) || 0)
+        : (this.finals.hasViva
+          ? applyVivaMultiplier(this.finals.obtainedMarks, this.finals.vivaMarks)
+          : (Number(this.finals.obtainedMarks) || 0));
       this.finals.percentage = getPercentage(this.finals.vivaAdjustedMarks, this.finals.totalMarks);
     }
   }
@@ -217,9 +271,11 @@ markSchema.pre("save", async function () {
     if (this.finalProject.isBypassed) { this.finalProject.vivaAdjustedMarks = 0; this.finalProject.percentage = 0; }
     else {
       if (this.finalProject.isAbsent) this.finalProject.obtainedMarks = 0;
-      this.finalProject.vivaAdjustedMarks = this.finalProject.hasViva
-        ? applyVivaMultiplier(this.finalProject.obtainedMarks, this.finalProject.vivaMarks)
-        : (Number(this.finalProject.obtainedMarks) || 0);
+      this.finalProject.vivaAdjustedMarks = this.finalProject.refGradingEnabled
+        ? (Number(this.finalProject.obtainedMarks) || 0)
+        : (this.finalProject.hasViva
+          ? applyVivaMultiplier(this.finalProject.obtainedMarks, this.finalProject.vivaMarks)
+          : (Number(this.finalProject.obtainedMarks) || 0));
       this.finalProject.percentage = getPercentage(this.finalProject.vivaAdjustedMarks, this.finalProject.totalMarks);
     }
   }
