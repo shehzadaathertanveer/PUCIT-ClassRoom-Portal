@@ -2170,8 +2170,13 @@ const LabroomDetail = () => {
                             </div>
                           </div>
 
+                          {/* Stacked full-width on a phone, exactly like the
+                              classroom activity card: two columns this narrow
+                              crush each Min/Avg/Max box until the value wraps
+                              and the strip reads as a column of tiny text.
+                              They sit side by side from `sm` up. */}
                           {user?.role === 'STUDENT' && !isAssignedTa ? (
-                            <div className="grid grid-cols-2 gap-3 lm-inset p-3.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 lm-inset p-3.5">
                               <div className="space-y-1 min-w-0">
                                 <div>
                                   <span className="text-[10px] sm:text-xs text-slate-400 uppercase block font-extrabold tracking-wider">Your Score</span>
@@ -2212,7 +2217,7 @@ const LabroomDetail = () => {
                                   <StatRangeBubbles stats={itemStats} mode="marks" total={total} accent="blue" />
                                 </div>
                               </div>
-                              <div className="text-right space-y-1 min-w-0">
+                              <div className="text-left sm:text-right space-y-1 min-w-0">
                                 <div>
                                   <span className="text-[10px] sm:text-xs text-slate-400 uppercase block font-extrabold tracking-wider">Your %</span>
                                   <span className="font-mono text-blue-400 font-black text-sm break-words">
