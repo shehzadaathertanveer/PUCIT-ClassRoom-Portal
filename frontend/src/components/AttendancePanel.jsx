@@ -3,6 +3,7 @@ import {
   ArrowDownTrayIcon,
   CalendarDaysIcon,
   CheckIcon,
+  LockClosedIcon,
   PencilSquareIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
@@ -54,6 +55,9 @@ export default function AttendancePanel({
   const [saving, setSaving] = useState(false);
   const [config, setConfig] = useState({ autoEnabled: false, dayOfWeek: 1, categoryKey: '', categoryLabel: '' });
   const [configSaving, setConfigSaving] = useState(false);
+  // Full sheet editing (teacher/admin only): draft statuses keyed by date -> studentId
+  const [fullEditEnabled, setFullEditEnabled] = useState(false);
+  const [fullDraft, setFullDraft] = useState(null);
 
   const base = `/attendance/${roomType}/${roomId}`;
 
@@ -97,9 +101,65 @@ export default function AttendancePanel({
     try {
       const res = await API.get(`${base}/full`);
       setFull(res.data?.data || null);
+      setFullEditEnabled(false);
+      setFullDraft(null);
       setMode('full');
     } catch (e) { showToast(e.response?.data?.message || 'Failed to load full attendance', 'error'); }
     finally { setLoading(false); }
+  };
+
+  // --- Full sheet editing (teacher/admin) ---
+  const startFullEdit = () => {
+    if (!full) return;
+    const draft = {};
+    full.dates.forEach((d) => { draft[d] = {}; });
+    full.rows.forEach((r) => {
+      const sid = String(r.student?._id || r.student);
+      full.dates.forEach((d) => { draft[d][sid] = r.statuses[d] || 'A'; });
+    });
+    setFullDraft(draft);
+    setFullEditEnabled(true);
+  };
+
+  const cancelFullEdit = () => {
+    setFullEditEnabled(false);
+    setFullDraft(null);
+    // A save loop can fail midway (some dates already written), so reload
+    // from the server instead of keeping possibly-stale local statuses.
+    loadFull();
+  };
+
+  const toggleFullCell = (d, sid) => {
+    if (!fullEditEnabled) return;
+    setFullDraft((prev) => ({ ...prev, [d]: { ...prev[d], [sid]: prev[d][sid] === 'P' ? 'A' : 'P' } }));
+  };
+
+  const fullChangedDates = useMemo(() => {
+    if (!fullEditEnabled || !fullDraft || !full) return [];
+    return full.dates.filter((d) => full.rows.some((r) => {
+      const sid = String(r.student?._id || r.student);
+      return (r.statuses[d] || 'A') !== (fullDraft[d]?.[sid] || 'A');
+    }));
+  }, [fullEditEnabled, fullDraft, full]);
+
+  const saveFull = async () => {
+    if (!full || fullChangedDates.length === 0) return;
+    setSaving(true);
+    try {
+      for (const d of fullChangedDates) {
+        const records = full.rows.map((r) => {
+          const sid = String(r.student?._id || r.student);
+          return { studentId: sid, status: fullDraft[d][sid] === 'P' ? 'P' : 'A' };
+        });
+        // eslint-disable-next-line no-await-in-loop
+        await API.post(`${base}/manual`, { date: d, records });
+      }
+      showToast(`Attendance updated for ${fullChangedDates.length} date${fullChangedDates.length > 1 ? 's' : ''}`);
+      setFullEditEnabled(false);
+      setFullDraft(null);
+      await loadFull();
+    } catch (e) { showToast(e.response?.data?.message || 'Failed to save attendance', 'error'); }
+    finally { setSaving(false); }
   };
 
   const loadMy = async () => {
@@ -111,6 +171,9 @@ export default function AttendancePanel({
     } catch (e) { showToast(e.response?.data?.message || 'Failed to load your attendance', 'error'); }
     finally { setLoading(false); }
   };
+
+  // Students land straight on their own record: dates + percentage.
+  useEffect(() => { if (!isStaff) loadMy(); }, []); // eslint-disable-line
 
   const startMark = async () => {
     if (!date) { showToast('Pick a date first', 'error'); return; }
@@ -191,7 +254,16 @@ export default function AttendancePanel({
       [`Full Attendance - ${roomName || ''}`, `Section: ${sectionPrefix || ''}`],
       [],
       header,
-      ...full.rows.map((r, i) => [i+1, r.student?.rollNo || r.student?.registrationNo || '', r.student?.name || '', ...full.dates.map(d => r.statuses[d] || 'A'), r.present, r.total, `${r.percentage}%`])
+      ...full.rows.map((r, i) => {
+        const sid = String(r.student?._id || r.student);
+        // While editing, export the draft so unsaved toggles are included.
+        const statuses = full.dates.map((d) => (
+          fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || 'A') : (r.statuses[d] || 'A')
+        ));
+        const present = statuses.filter((s) => s === 'P').length;
+        const pct = full.dates.length ? ((present / full.dates.length) * 100).toFixed(2) : '0.00';
+        return [i+1, r.student?.rollNo || r.student?.registrationNo || '', r.student?.name || '', ...statuses, present, full.dates.length, `${pct}%`];
+      })
     ];
     downloadCsv(`attendance_full_${sectionPrefix || roomType}.csv`, rows);
   };
@@ -236,8 +308,8 @@ export default function AttendancePanel({
               {isStaff && (
                 <button type="button" onClick={async () => { await loadDates(); setMode('dates'); }} className="lm-card p-5 text-left hover:border-cyan-400/40 transition-colors">
                   <CheckIcon className="w-6 h-6 text-emerald-300 mb-2" />
-                  <p className="font-bold text-slate-100">View by Date</p>
-                  <p className="text-xs text-slate-400 mt-1">Open attendance for a specific date.</p>
+                  <p className="font-bold text-slate-100">View Attendance by Date</p>
+                  <p className="text-xs text-slate-400 mt-1">All marked dates with view &amp; download.</p>
                 </button>
               )}
               <button type="button" onClick={isStaff ? loadFull : loadMy} className="lm-card p-5 text-left hover:border-cyan-400/40 transition-colors">
@@ -250,8 +322,8 @@ export default function AttendancePanel({
                 <div className="sm:col-span-3 lm-card p-4 sm:p-5 space-y-3">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div>
-                      <p className="font-bold text-slate-100">Auto Attendance (marks-based)</p>
-                      <p className="text-xs text-slate-400">When enabled, uploading marks for the selected activity auto-marks attendance for the chosen weekday. No marks uploaded that week = no attendance recorded.</p>
+                      <p className="font-bold text-slate-100">Auto Attendance Sync</p>
+                      <p className="text-xs text-slate-400">Ask for a reference activity and day: marks uploaded for that activity mark attendance for that weekday's week. No marks uploaded that week = week skipped (no lab held).</p>
                     </div>
                     <label className="inline-flex items-center gap-2 text-sm text-slate-200">
                       <input type="checkbox" checked={!!config.autoEnabled} onChange={(e)=>setConfig(c=>({...c, autoEnabled: e.target.checked}))} />
@@ -329,6 +401,9 @@ export default function AttendancePanel({
                   {isStaff && (
                     <button type="button" onClick={exportDay} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
                   )}
+                  {!sheet.canEdit && !editEnabled && (
+                    <span className="lm-badge border-white/10 text-slate-400"><LockClosedIcon className="w-3.5 h-3.5" />Read-only</span>
+                  )}
                   {sheet.canEdit && !editEnabled && (
                     <button type="button" onClick={()=>setEditEnabled(true)} className="lm-btn-ghost px-3 py-1.5 text-xs border-amber-400/30 text-amber-200"><PencilSquareIcon className="w-4 h-4" />Enable Edit</button>
                   )}
@@ -339,13 +414,13 @@ export default function AttendancePanel({
               </div>
               {sheet.isAutoLocked && <p className="text-[11px] text-amber-300">Auto attendance is read-only for TAs. Teacher/Admin can enable editing.</p>}
               {loading ? <p className="text-sm text-slate-400">Loading...</p> : (
-                <div className="overflow-auto border border-white/10 rounded-2xl max-h-[60vh]">
-                  <table className="min-w-full text-sm border-separate border-spacing-0">
-                    <thead className="sticky top-0 z-20 bg-slate-900">
+                <div className="overflow-auto max-h-[60vh] rounded-2xl border border-white/[0.06] shadow-chrome">
+                  <table className="lm-table keep-roll">
+                    <thead>
                       <tr>
-                        <th className="sticky left-0 z-30 bg-slate-900 px-3 py-2 text-left text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10">Roll No</th>
-                        <th className="sticky left-[120px] z-30 bg-slate-900 px-3 py-2 text-left text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10 min-w-[180px]">Name</th>
-                        <th className="px-3 py-2 text-center text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10">Status</th>
+                        <th>Roll Number</th>
+                        <th>Student Name</th>
+                        <th className="text-center">Status (A / P)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -353,15 +428,19 @@ export default function AttendancePanel({
                         const id = String(r.student?._id || r.student);
                         const present = r.status === 'P';
                         return (
-                          <tr key={id} className="hover:bg-white/[0.02]">
-                            <td className="sticky left-0 z-10 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-200 border-b border-white/5 whitespace-nowrap">{r.student?.rollNo || r.student?.registrationNo || '-'}</td>
-                            <td className="sticky left-[120px] z-10 bg-slate-900 px-3 py-2 text-slate-200 border-b border-white/5 whitespace-nowrap">{r.student?.name || '-'}</td>
-                            <td className="px-3 py-2 text-center border-b border-white/5">
+                          <tr key={id}>
+                            <td className="font-mono text-orange-300 font-bold whitespace-nowrap">{r.student?.rollNo || r.student?.registrationNo || '-'}</td>
+                            <td className="text-slate-100 font-medium whitespace-nowrap">{r.student?.name || '-'}</td>
+                            <td className="text-center">
                               <button
                                 type="button"
                                 onClick={() => toggleStatus(id)}
                                 disabled={!editEnabled}
-                                className={`inline-flex items-center justify-center w-10 h-10 rounded-xl font-extrabold text-sm border transition-all ${present ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200' : 'bg-rose-500/15 border-rose-400/40 text-rose-200'} ${editEnabled ? 'cursor-pointer hover:scale-105' : 'cursor-default opacity-90'}`}
+                                className={`inline-flex items-center justify-center w-10 h-10 rounded-xl font-extrabold text-sm border transition-all ${
+                                  present
+                                    ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 shadow-[0_0_12px_rgba(52,211,153,0.45)]'
+                                    : 'bg-rose-500/15 border-rose-400/60 text-rose-200 shadow-[0_0_12px_rgba(251,113,133,0.40)]'
+                                } ${editEnabled ? 'cursor-pointer hover:scale-110 active:scale-95' : 'cursor-default'}`}
                                 title={editEnabled ? 'Toggle attendance' : (present ? 'Present' : 'Absent')}
                               >
                                 {present ? 'P' : 'A'}
@@ -385,37 +464,91 @@ export default function AttendancePanel({
           {mode === 'full' && full && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <button type="button" onClick={()=>setMode('menu')} className="text-xs text-cyan-300 hover:underline">&larr; Back</button>
-                <button type="button" onClick={exportFull} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button type="button" onClick={()=>setMode('menu')} className="text-xs text-cyan-300 hover:underline">&larr; Back</button>
+                  {fullEditEnabled ? (
+                    <span className="lm-badge border-amber-400/40 bg-amber-500/15 text-amber-200">
+                      Editing · {fullChangedDates.length} date{fullChangedDates.length === 1 ? '' : 's'} changed
+                    </span>
+                  ) : (
+                    <span className="lm-badge border-white/10 text-slate-400"><LockClosedIcon className="w-3.5 h-3.5" />Read-only</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {full.canEditAuto && !fullEditEnabled && (
+                    <button type="button" onClick={startFullEdit} className="lm-btn-ghost px-3 py-1.5 text-xs border-amber-400/30 text-amber-200"><PencilSquareIcon className="w-4 h-4" />Enable Edit</button>
+                  )}
+                  {fullEditEnabled && (
+                    <>
+                      <button type="button" onClick={cancelFullEdit} className="lm-btn-ghost px-3 py-1.5 text-xs">Cancel</button>
+                      <button type="button" onClick={saveFull} disabled={saving || fullChangedDates.length === 0} className="lm-btn px-3 py-1.5 text-xs disabled:opacity-50">
+                        {saving ? 'Saving...' : `Save${fullChangedDates.length ? ` (${fullChangedDates.length})` : ''}`}
+                      </button>
+                    </>
+                  )}
+                  <button type="button" onClick={exportFull} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
+                </div>
               </div>
               {loading ? <p className="text-sm text-slate-400">Loading...</p> : full.dates.length === 0 ? (
                 <p className="text-sm text-slate-400">No attendance marked yet.</p>
               ) : (
-                <div className="overflow-auto border border-white/10 rounded-2xl max-h-[60vh]">
-                  <table className="min-w-full text-xs sm:text-sm border-separate border-spacing-0">
-                    <thead className="sticky top-0 z-20 bg-slate-900">
+                <div className="overflow-auto max-h-[60vh] rounded-2xl border border-white/[0.06] shadow-chrome">
+                  <table className="lm-table keep-roll">
+                    <thead>
                       <tr>
-                        <th className="sticky left-0 z-30 bg-slate-900 px-3 py-2 text-left text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10">Roll No</th>
-                        <th className="sticky left-[110px] z-30 bg-slate-900 px-3 py-2 text-left text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10 min-w-[160px]">Name</th>
+                        <th>Roll Number</th>
+                        <th>Student Name</th>
                         {full.dates.map((d) => (
-                          <th key={d} className="px-2 py-2 text-center text-[10px] font-mono text-slate-400 border-b border-white/10 whitespace-nowrap">{d.slice(5)}</th>
+                          <th key={d} className="text-center font-mono normal-case tracking-normal">{d.slice(5)}</th>
                         ))}
-                        <th className="px-3 py-2 text-center text-[11px] uppercase tracking-wider text-slate-400 border-b border-white/10">%</th>
+                        <th className="text-center">%</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {full.rows.map((r) => (
-                        <tr key={String(r.student?._id)} className="hover:bg-white/[0.02]">
-                          <td className="sticky left-0 z-10 bg-slate-900 px-3 py-2 font-mono text-xs text-slate-200 border-b border-white/5 whitespace-nowrap">{r.student?.rollNo || r.student?.registrationNo || '-'}</td>
-                          <td className="sticky left-[110px] z-10 bg-slate-900 px-3 py-2 text-slate-200 border-b border-white/5 whitespace-nowrap">{r.student?.name || '-'}</td>
-                          {full.dates.map((d) => {
-                            const st = r.statuses[d] || 'A';
-                            const p = st === 'P';
-                            return <td key={d} className={`px-2 py-2 text-center font-bold border-b border-white/5 ${p ? 'text-emerald-300' : 'text-rose-300'}`}>{p ? 'P' : 'A'}</td>;
-                          })}
-                          <td className={`px-3 py-2 text-center font-mono font-bold border-b border-white/5 ${pctColor(r.percentage)}`}>{r.percentage}%</td>
-                        </tr>
-                      ))}
+                      {full.rows.map((r) => {
+                        const sid = String(r.student?._id || r.student);
+                        // In edit mode the percentage previews the draft so the
+                        // teacher sees the impact before saving.
+                        let presentCount = 0;
+                        full.dates.forEach((d) => {
+                          const st = fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || 'A') : (r.statuses[d] || 'A');
+                          if (st === 'P') presentCount++;
+                        });
+                        const livePct = full.dates.length ? Number(((presentCount / full.dates.length) * 100).toFixed(2)) : 0;
+                        return (
+                          <tr key={sid}>
+                            <td className="font-mono text-orange-300 font-bold whitespace-nowrap">{r.student?.rollNo || r.student?.registrationNo || '-'}</td>
+                            <td className="text-slate-100 font-medium whitespace-nowrap">{r.student?.name || '-'}</td>
+                            {full.dates.map((d) => {
+                              const orig = r.statuses[d] || 'A';
+                              const st = fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || 'A') : orig;
+                              const p = st === 'P';
+                              const changed = fullEditEnabled && fullDraft && orig !== st;
+                              return (
+                                <td key={d} className="text-center">
+                                  {fullEditEnabled && fullDraft ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleFullCell(d, sid)}
+                                      className={`inline-flex items-center justify-center w-8 h-8 rounded-lg font-extrabold text-xs border transition-all cursor-pointer hover:scale-110 active:scale-95 ${
+                                        p
+                                          ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200 shadow-[0_0_10px_rgba(52,211,153,0.40)]'
+                                          : 'bg-rose-500/15 border-rose-400/60 text-rose-200 shadow-[0_0_10px_rgba(251,113,133,0.35)]'
+                                      } ${changed ? 'ring-2 ring-amber-300/70' : ''}`}
+                                      title={changed ? 'Unsaved change - click to revert' : (p ? 'Present' : 'Absent')}
+                                    >
+                                      {p ? 'P' : 'A'}
+                                    </button>
+                                  ) : (
+                                    <span className={`font-bold ${p ? 'text-emerald-300' : 'text-rose-300'}`}>{p ? 'P' : 'A'}</span>
+                                  )}
+                                </td>
+                              );
+                            })}
+                            <td className={`text-center font-mono font-bold ${pctColor(livePct)}`}>{livePct}%</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
