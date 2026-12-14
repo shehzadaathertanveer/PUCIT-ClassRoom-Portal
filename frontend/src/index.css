@@ -1509,8 +1509,36 @@ select:-webkit-autofill {
   }
 }
 
-/* Very small phones */
-@media (max-width: 380px) {
+  /* Dense large-screen posture. Laptop widths have much less room than the
+     72rem canvas suggests once sidebars/table strips are accounted for, so
+     keep controls compact and labels on one line without touching phones. */
+  .lm-btn,
+  .lm-btn-ghost {
+    white-space: nowrap;
+    line-height: 1.15;
+  }
+
+  @media (min-width: 1024px) {
+    .lm-card { border-radius: 1.25rem; }
+    .lm-card .lm-card-flat { border-radius: 0.75rem; }
+    .lm-btn { padding: 0.6rem 1rem; font-size: 0.75rem; }
+    .lm-btn-ghost { padding: 0.55rem 0.85rem; font-size: 0.7rem; }
+    .lm-chip { padding: 0.45rem 0.7rem; letter-spacing: 0.05em; }
+  }
+
+  @media (min-width: 769px) and (max-width: 1280px) {
+    .lm-table th,
+    .lm-table td {
+      padding: 0.55rem 0.65rem;
+      font-size: 0.78rem;
+    }
+  }
+
+  /* Keep focus rings from being clipped by the horizontal scroll strips. */
+  .lm-scroll-x { padding-bottom: 2px; }
+
+  /* Very small phones */
+  @media (max-width: 380px) {
   .lm-chip {
     padding: 0.45rem 0.65rem;
     font-size: 0.625rem;
@@ -1567,4 +1595,16 @@ select:-webkit-autofill {
 .lm-chip-active :where(svg),
 .lm-btn :where(svg) {
   color: rgb(8 13 20 / 0.82) !important;
+}
+
+/* ============================================================
+   11. LAPTOP DENSITY  (unlayered)
+   The canvas is capped at 72rem, but a 1366px laptop still showed
+   oversized panels because every card inherited `p-6`. Compact the
+   inner padding on laptop widths only; phones keep their spacing.
+   Unlayered so it wins over Tailwind's utility padding layers.
+   ============================================================ */
+@media (min-width: 1024px) and (max-width: 1599px) {
+  .lm-card:not(.lm-card-flat) { padding: 1rem 1.25rem; }
+  .lm-inset { padding: 0.7rem 0.85rem; }
 }

@@ -17,6 +17,18 @@ const getCtx = (roomType) => {
   return ctx;
 };
 
+const defaultConfig = () => ({
+  autoEnabled: false,
+  dayOfWeek: 1,
+  categoryKey: '',
+  categoryLabel: '',
+  defaultStatus: 'A',
+});
+
+// Only a saved, explicit 'P' changes the starting status of a fresh sheet.
+// Unknown/legacy configs keep the historical 'A' behaviour.
+const defaultStatusFor = (room) => (room?.attendanceConfig?.defaultStatus === 'P' ? 'P' : 'A');
+
 const pad = (n) => String(n).padStart(2, '0');
 const toDateKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parseDateKey = (key) => {
@@ -83,29 +95,11 @@ function sortedStudents(room) {
   });
 }
 
-function normalizeRecords(room, existingRecords, actor, sourceOverride) {
-  const map = new Map();
-  (existingRecords || []).forEach((r) => { if (r && r.student) map.set(String(r.student._id || r.student), r); });
-  return sortedStudents(room).map((s) => {
-    const prev = map.get(String(s._id));
-    return {
-      student: s._id,
-      status: prev?.status === 'P' ? 'P' : 'A',
-      source: sourceOverride || prev?.source || 'MANUAL',
-      autoRef: prev?.autoRef || { categoryKey: '', itemTitle: '' },
-      markedBy: prev?.markedBy || actor?._id || null,
-      markedByName: prev?.markedByName || actor?.name || '',
-      updatedBy: actor?._id || prev?.updatedBy || null,
-      updatedByName: actor?.name || prev?.updatedByName || '',
-    };
-  });
-}
-
 exports.getConfig = catchAsync(async (req, res, next) => {
   const { roomType, roomId } = req.params;
   const room = await getRoomOrThrow(roomType, roomId);
   if (!isStaffForRoom(room, req.user)) return next(new AppError('Not authorized.', 403));
-  res.status(200).json({ status: 'success', data: { config: room.attendanceConfig || { autoEnabled: false, dayOfWeek: 1, categoryKey: '', categoryLabel: '' } } });
+  res.status(200).json({ status: 'success', data: { config: { ...defaultConfig(), ...(room.attendanceConfig || {}) } } });
 });
 
 exports.setConfig = catchAsync(async (req, res, next) => {
@@ -115,13 +109,14 @@ exports.setConfig = catchAsync(async (req, res, next) => {
   if (!room) return next(new AppError('Room not found.', 404));
   if (!isTeacherOrAdminForRoom(room, req.user)) return next(new AppError('Only the class instructor or admin can change auto-attendance settings.', 403));
 
-  const { autoEnabled, dayOfWeek, categoryKey, categoryLabel } = req.body || {};
+  const { autoEnabled, dayOfWeek, categoryKey, categoryLabel, defaultStatus } = req.body || {};
   const dow = Number(dayOfWeek);
   room.attendanceConfig = {
     autoEnabled: Boolean(autoEnabled),
     dayOfWeek: Number.isFinite(dow) && dow >= 0 && dow <= 6 ? dow : 1,
     categoryKey: String(categoryKey || '').trim(),
     categoryLabel: String(categoryLabel || '').trim(),
+    defaultStatus: defaultStatus === 'P' ? 'P' : 'A',
   };
   await room.save();
   res.status(200).json({ status: 'success', data: { config: room.attendanceConfig }, message: 'Attendance settings saved.' });
@@ -150,11 +145,12 @@ exports.getSheet = catchAsync(async (req, res, next) => {
   const students = sortedStudents(room);
   const recMap = new Map();
   if (doc) (doc.records || []).forEach((r) => { const id = String(r.student?._id || r.student); recMap.set(id, r); });
+  const defaultStatus = defaultStatusFor(room);
   const records = students.map((s) => {
     const r = recMap.get(String(s._id));
     return {
       student: { _id: s._id, name: s.name, rollNo: s.rollNo, registrationNo: s.registrationNo },
-      status: r ? (r.status === 'P' ? 'P' : 'A') : 'A',
+      status: r ? (r.status === 'P' ? 'P' : 'A') : defaultStatus,
       source: r?.source || 'MANUAL',
       autoRef: r?.autoRef || { categoryKey: '', itemTitle: '' },
       markedByName: r?.markedByName || '',
@@ -170,6 +166,7 @@ exports.getSheet = catchAsync(async (req, res, next) => {
       date,
       source: doc?.source || 'MANUAL',
       exists: !!doc,
+      defaultStatus,
       canEdit: doc ? canEditSaved : isStaff, // new sheet: staff can mark; existing: only teacher/admin
       isAutoLocked: !!(doc && doc.source === 'AUTO') && !isTeacherOrAdminForRoom(room, req.user),
       records,
@@ -206,11 +203,13 @@ exports.saveManual = catchAsync(async (req, res, next) => {
     if (!sid || !allowed.has(sid)) continue;
     byId.set(sid, r.status === 'P' ? 'P' : 'A');
   }
-  // default absent for everyone not mentioned
+  // Anyone not mentioned keeps their previous status, or the configured
+  // default ('A' unless the teacher switched the sheet to 'P' by default).
+  const defaultStatus = defaultStatusFor(room);
   const finalRecords = (room.students || []).map((s) => {
     const sid = String(s._id);
     const prev = (existing?.records || []).find((x) => String(x.student) === sid);
-    const status = byId.has(sid) ? byId.get(sid) : (prev ? prev.status : 'A');
+    const status = byId.has(sid) ? byId.get(sid) : (prev ? prev.status : defaultStatus);
     return {
       student: s._id,
       status,
@@ -249,6 +248,38 @@ exports.saveManual = catchAsync(async (req, res, next) => {
   res.status(200).json({ status: 'success', message: 'Attendance saved.', data: { date: doc.date, source: doc.source, count: doc.records.length } });
 });
 
+// Move a saved sheet to a corrected date. The unique (roomType, room, date)
+// index protects against races; an occupied target is rejected rather than
+// overwritten so no attendance is silently lost.
+exports.moveDate = catchAsync(async (req, res, next) => {
+  const { roomType, roomId } = req.params;
+  const from = String(req.body?.from || '').trim();
+  const to = String(req.body?.to || '').trim();
+  if (!parseDateKey(from) || !parseDateKey(to)) return next(new AppError('Valid source and target dates are required.', 400));
+  if (from === to) return res.status(200).json({ status: 'success', message: 'Date unchanged.', data: { date: from, moved: false } });
+
+  const { model } = getCtx(roomType);
+  const room = await model.findById(roomId).lean();
+  if (!room) return next(new AppError('Room not found.', 404));
+  if (!isTeacherOrAdminForRoom(room, req.user)) return next(new AppError('Only the class instructor or admin can change an attendance date.', 403));
+
+  const doc = await Attendance.findOne({ roomType, room: roomId, date: from });
+  if (!doc) return next(new AppError('No attendance sheet exists on the original date.', 404));
+  const occupied = await Attendance.exists({ roomType, room: roomId, date: to });
+  if (occupied) return next(new AppError('Attendance already exists on the new date. Edit that sheet instead.', 409));
+
+  doc.date = to;
+  doc.lastUpdatedBy = req.user._id;
+  doc.lastUpdatedByName = req.user.name;
+  try {
+    await doc.save();
+  } catch (err) {
+    if (err?.code === 11000) return next(new AppError('Attendance already exists on the new date. Edit that sheet instead.', 409));
+    throw err;
+  }
+  res.status(200).json({ status: 'success', message: 'Attendance date updated.', data: { from, date: to, moved: true } });
+});
+
 exports.getFullSheet = catchAsync(async (req, res, next) => {
   const { roomType, roomId } = req.params;
   const room = await getRoomOrThrow(roomType, roomId);
@@ -258,6 +289,7 @@ exports.getFullSheet = catchAsync(async (req, res, next) => {
 
   const docs = await Attendance.find({ roomType, room: roomId }).sort({ date: 1 }).lean();
   const students = sortedStudents(room);
+  const fallbackStatus = defaultStatusFor(room);
   const dates = docs.map((d) => d.date);
   // map date -> studentId -> status
   const byDate = new Map();
@@ -272,7 +304,7 @@ exports.getFullSheet = catchAsync(async (req, res, next) => {
     let present = 0;
     dates.forEach((dt) => {
       const entry = byDate.get(dt);
-      const st = entry?.map.get(String(s._id)) || 'A';
+      const st = entry?.map.get(String(s._id)) || fallbackStatus;
       statuses[dt] = st;
       if (st === 'P') present++;
     });
@@ -286,6 +318,7 @@ exports.getFullSheet = catchAsync(async (req, res, next) => {
       room: { _id: room._id, name: room.className || room.labName, sectionPrefix: room.sectionPrefix },
       dates,
       dateMeta: docs.map((d) => ({ date: d.date, source: d.source })),
+      defaultStatus: fallbackStatus,
       rows,
       canEditAuto: isTeacherOrAdminForRoom(room, req.user),
     }
@@ -297,11 +330,12 @@ exports.getMyAttendance = catchAsync(async (req, res, next) => {
   const room = await getRoomOrThrow(roomType, roomId);
   if (!isRoomMemberStudent(room, req.user) && !isStaffForRoom(room, req.user)) return next(new AppError('Not authorized.', 403));
   const studentId = String(req.user._id);
+  const fallbackStatus = defaultStatusFor(room);
   const docs = await Attendance.find({ roomType, room: roomId }).sort({ date: 1 }).lean();
   let present = 0;
   const records = docs.map((d) => {
     const r = (d.records || []).find((x) => String(x.student) === studentId);
-    const status = r ? (r.status === 'P' ? 'P' : 'A') : 'A';
+    const status = r ? (r.status === 'P' ? 'P' : 'A') : fallbackStatus;
     if (status === 'P') present++;
     return { date: d.date, status, source: d.source };
   });

@@ -279,7 +279,11 @@ exports.getBulkMarkSheet = catchAsync(async (req, res, next) => {
         _id: classroom._id,
         className: classroom.className,
         sectionPrefix: classroom.sectionPrefix,
-        quizzes: classroom.quizzes,
+        quizzes: (classroom.quizzes || []).sort((a, b) => {
+          const na = Number((a.title || '').match(/(\d+)/)?.[1] || 0);
+          const nb = Number((b.title || '').match(/(\d+)/)?.[1] || 0);
+          return nb - na;
+        }),
         assignments: classroom.assignments,
         presentations: classroom.presentations,
         projects: classroom.projects,
@@ -419,7 +423,11 @@ exports.getPendingGradingActivities = catchAsync(async (req, res, next) => {
 
   const pendingActivities = [];
   const checkListCategories = [
-    { key: 'quizzes', items: classroom.quizzes || [] },
+    { key: 'quizzes', items: (classroom.quizzes || []).sort((a, b) => {
+          const na = Number((a.title || '').match(/(\d+)/)?.[1] || 0);
+          const nb = Number((b.title || '').match(/(\d+)/)?.[1] || 0);
+          return nb - na;
+        }) },
     { key: 'assignments', items: classroom.assignments || [] },
     { key: 'presentations', items: classroom.presentations || [] },
     { key: 'projects', items: classroom.projects || [] },
@@ -1738,6 +1746,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
   await Promise.all(docsToSave.map((doc) => doc.save()));
 
   let linkedSummary = null;
+  let linkedError = null;
   if (originalTitle && originalTitle.toLowerCase() !== cleanTitle.toLowerCase()) {
     try {
       await renamePairTitle({
@@ -1763,6 +1772,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         totalMarks: parsedTotal,
       });
     } catch (err) {
+      linkedError = err.message;
       console.warn('Linked-room mark sync (classroom) failed:', err.message);
     }
   }
@@ -1908,6 +1918,9 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
   res.status(200).json({
     status: 'success',
     message: `Successfully recorded grades for ${docsToSave.length} student(s)!`,
+    linked: linkedSummary ? { peerName: linkedSummary.peerName, count: linkedSummary.count, skippedNonMembers: linkedSummary.skippedNonMembers || 0 } : null,
+    // Surfaced instead of silently swallowed so the UI can warn about drift.
+    linkedError,
   });
 });
 

@@ -68,6 +68,8 @@ const labAttendanceConfigSchema = new mongoose.Schema({
   dayOfWeek: { type: Number, min: 0, max: 6, default: 1 },
   categoryKey: { type: String, default: '' },
   categoryLabel: { type: String, default: '' },
+  // Fresh manual sheets start with this status; see the classroom schema.
+  defaultStatus: { type: String, enum: ['A', 'P'], default: 'A' },
 }, { _id: false });
 
 const labRoomSchema = new mongoose.Schema(

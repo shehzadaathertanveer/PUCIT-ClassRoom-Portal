@@ -11,6 +11,7 @@ router.put('/:roomType/:roomId/config', attendanceController.setConfig);
 router.get('/:roomType/:roomId/dates', attendanceController.listDates);
 router.get('/:roomType/:roomId/sheet', attendanceController.getSheet); // ?date=YYYY-MM-DD
 router.post('/:roomType/:roomId/manual', attendanceController.saveManual);
+router.post('/:roomType/:roomId/move-date', attendanceController.moveDate); // { from, to }
 router.get('/:roomType/:roomId/full', attendanceController.getFullSheet);
 router.get('/:roomType/:roomId/me', attendanceController.getMyAttendance);
 

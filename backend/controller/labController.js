@@ -1964,7 +1964,11 @@ const labroom = await Labroom.findById(labroomId)
         labName: labroom.labName,
         sectionPrefix: labroom.sectionPrefix,
         labTasks: labroom.labTasks || [],
-        quizzes: labroom.quizzes || [],
+        quizzes: (labroom.quizzes || []).sort((a, b) => {
+          const na = Number((a.title || '').match(/(\d+)/)?.[1] || 0);
+          const nb = Number((b.title || '').match(/(\d+)/)?.[1] || 0);
+          return nb - na;
+        }),
         assignments: labroom.assignments || [],
         presentations: labroom.presentations || [],
         vivas: labroom.vivas || [],

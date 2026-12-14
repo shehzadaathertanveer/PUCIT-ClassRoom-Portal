@@ -154,7 +154,11 @@ exports.getBulkLabMarkSheet = catchAsync(async (req, res, next) => {
         vivas: labroom.vivas || [],
         labTests: labroom.labTests || [],
         projects: labroom.projects || [],
-        quizzes: labroom.quizzes || [],
+        quizzes: (labroom.quizzes || []).sort((a, b) => {
+          const na = Number((a.title || '').match(/(\d+)/)?.[1] || 0);
+          const nb = Number((b.title || '').match(/(\d+)/)?.[1] || 0);
+          return nb - na;
+        }),
         assignments: labroom.assignments || [],
         presentations: labroom.presentations || [],
         finalProject: labroom.finalProject || [],
@@ -1009,6 +1013,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
   }
 
   let linkedSummary = null;
+  let linkedError = null;
   if (originalTitle && originalTitle.toLowerCase() !== cleanTitle.toLowerCase()) {
     try {
       await renamePairTitle({
@@ -1034,6 +1039,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
         totalMarks: parsedTotal,
       });
     } catch (err) {
+      linkedError = err.message;
       console.warn('Linked-room mark sync (lab) failed:', err.message);
     }
   }
@@ -1153,6 +1159,9 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
   res.status(200).json({
     status: 'success',
     message: `Successfully recorded grades for ${successfullyGradedStudentIds.length} student(s)!`,
+    linked: linkedSummary ? { peerName: linkedSummary.peerName, count: linkedSummary.count, skippedNonMembers: linkedSummary.skippedNonMembers || 0 } : null,
+    // Surfaced instead of silently swallowed so the UI can warn about drift.
+    linkedError,
   });
 });
 

@@ -40,6 +40,7 @@ import AssignmentNoticeBar, { useMyAssignments } from '../components/AssignmentN
 import BypassLimitsPanel from '../components/BypassLimitsPanel';
 import LinkingPanel from '../components/LinkingPanel';
 import GradeBadge from '../components/GradeBadge';
+import RefGradingPanel from '../components/RefGradingPanel';
 import RoomColorPicker from '../components/RoomColorPicker';
 import ExportMenu from '../components/ExportMenu';
 import StatRangeBubbles from '../components/StatRangeBubbles';
@@ -52,6 +53,24 @@ import {
 } from '../utils/markStats';
 
 const MAX_NOTICE_ATTACHMENTS = 10;
+
+// Only lab categories that already hold activities are offered as references.
+const LAB_REF_CATEGORIES = [
+  { key: 'labTasks', label: 'Lab Tasks' },
+  { key: 'labTests', label: 'Lab Tests' },
+  { key: 'quizzes', label: 'Quizzes' },
+  { key: 'assignments', label: 'Assignments' },
+  { key: 'presentations', label: 'Presentations' },
+  { key: 'projects', label: 'Projects' },
+  { key: 'vivas', label: 'Vivas' },
+  { key: 'labActivities', label: 'Lab Activities' },
+  { key: 'labWorksheets', label: 'Lab Worksheets' },
+  { key: 'labBehavior', label: 'Lab Behaviour' },
+  { key: 'troubleshooting', label: 'Troubleshooting' },
+  { key: 'labMids', label: 'Lab Mids' },
+  { key: 'labFinals', label: 'Lab Finals' },
+  { key: 'finalProject', label: 'Final Project' },
+];
 
 const LabroomDetail = () => {
   const { labroomId } = useParams();
@@ -171,6 +190,11 @@ const LabroomDetail = () => {
   // Off by default, matching the classroom: a new lab evaluation grades at face
   // value unless the teacher explicitly turns the viva on.
   const [itemHasViva, setItemHasViva] = useState(false);
+  // Preconfigured here, finalized on the marksheet (which keeps its controls).
+  const [itemRefGradingEnabled, setItemRefGradingEnabled] = useState(false);
+  const [itemRefRows, setItemRefRows] = useState([]);
+  const [itemRefChecking, setItemRefChecking] = useState({});
+  const [itemOwnWeightage, setItemOwnWeightage] = useState(100);
   const [rangeStart, setRangeStart] = useState('');
   const [rangeEnd, setRangeEnd] = useState('');
   const [creatingItem, setCreatingItem] = useState(false);
@@ -277,6 +301,89 @@ const LabroomDetail = () => {
     if (clean.includes('worksheet')) return 'labWorksheets';
     if (clean.includes('troubleshoot')) return 'troubleshooting';
     return 'labTasks';
+  };
+
+  // --- Referenced grading in the evaluation dialog --------------------------
+  const newItemRefRow = () => ({
+    category: getCategoryTargetKey(itemCategory),
+    itemTitle: '', weightage: 0, isFuture: false, exists: null,
+  });
+
+  const itemRefCategoryOptions = useMemo(() => LAB_REF_CATEGORIES.filter((c) => {
+    const v = labroom?.[c.key];
+    return Array.isArray(v) && v.some((it) => it && it.title);
+  }), [labroom]);
+
+  useEffect(() => {
+    if (!isItemModalOpen) return;
+    setItemRefRows((rows) => {
+      const nextCategory = getCategoryTargetKey(itemCategory);
+      if (!rows.length) return [{ ...newItemRefRow(), category: nextCategory }];
+      // Changing the evaluation category only retargets rows that are still
+      // empty; configured references are preserved.
+      return rows.map((r) => (String(r.itemTitle || '').trim()
+        ? r
+        : { ...r, category: nextCategory, exists: null }));
+    });
+    setItemRefChecking({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isItemModalOpen, itemCategory]);
+
+  useEffect(() => {
+    if (!itemRefGradingEnabled) { setItemOwnWeightage(100); return; }
+    const used = itemRefRows.reduce((sum, r) => sum + (Number(r.weightage) || 0), 0);
+    setItemOwnWeightage(Math.max(0, 100 - used));
+  }, [itemRefGradingEnabled, itemRefRows]);
+
+  const updateItemRefRow = (idx, patch) => setItemRefRows((rows) => rows.map((r, i) => (
+    i !== idx ? r : {
+      ...r, ...patch,
+      ...((patch.itemTitle !== undefined || patch.category !== undefined) ? { exists: null } : {}),
+    }
+  )));
+
+  const checkItemRefRow = async (idx) => {
+    const row = itemRefRows[idx];
+    if (!row || !String(row.itemTitle || '').trim()) return;
+    const key = String(idx);
+    setItemRefChecking((c) => ({ ...c, [key]: true }));
+    try {
+      const res = await API.get(`/labmarks/check-activity/${labroomId}`, {
+        params: { category: row.category || getCategoryTargetKey(itemCategory), title: String(row.itemTitle).trim() },
+      });
+      const exists = !!res.data?.data?.exists;
+      updateItemRefRow(idx, { exists, isFuture: exists ? false : row.isFuture });
+    } catch {
+      updateItemRefRow(idx, { exists: false });
+    } finally {
+      setItemRefChecking((c) => ({ ...c, [key]: false }));
+    }
+  };
+
+  const addItemRefRow = () => setItemRefRows((rows) => [...rows, newItemRefRow()]);
+  const removeItemRefRow = (idx) => setItemRefRows((rows) => (rows.length > 1 ? rows.filter((_, i) => i !== idx) : rows));
+
+  const itemRefState = () => ({
+    refGradingEnabled: !!itemRefGradingEnabled,
+    gradingRefs: itemRefGradingEnabled ? itemRefRows.map((r) => ({
+      category: r.category || getCategoryTargetKey(itemCategory),
+      categoryLabel: r.category || getCategoryTargetKey(itemCategory),
+      title: String(r.itemTitle || '').trim(),
+      weightage: Number(r.weightage) || 0,
+      isFuture: !!r.isFuture,
+      exists: r.exists === true,
+    })) : [],
+    ownWeightage: itemRefGradingEnabled ? itemOwnWeightage : 100,
+  });
+
+  const validateItemRefs = () => {
+    if (!itemRefGradingEnabled) return null;
+    if (!itemRefRows.length) return 'Add at least one referenced activity.';
+    if (itemRefRows.some((r) => !String(r.itemTitle || '').trim())) return 'Every reference needs an activity title.';
+    const total = itemRefRows.reduce((sum, r) => sum + (Number(r.weightage) || 0), 0);
+    if (total > 100) return 'Reference weightage cannot exceed 100%.';
+    if (itemRefRows.some((r) => r.exists !== true && !r.isFuture)) return 'Check each referenced activity (or mark it as future) before continuing.';
+    return null;
   };
 
   // Resolve the link mapping for the selected lab category while the create
@@ -708,6 +815,10 @@ const LabroomDetail = () => {
     setItemTitle('');
     setItemTotalMarks(10);
     setItemHasViva(false);
+    setItemRefGradingEnabled(false);
+    setItemRefRows([]);
+    setItemRefChecking({});
+    setItemOwnWeightage(100);
     setRangeStart('');
     setRangeEnd('');
     setItemMirrorLinked(false);
@@ -715,7 +826,7 @@ const LabroomDetail = () => {
 
     // hasViva rides along so the sheet shows the viva column immediately
     // instead of flashing the old layout until a refetch lands.
-    const sheetState = { totalMarks: tMarks, hasViva: itemHasViva };
+    const sheetState = { totalMarks: tMarks, hasViva: itemHasViva, ...itemRefState() };
     if (evaluationMode === 'range') {
       sheetState.filterRange = { start: Number(rangeStart), end: Number(rangeEnd) };
     }
@@ -732,6 +843,13 @@ const LabroomDetail = () => {
       const trimmedTitle = itemTitle.trim();
       if (!trimmedTitle) {
         showToast('Please enter an evaluation title.', 'error');
+        setCreatingItem(false);
+        return;
+      }
+
+      const refError = validateItemRefs();
+      if (refError) {
+        showToast(refError, 'error');
         setCreatingItem(false);
         return;
       }
@@ -1498,8 +1616,8 @@ const LabroomDetail = () => {
           </span>
         </div>
 
-        <div className="lm-scroll-x -mx-3 px-3 sm:mx-0 sm:px-0">
-          <div className="flex items-center gap-1.5 min-w-max w-max">
+        <div className="-mx-3 px-3 sm:mx-0 sm:px-0">
+          <div className="flex flex-wrap items-center gap-1.5">
             {user?.role === 'STUDENT' && !isAssignedTa && (
               <button onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300 border border-blue-500/30">
                 <ExclamationTriangleIcon className="w-4 h-4" />
@@ -2581,6 +2699,41 @@ const LabroomDetail = () => {
                       ? 'Each student also gets a viva out of 10. Final marks are the evaluation marks multiplied by that viva, rounded up, and the lab total scales from those adjusted marks.'
                       : 'Off by default. Marks count at face value with no viva multiplier.'}
                   </p>
+                </div>
+
+                {/* Same referenced-grading options as the marksheet, available
+                    while the evaluation itself is being created. */}
+                <div className="lm-inset p-3 space-y-3">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={itemRefGradingEnabled}
+                    onClick={() => setItemRefGradingEnabled((v) => !v)}
+                    className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <span className="text-[10px] sm:text-xs font-bold uppercase text-slate-300">
+                      Referenced Grading <span className="normal-case tracking-normal text-slate-500 font-medium">({itemOwnWeightage}% own marks)</span>
+                    </span>
+                    <span className={`lm-chip shrink-0 ${itemRefGradingEnabled ? 'lm-chip-active' : ''}`}>{itemRefGradingEnabled ? 'On' : 'Off'}</span>
+                  </button>
+                  <p className="text-[10px] sm:text-xs text-slate-400 leading-relaxed">
+                    {itemRefGradingEnabled
+                      ? 'Each student also earns a share from other lab activities. Configure them now, then fine-tune on the marksheet before saving.'
+                      : 'Off by default. A student’s own marks count in full.'}
+                  </p>
+                  {itemRefGradingEnabled && (
+                    <RefGradingPanel
+                      rows={itemRefRows}
+                      onUpdateRow={updateItemRefRow}
+                      onAddRow={addItemRefRow}
+                      onRemoveRow={removeItemRefRow}
+                      onCheckRow={checkItemRefRow}
+                      checking={itemRefChecking}
+                      categoryOptions={itemRefCategoryOptions}
+                      ownWeightage={itemOwnWeightage}
+                      accent="blue"
+                    />
+                  )}
                 </div>
 
                 {itemLinkInfo?.linked && itemLinkInfo?.categoryMapping && (

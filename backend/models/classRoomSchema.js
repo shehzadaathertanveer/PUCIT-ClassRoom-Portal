@@ -81,6 +81,9 @@ const attendanceConfigSchema = new mongoose.Schema({
   // category key like 'labTasks', 'quizzes' (matches mark/lab schema keys)
   categoryKey: { type: String, default: '' },
   categoryLabel: { type: String, default: '' },
+  // Fresh manual sheets start with this status. 'A' (default) keeps the old
+  // behaviour; teachers can switch to 'P' to mark only the absentees.
+  defaultStatus: { type: String, enum: ['A', 'P'], default: 'A' },
 }, { _id: false });
 
 const classroomSchema = new mongoose.Schema(

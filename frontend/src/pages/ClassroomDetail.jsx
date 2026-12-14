@@ -40,6 +40,7 @@ import BypassLimitsPanel from '../components/BypassLimitsPanel';
 import LinkingPanel from '../components/LinkingPanel';
 import RoomColorPicker from '../components/RoomColorPicker';
 import GradeBadge from '../components/GradeBadge';
+import RefGradingPanel from '../components/RefGradingPanel';
 import { getGradeAndGpa } from '../utils/gradeScale';
 import { partitionRoster, csvPad, rosterWidths, blankRow } from '../utils/exportCsv';
 import { effectiveMarks } from '../utils/viva';
@@ -54,6 +55,23 @@ import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 
 const MAX_NOTICE_ATTACHMENTS = 10;
+
+// Same catalogue as the marksheet. The create dialog only offers categories
+// that already contain activities, so a reference can never point at nothing.
+const CLASSROOM_REF_CATEGORIES = [
+  { key: 'quizzes', label: 'Quizzes' },
+  { key: 'assignments', label: 'Assignments' },
+  { key: 'presentations', label: 'Presentations' },
+  { key: 'projects', label: 'Projects' },
+  { key: 'homework', label: 'Homework' },
+  { key: 'classActivities', label: 'Class Activities' },
+  { key: 'classParticipation', label: 'Class Participation' },
+  { key: 'vivas', label: 'Vivas' },
+  { key: 'specialMarks', label: 'Special Marks' },
+  { key: 'mids', label: 'Mids' },
+  { key: 'finals', label: 'Finals' },
+  { key: 'finalProject', label: 'Final Project' },
+];
 
 const ClassroomDetail = () => {
   const { classroomId } = useParams();
@@ -173,6 +191,12 @@ const ClassroomDetail = () => {
   // Off by default so a new activity grades exactly as it did before the viva
   // feature existed. The teacher opts in per activity.
   const [itemHasViva, setItemHasViva] = useState(false);
+  // Referenced grading can be preconfigured here; the marksheet keeps all of
+  // its own controls and remains the place where the final config is saved.
+  const [itemRefGradingEnabled, setItemRefGradingEnabled] = useState(false);
+  const [itemRefRows, setItemRefRows] = useState([]);
+  const [itemRefChecking, setItemRefChecking] = useState({});
+  const [itemOwnWeightage, setItemOwnWeightage] = useState(100);
   const [itemStartRoll, setItemStartRoll] = useState('');
   const [itemEndRoll, setItemEndRoll] = useState('');
   const [creatingItem, setCreatingItem] = useState(false);
@@ -297,6 +321,92 @@ const ClassroomDetail = () => {
     if (standardKeys.includes(potentialKey)) return potentialKey;
 
     return 'quizzes';
+  };
+
+  // --- Referenced grading in the create dialog ------------------------------
+  // Same shape as the marksheet uses. The dialog only prepares the config; the
+  // marksheet still owns validation/persistence when marks are actually saved.
+  const newItemRefRow = () => ({
+    category: getCategoryTargetKey(itemCategory),
+    itemTitle: '', weightage: 0, isFuture: false, exists: null,
+  });
+
+  const itemRefCategoryOptions = useMemo(() => CLASSROOM_REF_CATEGORIES.filter((c) => {
+    const v = classroom?.[c.key];
+    if (['mids', 'finals', 'finalProject'].includes(c.key)) return !!(v && (v.title || v.totalMarks));
+    return Array.isArray(v) && v.some((it) => it && it.title);
+  }), [classroom]);
+
+  useEffect(() => {
+    if (!isItemModalOpen) return;
+    setItemRefRows((rows) => {
+      const nextCategory = getCategoryTargetKey(itemCategory);
+      if (!rows.length) return [{ ...newItemRefRow(), category: nextCategory }];
+      // Changing the activity category only retargets rows that have not been
+      // filled in yet; a configured reference is never wiped out by accident.
+      return rows.map((r) => (String(r.itemTitle || '').trim()
+        ? r
+        : { ...r, category: nextCategory, exists: null }));
+    });
+    setItemRefChecking({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isItemModalOpen, itemCategory]);
+
+  useEffect(() => {
+    if (!itemRefGradingEnabled) { setItemOwnWeightage(100); return; }
+    const used = itemRefRows.reduce((sum, r) => sum + (Number(r.weightage) || 0), 0);
+    setItemOwnWeightage(Math.max(0, 100 - used));
+  }, [itemRefGradingEnabled, itemRefRows]);
+
+  const updateItemRefRow = (idx, patch) => setItemRefRows((rows) => rows.map((r, i) => (
+    i !== idx ? r : {
+      ...r, ...patch,
+      ...((patch.itemTitle !== undefined || patch.category !== undefined) ? { exists: null } : {}),
+    }
+  )));
+
+  const checkItemRefRow = async (idx) => {
+    const row = itemRefRows[idx];
+    if (!row || !String(row.itemTitle || '').trim()) return;
+    const key = String(idx);
+    setItemRefChecking((c) => ({ ...c, [key]: true }));
+    try {
+      const res = await API.get(`/classroommarks/check-activity/${classroomId}`, {
+        params: { category: row.category || getCategoryTargetKey(itemCategory), title: String(row.itemTitle).trim() },
+      });
+      const exists = !!res.data?.data?.exists;
+      updateItemRefRow(idx, { exists, isFuture: exists ? false : row.isFuture });
+    } catch {
+      updateItemRefRow(idx, { exists: false });
+    } finally {
+      setItemRefChecking((c) => ({ ...c, [key]: false }));
+    }
+  };
+
+  const addItemRefRow = () => setItemRefRows((rows) => [...rows, newItemRefRow()]);
+  const removeItemRefRow = (idx) => setItemRefRows((rows) => (rows.length > 1 ? rows.filter((_, i) => i !== idx) : rows));
+
+  const itemRefState = () => ({
+    refGradingEnabled: !!itemRefGradingEnabled,
+    gradingRefs: itemRefGradingEnabled ? itemRefRows.map((r) => ({
+      category: r.category || getCategoryTargetKey(itemCategory),
+      categoryLabel: r.category || getCategoryTargetKey(itemCategory),
+      title: String(r.itemTitle || '').trim(),
+      weightage: Number(r.weightage) || 0,
+      isFuture: !!r.isFuture,
+      exists: r.exists === true,
+    })) : [],
+    ownWeightage: itemRefGradingEnabled ? itemOwnWeightage : 100,
+  });
+
+  const validateItemRefs = () => {
+    if (!itemRefGradingEnabled) return null;
+    if (!itemRefRows.length) return 'Add at least one referenced activity.';
+    if (itemRefRows.some((r) => !String(r.itemTitle || '').trim())) return 'Every reference needs an activity title.';
+    const total = itemRefRows.reduce((sum, r) => sum + (Number(r.weightage) || 0), 0);
+    if (total > 100) return 'Reference weightage cannot exceed 100%.';
+    if (itemRefRows.some((r) => r.exists !== true && !r.isFuture)) return 'Check each referenced activity (or mark it as future) before continuing.';
+    return null;
   };
 
   // Resolve this category's link mapping while the create dialog is open. Only a
@@ -762,6 +872,10 @@ const ClassroomDetail = () => {
     setItemTitle('');
     setItemTotalMarks(10);
     setItemHasViva(false);
+    setItemRefGradingEnabled(false);
+    setItemRefRows([]);
+    setItemRefChecking({});
+    setItemOwnWeightage(100);
     setItemStartRoll('');
     setItemEndRoll('');
     setItemMirrorLinked(false);
@@ -770,7 +884,7 @@ const ClassroomDetail = () => {
     // hasViva travels in router state so the sheet renders the viva column on
     // first paint instead of waiting on a refetch.
     navigate(`/classroom/${classroomId}/sheet/${catKey}/${encodeURIComponent(titleUsed)}`, {
-      state: { totalMarks: tMarks, category: itemCategory, hasViva: itemHasViva }
+      state: { totalMarks: tMarks, category: itemCategory, hasViva: itemHasViva, ...itemRefState() }
     });
   };
 
@@ -781,6 +895,13 @@ const ClassroomDetail = () => {
       const trimmedTitle = itemTitle.trim();
       if (!trimmedTitle) {
         showToast('Please enter an evaluation title.', 'error');
+        setCreatingItem(false);
+        return;
+      }
+
+      const refError = validateItemRefs();
+      if (refError) {
+        showToast(refError, 'error');
         setCreatingItem(false);
         return;
       }
@@ -1859,7 +1980,7 @@ const studentBreakdownItems = [
             </span>
           </div>
 
-          <div className="lm-scroll-x -mx-4 px-4 sm:mx-0 sm:px-0 flex items-center gap-1.5 pt-2 sm:pt-0 border-t sm:border-0 border-white/5">
+          <div className="flex flex-wrap items-center gap-1.5 -mx-4 px-4 sm:mx-0 sm:px-0 pt-2 sm:pt-0 border-t sm:border-0 border-white/5">
             {user?.role === 'STUDENT' && !isAssignedTa && (
               <button type="button" onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost shrink-0 border-amber-500/40 text-amber-300 hover:text-amber-200">
                 <ExclamationTriangleIcon className="w-4 h-4" />
@@ -3046,6 +3167,41 @@ const studentBreakdownItems = [
                     ? 'Each student also gets a viva out of 10. Final marks are the activity marks multiplied by that viva, rounded up.'
                     : 'Off by default. Marks count at face value with no viva multiplier.'}
                 </p>
+              </div>
+
+              {/* Referenced grading can be set up here; the marksheet keeps its
+                  own identical controls for later changes. */}
+              <div className="lm-inset p-3 space-y-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={itemRefGradingEnabled}
+                  onClick={() => setItemRefGradingEnabled((v) => !v)}
+                  className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+                >
+                  <span className="text-[10px] sm:text-xs font-bold uppercase text-slate-300">
+                    Referenced Grading <span className="normal-case tracking-normal text-slate-500 font-medium">({itemOwnWeightage}% own marks)</span>
+                  </span>
+                  <span className={`lm-chip shrink-0 ${itemRefGradingEnabled ? 'lm-chip-active' : ''}`}>{itemRefGradingEnabled ? 'On' : 'Off'}</span>
+                </button>
+                <p className="text-[10px] sm:text-xs text-slate-400 leading-relaxed">
+                  {itemRefGradingEnabled
+                    ? 'Each student also earns a share from other activities. Configure them now, then fine-tune on the marksheet before saving.'
+                    : 'Off by default. A student’s own marks count in full.'}
+                </p>
+                {itemRefGradingEnabled && (
+                  <RefGradingPanel
+                    rows={itemRefRows}
+                    onUpdateRow={updateItemRefRow}
+                    onAddRow={addItemRefRow}
+                    onRemoveRow={removeItemRefRow}
+                    onCheckRow={checkItemRefRow}
+                    checking={itemRefChecking}
+                    categoryOptions={itemRefCategoryOptions}
+                    ownWeightage={itemOwnWeightage}
+                    accent="orange"
+                  />
+                )}
               </div>
 
               {itemLinkInfo?.linked && itemLinkInfo?.categoryMapping && (

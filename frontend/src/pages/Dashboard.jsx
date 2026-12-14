@@ -925,7 +925,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
         <div className="flex flex-wrap items-center justify-center gap-2 w-full lg:w-auto">
           <button
             onClick={() => { setProfileData({ name: user?.name || '', password: '', currentPassword: '', personalNotificationEmail: user?.personalNotificationEmail || '' }); setIsProfileModalOpen(true); }}
-            className="lm-btn-ghost flex-grow sm:flex-grow-0"
+            className="lm-btn-ghost w-full sm:w-auto"
           >
             <Cog6ToothIcon className="w-4 h-4" />
             Profile
@@ -935,14 +935,14 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
             <>
               <button
                 onClick={() => { setIsApproveModalOpen(true); fetchAdminData(); }}
-                className="lm-btn-ghost flex-grow sm:flex-grow-0 text-purple-200 hover:text-purple-100"
+                className="lm-btn-ghost w-full sm:w-auto text-purple-200 hover:text-purple-100"
               >
                 <ShieldCheckIcon className="w-4 h-4" />
                 Teachers {pendingTeachers.length > 0 && `(${pendingTeachers.length})`}
               </button>
               <button
                 onClick={() => setIsMaintenanceModalOpen(true)}
-                className={`lm-btn-ghost flex-grow sm:flex-grow-0 ${
+                className={`lm-btn-ghost w-full sm:w-auto ${
                   maintenance?.isUnderMaintenance
                     ? 'border-red-500/40 bg-red-950/60 text-red-300 animate-pulse'
                     : 'border-emerald-500/30 bg-emerald-950/60 text-emerald-300'
@@ -953,7 +953,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               <button
                 onClick={handleToggleFresherMode}
                 disabled={togglingFresherMode || fresherMode === null}
-                className={`lm-btn-ghost flex-grow sm:flex-grow-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                className={`lm-btn-ghost w-full sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed ${
                   fresherMode
                     ? 'border-sky-500/30 bg-sky-950/60 text-sky-300'
                     : 'text-slate-400'
@@ -964,7 +964,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               <button
                 onClick={() => { setIsOtpLookupOpen(true); setOtpLookupResult(null); setOtpLookupError(''); setOtpLookupQuery(''); }}
                 title="Trace where a registration OTP was delivered"
-                className="lm-btn-ghost flex-grow sm:flex-grow-0 text-teal-200 hover:text-teal-100"
+                className="lm-btn-ghost w-full sm:w-auto text-teal-200 hover:text-teal-100"
               >
                 <MagnifyingGlassIcon className="w-4 h-4" />
                 OTP Lookup
@@ -973,7 +973,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                 onClick={handleRepairStudents}
                 disabled={repairingStudents}
                 title={repairMessage || 'Dry-run preview, then confirm to fix student emails/roll numbers'}
-                className="lm-btn-ghost flex-grow sm:flex-grow-0 border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="lm-btn-ghost w-full sm:w-auto border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {repairingStudents ? 'Repairing…' : 'Fix Student Emails'}
               </button>
@@ -983,7 +983,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
           {isTeacherOrAdmin && (
             <button
               onClick={() => setIsModalOpen(true)}
-              className="lm-btn flex-grow sm:flex-grow-0"
+              className="lm-btn w-full sm:w-auto"
             >
               <PlusIcon className="w-4 h-4" />
               Create Course
@@ -992,7 +992,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
 
           <button 
             onClick={logout}
-            className="lm-btn-ghost flex-grow sm:flex-grow-0 border-red-500/30 bg-red-950/50 text-red-200 hover:text-red-100"
+            className="lm-btn-ghost w-full sm:w-auto border-red-500/30 bg-red-950/50 text-red-200 hover:text-red-100"
           >
             Logout
           </button>

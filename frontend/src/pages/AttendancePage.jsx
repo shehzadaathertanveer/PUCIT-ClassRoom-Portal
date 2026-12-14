@@ -125,11 +125,6 @@ const AttendancePage = () => {
     return configured.map((a) => ({ key: targetKeyOf(a.category), label: a.category }));
   }, [room, roomType, targetKeyOf]);
 
-  const roster = useMemo(
-    () => (room?.students || []).filter((s) => s && (s._id || s.name)),
-    [room],
-  );
-
   return (
     <div className="lm-canvas relative min-h-dvh flex flex-col px-4 sm:px-6 lg:px-8 py-4 sm:py-6 overflow-x-clip text-slate-100 selection:bg-orange-300 selection:text-slate-950">
       <div className="lm-ambient" />
@@ -181,10 +176,8 @@ const AttendancePage = () => {
               roomId={roomId}
               roomName={roomName}
               sectionPrefix={room?.sectionPrefix}
-              students={roster}
               isStaff={isStaff}
               isTeacherOrAdmin={isTeacherOrAdmin}
-              currentUserId={user?._id}
               categoryOptions={categoryOptions}
               showToast={showToast}
               onClose={() => {}}

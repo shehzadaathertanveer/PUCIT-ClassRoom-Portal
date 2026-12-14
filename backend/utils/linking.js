@@ -190,12 +190,6 @@ function sessionalCategoryKeys(type, room) {
   return keys;
 }
 
-/** Lab schema keys already configured as sessional activities on the lab. */
-function labSessionalKeys(labroom) {
-  const list = Array.isArray(labroom?.sessionalActivities) ? labroom.sessionalActivities : [];
-  return new Set(list.map((a) => categoryKeyFromLabel('LABROOM', a?.category)).filter(Boolean));
-}
-
 /**
  * Make sure the labroom has a sessional slot for every classroom sessional
  * activity, so a mirrored activity is actually rendered by the lab page.
@@ -303,6 +297,11 @@ function pairForItem(room, categoryKey, title) {
   return pairs.find((p) => normKey(p.selfKey) === cat && norm(p.selfTitle) === t) || null;
 }
 
+/** Enrolled student IDs of a room (works for hydrated and lean documents). */
+function rosterIds(room) {
+  return new Set((room?.students || []).map((s) => String(s?._id || s)).filter(Boolean));
+}
+
 /** Resolve the item pair for a source item, whichever room it is on. */
 async function resolvePairTarget(roomType, room, categoryKey, title) {
   const peerInfo = await getLinkedPeer(roomType, room);
@@ -313,6 +312,22 @@ async function resolvePairTarget(roomType, room, categoryKey, title) {
   const peerTitle = pair.peerTitle;
   if (!peerCategory || !peerTitle) return null;
   return { ...peerInfo, peerCategory, peerTitle, pair };
+}
+
+/**
+ * Only students enrolled in BOTH rooms may receive a mirrored result. A student
+ * who exists only in the peer room stays ungraded; a student who exists only in
+ * the source room is discarded instead of becoming a ghost document.
+ */
+function eligibleLinkedCandidates(room, peer, marksData) {
+  const sourceRoster = rosterIds(room);
+  const peerRoster = rosterIds(peer);
+  const submitted = (Array.isArray(marksData) ? marksData : []).filter((m) => m && m.studentId);
+  const valid = submitted.filter((m) => {
+    const sid = String(m.studentId);
+    return (!sourceRoster.size || sourceRoster.has(sid)) && (!peerRoster.size || peerRoster.has(sid));
+  });
+  return { valid, skippedNonMembers: submitted.length - valid.length };
 }
 
 /** Write the same marks into the linked room. Returns a small summary or null. */
@@ -326,8 +341,12 @@ async function syncMarksToLinked({ roomType, room, categoryKey, title, marksData
   const markModel = require(peerCtx.markModelName === 'Mark' ? '../models/markSchema' : '../models/labMarkSchema');
   const roomField = peerType === 'CLASSROOM' ? 'classroom' : 'labroom';
 
-  const valid = (Array.isArray(marksData) ? marksData : []).filter((m) => m && m.studentId);
-  if (!valid.length) return null;
+  const { valid, skippedNonMembers } = eligibleLinkedCandidates(room, peer, marksData);
+  if (!valid.length) {
+    return skippedNonMembers
+      ? { peerType, peerRoomId: String(peer._id), peerName: roomMeta(peerType, peer).name, peerTitle, peerCategory, count: 0, skippedNonMembers, skipped: true }
+      : null;
+  }
 
   const totalMarks = Number(explicitTotal) || Number(target?.pair?.totalMarks) || 0;
   const docs = new Map();
@@ -409,6 +428,7 @@ async function syncMarksToLinked({ roomType, room, categoryKey, title, marksData
     peerTitle,
     peerCategory,
     count: valid.length,
+    skippedNonMembers,
   };
 }
 
@@ -656,6 +676,7 @@ module.exports = {
   suggestCategoryMap,
   getLinkedPeer,
   resolvePairTarget,
+  eligibleLinkedCandidates,
   syncMarksToLinked,
   clearSyncedFromLinked,
   renamePairTitle,

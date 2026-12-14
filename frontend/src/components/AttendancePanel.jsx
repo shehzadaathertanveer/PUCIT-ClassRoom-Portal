@@ -37,10 +37,8 @@ export default function AttendancePanel({
   roomId,
   roomName,
   sectionPrefix,
-  students = [],
   isStaff,
   isTeacherOrAdmin,
-  currentUserId,
   categoryOptions = [], // [{key,label}]
   showToast,
   onClose,
@@ -57,9 +55,17 @@ export default function AttendancePanel({
   const [full, setFull] = useState(null);
   const [my, setMy] = useState(null);
   const [editEnabled, setEditEnabled] = useState(false);
-  const [confirmAbsentees, setConfirmAbsentees] = useState(null); // array of records
+  // IDs of the students who were A when Save was pressed. The popup shows only
+  // these rows; their live status comes from `sheet`, so an A/P fix in the
+  // popup is also what gets sent to the server.
+  const [confirmAbsentees, setConfirmAbsentees] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [config, setConfig] = useState({ autoEnabled: false, dayOfWeek: 1, categoryKey: '', categoryLabel: '' });
+  const [config, setConfig] = useState({ autoEnabled: false, dayOfWeek: 1, categoryKey: '', categoryLabel: '', defaultStatus: 'A' });
+  // Baseline of the loaded sheet, used to warn before losing unsaved edits.
+  const [sheetBaseline, setSheetBaseline] = useState(null);
+  const [dateChange, setDateChange] = useState(null); // { next }
+  const [dateMove, setDateMove] = useState(null); // { from, to }
+  const [movingDate, setMovingDate] = useState(false);
   const [configSaving, setConfigSaving] = useState(false);
   // The menu renders before the config request lands, so without this flag the
   // Auto Attendance chip reads "Off" for a moment even when it is on.
@@ -74,7 +80,7 @@ export default function AttendancePanel({
     if (!isStaff) { setConfigLoaded(true); return; }
     try {
       const res = await API.get(`${base}/config`);
-      setConfig(res.data?.data?.config || config);
+      setConfig((c) => ({ ...c, ...(res.data?.data?.config || {}) }));
     } catch { /* ignore */ }
     finally { setConfigLoaded(true); }
   };
@@ -96,6 +102,7 @@ export default function AttendancePanel({
       const res = await API.get(`${base}/sheet`, { params: { date: d } });
       const data = res.data?.data;
       setSheet(data);
+      setSheetBaseline((data?.records || []).map((r) => ({ id: String(r.student?._id || r.student), status: r.status })));
       setDate(d);
       setEditEnabled(forEdit && !!data?.canEdit && !data?.exists ? true : false);
       // if opening for mark and it's a new sheet, enable editing by default for staff
@@ -118,6 +125,33 @@ export default function AttendancePanel({
     finally { setLoading(false); }
   };
 
+  // The configured default only applies where no saved status exists. It never
+  // rewrites an existing A/P record.
+  const sheetDefault = sheet?.defaultStatus || config.defaultStatus || 'A';
+  const fullDefault = full?.defaultStatus || config.defaultStatus || 'A';
+
+  const sheetDirty = useMemo(() => {
+    if (!editEnabled || !sheet || !sheetBaseline) return false;
+    const before = new Map(sheetBaseline.map((r) => [r.id, r.status]));
+    return sheet.records.some((r) => (before.get(String(r.student?._id || r.student)) || sheetDefault) !== r.status);
+  }, [editEnabled, sheet, sheetBaseline, sheetDefault]);
+
+  // Date is part of the sheet now: changing it re-opens that day, but never
+  // silently throws away unsaved toggles.
+  const requestDateChange = (next) => {
+    if (!next || next === sheet?.date) return;
+    if (sheetDirty) { setDateChange({ next }); return; }
+    loadSheet(next, false);
+  };
+
+  const confirmDateChange = () => {
+    if (!dateChange) return;
+    const next = dateChange.next;
+    setDateChange(null);
+    setConfirmAbsentees(null);
+    loadSheet(next, false);
+  };
+
   // --- Full sheet editing (teacher/admin) ---
   const startFullEdit = () => {
     if (!full) return;
@@ -125,7 +159,7 @@ export default function AttendancePanel({
     full.dates.forEach((d) => { draft[d] = {}; });
     full.rows.forEach((r) => {
       const sid = String(r.student?._id || r.student);
-      full.dates.forEach((d) => { draft[d][sid] = r.statuses[d] || 'A'; });
+      full.dates.forEach((d) => { draft[d][sid] = r.statuses[d] || fullDefault; });
     });
     setFullDraft(draft);
     setFullEditEnabled(true);
@@ -148,9 +182,9 @@ export default function AttendancePanel({
     if (!fullEditEnabled || !fullDraft || !full) return [];
     return full.dates.filter((d) => full.rows.some((r) => {
       const sid = String(r.student?._id || r.student);
-      return (r.statuses[d] || 'A') !== (fullDraft[d]?.[sid] || 'A');
+      return (r.statuses[d] || fullDefault) !== (fullDraft[d]?.[sid] || fullDefault);
     }));
-  }, [fullEditEnabled, fullDraft, full]);
+  }, [fullEditEnabled, fullDraft, full, fullDefault]);
 
   const saveFull = async () => {
     if (!full || fullChangedDates.length === 0) return;
@@ -190,26 +224,38 @@ export default function AttendancePanel({
     await loadSheet(date, true);
   };
 
-  const toggleStatus = (studentId) => {
+  const setRecordStatus = (studentId, status) => {
     if (!editEnabled) return;
+    const next = status === 'P' ? 'P' : 'A';
     setSheet((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
         records: prev.records.map((r) => {
           const id = String(r.student?._id || r.student);
-          if (id !== String(studentId)) return r;
-          return { ...r, status: r.status === 'P' ? 'A' : 'P' };
+          return id === String(studentId) ? { ...r, status: next } : r;
         }),
       };
     });
   };
 
-  const absentees = useMemo(() => (sheet?.records || []).filter((r) => r.status !== 'P'), [sheet]);
+  const toggleStatus = (studentId) => {
+    const current = sheet?.records?.find((r) => String(r.student?._id || r.student) === String(studentId));
+    setRecordStatus(studentId, current?.status === 'P' ? 'A' : 'P');
+  };
+
+  // One source of truth for both the sheet and the confirm popup: only the
+  // students who were absent when Save was pressed are listed there, and their
+  // current A/P comes straight from `sheet` after any in-popup fix.
+  const confirmedRows = useMemo(() => {
+    if (!confirmAbsentees || !sheet) return [];
+    const ids = new Set(confirmAbsentees.map(String));
+    return sheet.records.filter((r) => ids.has(String(r.student?._id || r.student)));
+  }, [confirmAbsentees, sheet]);
 
   const handleSaveClick = () => {
     if (!sheet) return;
-    setConfirmAbsentees(absentees);
+    setConfirmAbsentees(sheet.records.filter((r) => r.status !== 'P').map((r) => String(r.student?._id || r.student)));
   };
 
   const confirmSave = async () => {
@@ -229,18 +275,48 @@ export default function AttendancePanel({
     finally { setSaving(false); }
   };
 
-  const saveConfig = async () => {
+  const persistConfig = async (next, silent = false) => {
     setConfigSaving(true);
+    const payload = { ...next };
+    const opt = categoryOptions.find((c) => c.key === next.categoryKey);
+    payload.categoryLabel = opt ? opt.label : (next.categoryLabel || '');
     try {
-      const payload = { ...config };
-      // keep label in sync
-      const opt = categoryOptions.find((c) => c.key === config.categoryKey);
-      payload.categoryLabel = opt ? opt.label : (config.categoryLabel || '');
       const res = await API.put(`${base}/config`, payload);
-      setConfig(res.data?.data?.config || payload);
-      showToast(res.data?.message || 'Settings saved');
-    } catch (e) { showToast(e.response?.data?.message || 'Failed to save settings', 'error'); }
-    finally { setConfigSaving(false); }
+      setConfig((c) => ({ ...c, ...(res.data?.data?.config || payload) }));
+      if (!silent) showToast(res.data?.message || 'Settings saved');
+      return true;
+    } catch (e) {
+      showToast(e.response?.data?.message || 'Failed to save settings', 'error');
+      return false;
+    } finally { setConfigSaving(false); }
+  };
+
+  const saveConfig = () => persistConfig(config);
+
+  // A single click changes the default for new sheets and persists it. The
+  // optimistic value is rolled back if the server rejects the change.
+  const changeDefaultStatus = async (next) => {
+    if (next === config.defaultStatus) return;
+    const previous = config;
+    setConfig((c) => ({ ...c, defaultStatus: next }));
+    if (!isTeacherOrAdmin) return;
+    const ok = await persistConfig({ ...previous, defaultStatus: next }, true);
+    if (ok) showToast(`New sheets now default to ${next === 'P' ? 'Present' : 'Absent'}`);
+    else setConfig(previous);
+  };
+
+  const submitDateMove = async () => {
+    if (!dateMove) return;
+    if (!dateMove.to) { showToast('Choose the corrected date first', 'error'); return; }
+    if (dateMove.to === dateMove.from) { setDateMove(null); return; }
+    setMovingDate(true);
+    try {
+      const res = await API.post(`${base}/move-date`, { from: dateMove.from, to: dateMove.to });
+      showToast(res.data?.message || 'Attendance date updated');
+      setDateMove(null);
+      await loadFull();
+    } catch (e) { showToast(e.response?.data?.message || 'Failed to change attendance date', 'error'); }
+    finally { setMovingDate(false); }
   };
 
   const exportDay = () => {
@@ -268,7 +344,7 @@ export default function AttendancePanel({
         const sid = String(r.student?._id || r.student);
         // While editing, export the draft so unsaved toggles are included.
         const statuses = full.dates.map((d) => (
-          fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || 'A') : (r.statuses[d] || 'A')
+          fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || fullDefault) : (r.statuses[d] || fullDefault)
         ));
         const present = statuses.filter((s) => s === 'P').length;
         const pct = full.dates.length ? ((present / full.dates.length) * 100).toFixed(2) : '0.00';
@@ -379,6 +455,33 @@ export default function AttendancePanel({
                   activity, attendance is written for that weekday's week. <span className="text-slate-300">No marks uploaded that week = the week is skipped</span> (no class held), so nothing is invented.
                 </p>
 
+                <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-300">Default for new sheets</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">Legacy dates and saved A/P marks are never changed.</p>
+                  </div>
+                  <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-slate-950/50 p-1" role="group" aria-label="Default attendance status">
+                    {[['A', 'Absent'], ['P', 'Present']].map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => changeDefaultStatus(value)}
+                        aria-pressed={config.defaultStatus === value}
+                        title={`Make ${label} the default for new attendance sheets`}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                          config.defaultStatus === value
+                            ? value === 'P'
+                              ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                              : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                            : 'text-slate-400 hover:text-slate-100 hover:bg-white/5 border border-transparent'
+                        }`}
+                      >
+                        {value} · {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   role="switch"
@@ -433,7 +536,35 @@ export default function AttendancePanel({
                 </label>
                 <button type="button" onClick={startMark} className="lm-btn px-4 py-2 text-sm">Open Sheet</button>
               </div>
-              <p className="text-xs text-slate-400">Default is Absent (A). Tap a cell to toggle Present (P). You'll confirm absentees before saving.</p>
+              <div className="lm-inset rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-300">Default status on new sheets</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">Saved sheets keep their existing marks.</p>
+                </div>
+                {isTeacherOrAdmin ? (
+                  <div className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-slate-950/50 p-1" role="group" aria-label="Default attendance status">
+                    {[['A', 'Absent'], ['P', 'Present']].map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => changeDefaultStatus(value)}
+                        aria-pressed={config.defaultStatus === value}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                          config.defaultStatus === value
+                            ? value === 'P' ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
+                              : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                            : 'text-slate-400 hover:text-slate-100 hover:bg-white/5 border border-transparent'
+                        }`}
+                      >
+                        {value} · {label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="lm-badge border-white/10 text-slate-300"><LockClosedIcon className="w-3.5 h-3.5" />{config.defaultStatus === 'P' ? 'Present' : 'Absent'} by default</span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400">New dates start as <span className="font-bold text-slate-200">{config.defaultStatus === 'P' ? 'Present (P)' : 'Absent (A)'}</span>. Tap a cell to toggle. You'll confirm absentees before saving.</p>
             </div>
           )}
 
@@ -464,7 +595,21 @@ export default function AttendancePanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={()=>setMode(isStaff ? 'dates' : 'menu')} className="text-xs text-cyan-300 hover:underline">&larr; Back</button>
-                  <span className="text-sm font-bold text-slate-100 font-mono">{sheet.date}</span>
+                  {isStaff ? (
+                    <label className="flex items-center gap-2" title={editEnabled ? 'Change the date of this sheet' : 'Enable Edit to change the date'}>
+                      <CalendarDaysIcon className="w-4 h-4 text-cyan-300 shrink-0" />
+                      <input
+                        type="date"
+                        aria-label="Attendance date"
+                        className="lm-input !w-auto font-mono text-sm font-bold"
+                        value={sheet.date}
+                        disabled={!editEnabled}
+                        onChange={(e) => requestDateChange(e.target.value)}
+                      />
+                    </label>
+                  ) : (
+                    <span className="text-sm font-bold text-slate-100 font-mono">{sheet.date}</span>
+                  )}
                   <span className="lm-badge border-white/10 text-slate-300">{sheet.source}</span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -478,7 +623,10 @@ export default function AttendancePanel({
                     <button type="button" onClick={()=>setEditEnabled(true)} className="lm-btn-ghost px-3 py-1.5 text-xs border-amber-400/30 text-amber-200"><PencilSquareIcon className="w-4 h-4" />Enable Edit</button>
                   )}
                   {editEnabled && (
-                    <button type="button" onClick={handleSaveClick} className="lm-btn px-3 py-1.5 text-xs">Save Attendance</button>
+                    <>
+                      {sheetDirty && <span className="lm-badge border-amber-400/40 bg-amber-500/10 text-amber-200">Unsaved changes</span>}
+                      <button type="button" onClick={handleSaveClick} className="lm-btn px-3 py-1.5 text-xs">Save Attendance</button>
+                    </>
                   )}
                 </div>
               </div>
@@ -546,6 +694,7 @@ export default function AttendancePanel({
                   ) : (
                     <span className="lm-badge border-white/10 text-slate-400"><LockClosedIcon className="w-3.5 h-3.5" />Read-only</span>
                   )}
+                  <span className="lm-badge border-white/10 text-slate-400">Default: {fullDefault === 'P' ? 'P' : 'A'}</span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   {full.canEditAuto && !fullEditEnabled && (
@@ -574,7 +723,23 @@ export default function AttendancePanel({
                         <th>Roll No</th>
                         <th>Student Name</th>
                         {full.dates.map((d) => (
-                          <th key={d} className="text-center font-mono normal-case tracking-normal">{d.slice(5)}</th>
+                          <th key={d} className="text-center font-mono normal-case tracking-normal">
+                            <span className="inline-flex items-center gap-1">
+                              {d.slice(5)}
+                              {fullEditEnabled && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDateMove({ from: d, to: d })}
+                                  disabled={fullChangedDates.length > 0 || movingDate}
+                                  title={fullChangedDates.length > 0 ? 'Save or cancel cell edits before changing a date' : 'Correct this attendance date'}
+                                  aria-label={`Change attendance date ${d}`}
+                                  className="inline-flex h-5 w-5 items-center justify-center rounded-md text-amber-300 hover:bg-amber-300/10 disabled:opacity-30 disabled:cursor-not-allowed"
+                                >
+                                  <PencilSquareIcon className="w-3 h-3" />
+                                </button>
+                              )}
+                            </span>
+                          </th>
                         ))}
                         <th className="text-center">%</th>
                       </tr>
@@ -586,7 +751,7 @@ export default function AttendancePanel({
                         // teacher sees the impact before saving.
                         let presentCount = 0;
                         full.dates.forEach((d) => {
-                          const st = fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || 'A') : (r.statuses[d] || 'A');
+                          const st = fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || fullDefault) : (r.statuses[d] || fullDefault);
                           if (st === 'P') presentCount++;
                         });
                         const livePct = full.dates.length ? Number(((presentCount / full.dates.length) * 100).toFixed(2)) : 0;
@@ -595,8 +760,8 @@ export default function AttendancePanel({
                             <td className="font-mono text-orange-300 font-bold whitespace-nowrap">{r.student?.rollNo || r.student?.registrationNo || '-'}</td>
                             <td className="text-slate-100 font-medium whitespace-nowrap">{r.student?.name || '-'}</td>
                             {full.dates.map((d) => {
-                              const orig = r.statuses[d] || 'A';
-                              const st = fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || 'A') : orig;
+                              const orig = r.statuses[d] || fullDefault;
+                              const st = fullEditEnabled && fullDraft ? (fullDraft[d]?.[sid] || fullDefault) : orig;
                               const p = st === 'P';
                               const changed = fullEditEnabled && fullDraft && orig !== st;
                               return (
@@ -666,28 +831,102 @@ export default function AttendancePanel({
         </div>
       </div>
 
-      {/* Confirm absentees modal */}
+      {/* Confirm absentees: only the students who were A when Save was pressed,
+          each with an A/P switch so a mistake can be fixed without going back. */}
       {confirmAbsentees && createPortal(
-        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/60">
-          <div className="w-full max-w-lg rounded-2xl border border-white/10 bg-slate-900 p-5 space-y-4 shadow-2xl">
-            <h4 className="text-base font-extrabold text-slate-100">Confirm Absentees</h4>
-            <p className="text-xs text-slate-400">These students will be marked <span className="text-rose-300 font-bold">Absent (A)</span>. Confirm before saving.</p>
-            {confirmAbsentees.length === 0 ? (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+          <div className="w-full max-w-lg max-h-[88vh] overflow-auto rounded-2xl border border-white/10 bg-slate-900 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h4 className="text-base font-extrabold text-slate-100">Confirm Absentees</h4>
+                <p className="text-xs text-slate-400 mt-1">
+                  Only absent students are listed. Fix a mistake here with the <span className="text-emerald-300 font-bold">P</span> button — no need to go back.
+                </p>
+              </div>
+              <button type="button" onClick={()=>setConfirmAbsentees(null)} aria-label="Close" title="Close" className="shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/5"><XMarkIcon className="w-5 h-5" /></button>
+            </div>
+            {confirmedRows.length === 0 ? (
               <p className="text-sm text-emerald-300 font-semibold">No absentees. Everyone is present.</p>
             ) : (
               <div className="max-h-56 overflow-auto space-y-1.5 pr-1">
-                {confirmAbsentees.map((r) => (
-                  <div key={String(r.student?._id || r.student)} className="flex items-center justify-between gap-2 text-sm lm-inset px-3 py-2 rounded-lg">
-                    <span className="font-mono text-slate-300">{r.student?.rollNo || r.student?.registrationNo || '-'}</span>
-                    <span className="text-slate-200 truncate">{r.student?.name || '-'}</span>
-                    <span className="text-rose-300 font-bold">A</span>
-                  </div>
-                ))}
+                {confirmedRows.map((r) => {
+                  const sid = String(r.student?._id || r.student);
+                  const present = r.status === 'P';
+                  return (
+                    <div key={sid} className="flex items-center justify-between gap-2 text-sm lm-inset px-3 py-2 rounded-lg">
+                      <div className="min-w-0 flex-1">
+                        <span className="font-mono text-slate-300 text-xs">{r.student?.rollNo || r.student?.registrationNo || '-'}</span>
+                        <span className="text-slate-200 truncate block">{r.student?.name || '-'}</span>
+                      </div>
+                      <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-950/50 p-0.5 shrink-0" role="group" aria-label={`Attendance for ${r.student?.name || sid}`}>
+                        {['A', 'P'].map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            onClick={() => setRecordStatus(sid, value)}
+                            aria-pressed={present ? value === 'P' : value === 'A'}
+                            className={`w-9 h-8 rounded-md text-xs font-extrabold transition-colors ${
+                              (value === 'P') === present
+                                ? value === 'P' ? 'bg-emerald-500/20 text-emerald-200' : 'bg-rose-500/20 text-rose-200'
+                                : 'text-slate-500 hover:text-slate-200 hover:bg-white/5'
+                            }`}
+                          >
+                            {value}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button type="button" onClick={()=>setConfirmAbsentees(null)} className="lm-btn-ghost px-4 py-2 text-sm">Go Back</button>
-              <button type="button" onClick={confirmSave} disabled={saving} className="lm-btn px-4 py-2 text-sm">{saving ? 'Saving...' : 'Confirm & Save'}</button>
+            <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+              <span className="text-[11px] text-slate-400">
+                Still absent: <span className="text-rose-300 font-bold">{confirmedRows.filter((r) => r.status !== 'P').length}</span>
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={()=>setConfirmAbsentees(null)} className="lm-btn-ghost px-4 py-2 text-sm">Go Back</button>
+                <button type="button" onClick={confirmSave} disabled={saving} className="lm-btn px-4 py-2 text-sm">{saving ? 'Saving...' : 'Confirm & Save'}</button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {/* Unsaved-edit guard when the sheet date is changed inline. */}
+      {dateChange && createPortal(
+        <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-5 space-y-4 shadow-2xl">
+            <h4 className="text-base font-extrabold text-slate-100">Discard unsaved changes?</h4>
+            <p className="text-xs text-slate-400 leading-relaxed">You have unsaved A/P changes on <span className="font-mono text-slate-200">{sheet?.date}</span>. Opening <span className="font-mono text-slate-200">{dateChange.next}</span> will discard them.</p>
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <button type="button" onClick={()=>setDateChange(null)} className="lm-btn-ghost px-4 py-2 text-sm">Keep Editing</button>
+              <button type="button" onClick={confirmDateChange} className="lm-btn px-4 py-2 text-sm">Discard &amp; Open Date</button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {/* Correct a date on the full sheet (teacher/admin, in edit mode). */}
+      {dateMove && createPortal(
+        <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h4 className="text-base font-extrabold text-slate-100">Correct attendance date</h4>
+                <p className="text-xs text-slate-400 mt-1">The saved sheet moves from <span className="font-mono text-slate-200">{dateMove.from}</span> to the new date. Existing attendance on the new date is never overwritten.</p>
+              </div>
+              <button type="button" onClick={()=>setDateMove(null)} aria-label="Close" title="Close" className="shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/5"><XMarkIcon className="w-5 h-5" /></button>
+            </div>
+            <label className="block text-xs text-slate-300 space-y-1">
+              <span className="lm-eyebrow">New date</span>
+              <input type="date" className="lm-input w-full" value={dateMove.to} onChange={(e)=>setDateMove((m)=>({...m, to:e.target.value}))} />
+            </label>
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <button type="button" onClick={()=>setDateMove(null)} className="lm-btn-ghost px-4 py-2 text-sm">Cancel</button>
+              <button type="button" onClick={submitDateMove} disabled={movingDate || !dateMove.to || dateMove.to === dateMove.from} className="lm-btn px-4 py-2 text-sm disabled:opacity-50">{movingDate ? 'Saving...' : 'Move Sheet'}</button>
             </div>
           </div>
         </div>,
