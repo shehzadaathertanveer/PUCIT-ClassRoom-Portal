@@ -12,6 +12,7 @@ const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const ClassroomDetail = lazy(() => import("./pages/ClassroomDetail"));
 const MarksSheet = lazy(() => import("./pages/MarksSheet"));
+const CompleteMarksSheet = lazy(() => import("./pages/CompleteMarksSheet"));
 const LabroomDetail = lazy(() => import("./pages/LabroomDetail"));
 const LabMarksSheet = lazy(() => import("./pages/LabMarksSheet"));
 const AttendancePage = lazy(() => import("./pages/AttendancePage"));
@@ -107,6 +108,14 @@ function App() {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="/classroom/:classroomId/complete/:category"
+          element={
+            <ProtectedRoute>
+              <CompleteMarksSheet />
+            </ProtectedRoute>
+          }
+        />
 
         <Route
           path="/classroom/:classroomId/attendance"
@@ -163,6 +172,22 @@ function App() {
           element={
             <ProtectedRoute>
               <LabMarksSheet />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/labroom/:labroomId/complete/:category"
+          element={
+            <ProtectedRoute>
+              <CompleteMarksSheet />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/labrooms/:labroomId/complete/:category"
+          element={
+            <ProtectedRoute>
+              <CompleteMarksSheet />
             </ProtectedRoute>
           }
         />

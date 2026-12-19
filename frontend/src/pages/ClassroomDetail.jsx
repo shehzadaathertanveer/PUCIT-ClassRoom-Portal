@@ -42,6 +42,7 @@ import RoomColorPicker from '../components/RoomColorPicker';
 import GradeBadge from '../components/GradeBadge';
 import RefGradingPanel from '../components/RefGradingPanel';
 import { getGradeAndGpa } from '../utils/gradeScale';
+import { withActorRole } from '../utils/actorRole';
 import { partitionRoster, csvPad, rosterWidths, blankRow } from '../utils/exportCsv';
 import { effectiveMarks } from '../utils/viva';
 import {
@@ -1687,7 +1688,7 @@ const ClassroomDetail = () => {
       const name = entry?.lastUpdatedByName || entry?.createdByName;
       if (name && !names.includes(name)) names.push(name);
     });
-    return names.join(', ');
+    return withActorRole(names.join(', '), classroom?.tas);
   };
 
   // Percentage for ONE category only, out of 100 - this is what a leaderboard
@@ -2697,7 +2698,20 @@ const studentBreakdownItems = [
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4 min-w-0">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
                 <h3 className="text-sm font-extrabold text-slate-100 uppercase tracking-wider break-words min-w-0">{cat} Activity Portal</h3>
-                <span className="text-xs font-mono text-slate-400 shrink-0">Allocated Weight: <strong className="text-orange-200">{Number(act.allocatedMarks) || 0}</strong> of {sessionalWeightTotal} sessional marks</span>
+                <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                  {isStaffOrAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/classroom/${classroomId}/complete/${targetKey}`, {
+                        state: { categoryLabel: cat, allocatedMarks: Number(act.allocatedMarks) || 0 }
+                      })}
+                      className="lm-btn-ghost !px-3 !py-2 text-[11px]"
+                    >
+                      Complete Marksheet
+                    </button>
+                  )}
+                  <span className="text-xs font-mono text-slate-400 shrink-0">Allocated Weight: <strong className="text-orange-200">{Number(act.allocatedMarks) || 0}</strong> of {sessionalWeightTotal} sessional marks</span>
+                </div>
               </div>
               {itemsList.length === 0 ? (
                 <div className="lm-inset p-6 text-center">
@@ -2733,7 +2747,7 @@ const studentBreakdownItems = [
                       : [];
                     // Students only need to know which staff member marked this
                     // result; showing both creator and last editor was confusing.
-                    const gradedBy = studentItemScore?.lastUpdatedByName || studentItemScore?.createdByName;
+                    const gradedBy = withActorRole(studentItemScore?.lastUpdatedByName || studentItemScore?.createdByName, classroom?.tas);
                     const studentPercentage = total > 0 ? ((obtained / total) * 100).toFixed(2) : '0.00';
 
                     return (

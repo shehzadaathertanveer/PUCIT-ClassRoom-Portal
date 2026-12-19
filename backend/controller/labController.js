@@ -6,6 +6,7 @@ const AppError = require('../utils/appError');
 const { publicIdsFromAttachment, publicIdsFromNotice, publicIdsFromMarkDoc, publicIdsFromMarkRows, safeDestroyPublicIds } = require('../utils/cloudinaryCleanup');
 const sendStyledEmail = require('../utils/emailService');
 const { normaliseRoomColor } = require('../utils/roomColors');
+const { formatActor } = require('../utils/actorRole');
 const { recalculateLabGrades, activitiesChanged } = require('../utils/recalculateGrades');
 const { planActivityMigrations } = require('../utils/activityRemap');
 const { normaliseNoticeAttachment, normaliseNoticeAttachments } = require('../utils/noticeAttachment');
@@ -238,7 +239,7 @@ exports.createLabroom = catchAsync(async (req, res, next) => {
           details: [
             { label: 'Credit Hours', value: credits },
             { label: 'Instructor', value: newLabroom.teacher?.name || finalPlaceholder },
-            { label: 'Assigned By', value: `${req.user.name} (${req.user.role})` }
+            { label: 'Assigned By', value: formatActor(req.user) }
           ]
         });
       }
@@ -362,7 +363,7 @@ exports.setLabroomRoster = catchAsync(async (req, res, next) => {
           details: [
             { label: 'Credit Hours', value: labroom.creditHours },
             { label: 'Instructor', value: labroom.teacher?.name || labroom.placeholderTeacherName },
-            { label: 'Enrolled By', value: `${req.user.name} (${req.user.role})` }
+            { label: 'Enrolled By', value: formatActor(req.user) }
           ]
         });
       }
@@ -458,7 +459,7 @@ exports.assignTeacherToLabroom = catchAsync(async (req, res, next) => {
       bodyText: `You have been assigned as the primary instructor for lab <strong>${labroom.labName} (${labroom.sectionPrefix})</strong>.`,
       details: [
         { label: 'Credit Hours', value: labroom.creditHours },
-        { label: 'Assigned By', value: `${req.user.name} (${req.user.role})` }
+        { label: 'Assigned By', value: formatActor(req.user) }
       ]
     });
   }
@@ -560,12 +561,12 @@ exports.removeStudentFromLabroom = catchAsync(async (req, res, next) => {
           to: studentEmail,
           subject: `Lab Enrollment Update: Removed from ${labroom.labName}`,
           title: `Lab Dropout / Removal Notice`,
-          bodyText: `Hello <strong>${targetStudent.name}</strong>,<br><br>We are writing to inform you that you have been removed / dropped from the lab room <strong>${labroom.labName} (${labroom.sectionPrefix})</strong> by <strong>${req.user.name}</strong> (${req.user.role}).`,
+          bodyText: `Hello <strong>${targetStudent.name}</strong>,<br><br>We are writing to inform you that you have been removed / dropped from the lab room <strong>${labroom.labName} (${labroom.sectionPrefix})</strong> by <strong>${formatActor(req.user)}</strong>.`,
           details: [
             { label: 'Lab Name', value: labroom.labName },
             { label: 'Section Prefix', value: labroom.sectionPrefix },
             { label: 'Instructor', value: labroom.teacher?.name || labroom.placeholderTeacherName },
-            { label: 'Action By', value: `${req.user.name} (${req.user.role})` }
+            { label: 'Action By', value: formatActor(req.user) }
           ],
         });
       } catch (mailErr) {
@@ -628,7 +629,7 @@ exports.updateLabroomTAs = catchAsync(async (req, res, next) => {
             details: [
               { label: 'Credit Hours', value: labroom.creditHours },
               { label: 'Instructor', value: labroom.teacher?.name || labroom.placeholderTeacherName },
-              { label: 'Assigned By', value: `${req.user.name} (${req.user.role})` }
+              { label: 'Assigned By', value: formatActor(req.user) }
             ]
           });
         }
@@ -1705,7 +1706,7 @@ exports.postLabNotice = catchAsync(async (req, res, next) => {
           details: [
             { label: 'Lab Course', value: labroom.labName },
             { label: 'Notice Title', value: newNotice.title },
-            { label: 'Posted By', value: `${req.user.name} (${req.user.role})` }
+            { label: 'Posted By', value: formatActor(req.user) }
           ],
           kind: 'notice',
           actionUrl: noticeLink,
@@ -1944,6 +1945,7 @@ exports.getBulkLabMarkSheet = catchAsync(async (req, res, next) => {
 
 const labroom = await Labroom.findById(labroomId)
     .populate('students', 'name rollNo email personalNotificationEmail')
+    .populate('tas', 'name')
     .lean();
 
   if (!labroom) {
@@ -2000,7 +2002,8 @@ const labroom = await Labroom.findById(labroomId)
         labBehavior: labroom.labBehavior || [],
         labWorksheets: labroom.labWorksheets || [],
         troubleshooting: labroom.troubleshooting || [],
-        sessionalActivities: labroom.sessionalActivities || []
+        sessionalActivities: labroom.sessionalActivities || [],
+        tas: (labroom.tas || []).map((ta) => ({ _id: ta?._id || ta, name: ta?.name || '' }))
       },
       students: sortedStudents,
       existingMarks,

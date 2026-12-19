@@ -7,6 +7,7 @@ const User = require('../models/userSchema');
 const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const sendStyledEmail = require('../utils/emailService');
+const { formatActor } = require('../utils/actorRole');
 const { applyVivaToDoc } = require('../utils/viva');
 const {
   resolveCategoryKey: resolveLabCategoryKey,
@@ -492,7 +493,7 @@ const makeUpdateStatus = (cfg) => catchAsync(async (req, res, next) => {
           { label: 'Your request', value: request.title },
           { label: 'Outcome', value: status === 'FALSE_ALARM' ? 'False alarm' : 'Genuine problem' },
           { label: 'Marks', value: `${after} / ${total}` },
-          { label: 'Checked by', value: req.user.name || 'Course staff' },
+          { label: 'Checked by', value: req.user?.name ? formatActor(req.user) : 'Course staff' },
         ],
       });
     }

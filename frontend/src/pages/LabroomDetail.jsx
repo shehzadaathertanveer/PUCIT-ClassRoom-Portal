@@ -46,6 +46,7 @@ import ExportMenu from '../components/ExportMenu';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 import { effectiveMarks } from '../utils/viva';
+import { withActorRole } from '../utils/actorRole';
 import {
   getItemMarkStats,
   getCategoryMarkStats,
@@ -1394,7 +1395,7 @@ const LabroomDetail = () => {
       const name = entry?.lastUpdatedByName || entry?.createdByName;
       if (name && !names.includes(name)) names.push(name);
     });
-    return names.join(', ');
+    return withActorRole(names.join(', '), labroom?.tas);
   };
 
   const getItemGradedCount = (targetKey, itemTitle) => {
@@ -2245,7 +2246,23 @@ const LabroomDetail = () => {
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-3">
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-100 uppercase tracking-wider min-w-0 break-words">{cat} Activity Portal</h3>
-                <span className="text-xs font-mono text-slate-400">Allocated Weight: <strong className="text-blue-400">{Number(act.allocatedMarks) || 0}%</strong> of {labTotalMarks} marks</span>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {isStaffOrAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/labrooms/${labroomId}/complete/${targetKey}`, {
+                        state: {
+                          categoryLabel: cat,
+                          allocatedMarks: labWeightTotal > 0 ? Number(((labTotalMarks * (Number(act.allocatedMarks) || 0)) / labWeightTotal).toFixed(2)) : 0
+                        }
+                      })}
+                      className="lm-btn-ghost !px-3 !py-2 text-[11px]"
+                    >
+                      Complete Marksheet
+                    </button>
+                  )}
+                  <span className="text-xs font-mono text-slate-400">Allocated Weight: <strong className="text-blue-400">{Number(act.allocatedMarks) || 0}%</strong> of {labTotalMarks} marks</span>
+                </div>
               </div>
               {itemsList.length === 0 ? (
                 <div className="lm-inset p-6 text-center">
@@ -2276,7 +2293,7 @@ const LabroomDetail = () => {
                       : [];
                     // Students see a single marker name; showing both the creator
                     // and last editor was confusing.
-                    const gradedBy = studentItemScore?.lastUpdatedByName || studentItemScore?.createdByName;
+                    const gradedBy = withActorRole(studentItemScore?.lastUpdatedByName || studentItemScore?.createdByName, labroom?.tas);
                     const studentPercentage = total > 0 ? ((obtained / total) * 100).toFixed(2) : '0.00';
 
                     return (

@@ -20,6 +20,7 @@ import { normalizeVivaScore, VIVA_MAX, rowFinalMarks } from '../utils/viva';
 import { computeRefPreview } from '../utils/refGrading';
 import RefGradingPanel from '../components/RefGradingPanel';
 import StatRangeBubbles from '../components/StatRangeBubbles';
+import { withActorRole } from '../utils/actorRole';
 
 const UNGRADED_MARK = '-99';
 // "B" bypasses this activity: the backend drops it from BOTH the earned and the
@@ -819,8 +820,8 @@ const MarksSheet = () => {
 
   const sheetCreatedBy = useMemo(() => {
     const names = [...new Set(Object.values(markInputs).map((entry) => entry?.createdByName).filter(Boolean))];
-    return names.join(', ');
-  }, [markInputs]);
+    return withActorRole(names.join(', '), classroom?.tas);
+  }, [markInputs, classroom?.tas]);
 
   if (loading) {
     return (
@@ -1161,7 +1162,7 @@ const MarksSheet = () => {
                             {student.name}
                             {inputData.lastUpdatedByName && (
                               <span className="block text-[9px] sm:text-[10px] font-normal text-slate-500">
-                                Updated by {inputData.lastUpdatedByName}
+                                Updated by {withActorRole(inputData.lastUpdatedByName, classroom?.tas)}
                               </span>
                             )}
                           </td>

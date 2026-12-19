@@ -6,6 +6,7 @@ const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const { publicIdsFromAttachment, publicIdsFromMarkDoc, publicIdsFromMarkRows, safeDestroyPublicIds } = require('../utils/cloudinaryCleanup');
 const sendStyledEmail = require('../utils/emailService'); // Centralized email utility with IPv4 Render fix & dark theme layout
+const { actorRoleLabel } = require('../utils/actorRole');
 const { createBypassRules, BYPASS_SENTINEL, UNGRADED_SENTINEL } = require('../utils/bypassRules');
 const { computeSessionalBreakdown } = require('../utils/sessionalWeights');
 const { getGradeAndGpa } = require('../utils/gradeScale');
@@ -242,6 +243,7 @@ exports.getBulkMarkSheet = catchAsync(async (req, res, next) => {
 
   const classroom = await Classroom.findOne({ _id: classroomId, isActive: true })
     .populate('students', 'name rollNo email personalNotificationEmail')
+    .populate('tas', 'name')
     .lean();
 
   if (!classroom) {
@@ -296,7 +298,8 @@ exports.getBulkMarkSheet = catchAsync(async (req, res, next) => {
         finals: classroom.finals,
         finalProject: classroom.finalProject,
         sessionalActivities: classroom.sessionalActivities,
-        customActivities: classroom.customActivities || [] // <--- CRITICAL FIX INCLUDED
+        customActivities: classroom.customActivities || [], // <--- CRITICAL FIX INCLUDED
+        tas: (classroom.tas || []).map((ta) => ({ _id: ta?._id || ta, name: ta?.name || '' }))
       },
       students: sortedStudents,
       existingMarks,
@@ -1212,7 +1215,7 @@ exports.saveSingleEvaluationSheet = catchAsync(async (req, res, next) => {
         const studentEmail = student.personalNotificationEmail || student.email;
         if (studentEmail && !studentEmail.includes('@temp.pucit.edu.pk')) {
           try {
-            const displayRole = req.user.role === 'STUDENT' ? 'Teaching Assistant' : req.user.role;
+            const displayRole = actorRoleLabel(req.user);
             await sendStyledEmail({
               to: studentEmail,
               subject: `Marks Uploaded: ${cleanTitle} (${targetCategory.toUpperCase()})`,
@@ -1725,7 +1728,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
           ? applyVivaMultiplier(parsedObtained, parsedViva)
           : parsedObtained;
         const percentage = parsedTotal > 0 ? ((effectiveObtained / parsedTotal) * 100).toFixed(2) : '0.00';
-        const displayRole = req.user.role === 'STUDENT' ? 'Teaching Assistant' : req.user.role;
+        const displayRole = actorRoleLabel(req.user);
         emailDispatchList.push({
           email: targetStudentEmail,
           evaluationTitle: cleanTitle,
@@ -2235,7 +2238,7 @@ exports.updateSingleStudentMark = catchAsync(async (req, res, next) => {
   const displayTitle = itemTitle || resolvedCategory;
   if (marksChanged && studentEmail && !studentEmail.includes('@temp.pucit.edu.pk')) {
     try {
-      const displayRole = req.user.role === 'STUDENT' ? 'Teaching Assistant' : req.user.role;
+      const displayRole = actorRoleLabel(req.user);
       await sendStyledEmail({
         to: studentEmail,
         subject: `Grade Updated: ${displayTitle}`,

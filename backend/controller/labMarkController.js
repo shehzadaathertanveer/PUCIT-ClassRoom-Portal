@@ -6,6 +6,7 @@ const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const { publicIdsFromAttachment, publicIdsFromMarkDoc, publicIdsFromMarkRows, safeDestroyPublicIds } = require('../utils/cloudinaryCleanup');
 const sendStyledEmail = require('../utils/emailService');
+const { formatActor } = require('../utils/actorRole');
 const { createBypassRules, BYPASS_SENTINEL } = require('../utils/bypassRules');
 const { computeLabWeightedPercentage, resolveCategoryKey } = require('../utils/labWeights');
 const { getGradeAndGpa } = require('../utils/gradeScale');
@@ -1125,7 +1126,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
                 { label: 'Marks after viva', value: `${applyVivaMultiplier(m.parsedObtained, m.parsedViva)} / ${m.parsedTotal}` }
               ]
             : []),
-          { label: 'Graded By', value: req.user.name }
+          { label: 'Graded By', value: formatActor(req.user) }
         ];
         await sendStyledEmail({
           to: m.email,
@@ -1326,7 +1327,7 @@ exports.updateSingleStudentLabMark = catchAsync(async (req, res, next) => {
                 { label: 'Marks after viva', value: `${applyVivaMultiplier(currentObtained, singleViva)} / ${currentTotal}` }
               ]
             : []),
-          { label: 'Updated By', value: req.user.name }
+          { label: 'Updated By', value: formatActor(req.user) }
         ]
       });
     } catch (err) {

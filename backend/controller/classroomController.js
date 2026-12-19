@@ -6,6 +6,7 @@ const AppError = require('../utils/appError');
 const { publicIdsFromAttachment, publicIdsFromNotice, publicIdsFromMarkDoc, publicIdsFromMarkRows, safeDestroyPublicIds } = require('../utils/cloudinaryCleanup');
 const sendStyledEmail = require('../utils/emailService');
 const { normaliseRoomColor } = require('../utils/roomColors');
+const { actorRoleLabel, formatActor } = require('../utils/actorRole');
 const { recalculateClassroomGrades, activitiesChanged } = require('../utils/recalculateGrades');
 const { planActivityMigrations } = require('../utils/activityRemap');
 const { normaliseNoticeAttachment, normaliseNoticeAttachments } = require('../utils/noticeAttachment');
@@ -226,7 +227,7 @@ exports.createClassroom = catchAsync(async (req, res, next) => {
           details: [
             { label: 'Credit Hours', value: credits },
             { label: 'Instructor', value: newClassroom.teacher?.name || finalPlaceholder },
-            { label: 'Assigned By', value: `${req.user.name} (${req.user.role})` }
+            { label: 'Assigned By', value: formatActor(req.user) }
           ]
         });
       }
@@ -332,7 +333,7 @@ exports.setClassroomRoster = catchAsync(async (req, res, next) => {
           details: [
             { label: 'Credit Hours', value: classroom.creditHours },
             { label: 'Instructor', value: classroom.teacher?.name || classroom.placeholderTeacherName },
-            { label: 'Enrolled By', value: `${req.user.name} (${req.user.role})` }
+            { label: 'Enrolled By', value: formatActor(req.user) }
           ]
         });
       }
@@ -441,7 +442,7 @@ exports.assignTeacherToClassroom = catchAsync(async (req, res, next) => {
       bodyText: `You have been assigned as the primary instructor for <strong>${classroom.className} (${classroom.sectionPrefix})</strong>.`,
       details: [
         { label: 'Credit Hours', value: classroom.creditHours },
-        { label: 'Assigned By', value: `${req.user.name} (${req.user.role})` }
+        { label: 'Assigned By', value: formatActor(req.user) }
       ]
     });
   }
@@ -535,12 +536,12 @@ exports.removeStudentFromClassroom = catchAsync(async (req, res, next) => {
           to: studentEmail,
           subject: `Enrollment Update: Removed from ${classroom.className}`,
           title: `Course Dropout / Removal Notice`,
-          bodyText: `Hello <strong>${targetStudent.name}</strong>,<br><br>We are writing to inform you that you have been removed / dropped from the classroom <strong>${classroom.className} (${classroom.sectionPrefix})</strong> by <strong>${req.user.name}</strong> (${req.user.role}).`,
+          bodyText: `Hello <strong>${targetStudent.name}</strong>,<br><br>We are writing to inform you that you have been removed / dropped from the classroom <strong>${classroom.className} (${classroom.sectionPrefix})</strong> by <strong>${formatActor(req.user)}</strong>.`,
           details: [
             { label: 'Course Name', value: classroom.className },
             { label: 'Section Prefix', value: classroom.sectionPrefix },
             { label: 'Instructor', value: classroom.teacher?.name || classroom.placeholderTeacherName },
-            { label: 'Action By', value: `${req.user.name} (${req.user.role})` }
+            { label: 'Action By', value: formatActor(req.user) }
           ],
         });
       } catch (mailErr) {
@@ -601,7 +602,7 @@ exports.updateClassroomTAs = catchAsync(async (req, res, next) => {
             title: `TA Assignment: ${classroom.className}`,
             bodyText: `You have been officially assigned as a Teaching Assistant for classroom <strong>${classroom.className} (${classroom.sectionPrefix})</strong>.`,
             details: [
-              { label: 'Assigned By', value: `${req.user.name} (${req.user.role})` }
+              { label: 'Assigned By', value: formatActor(req.user) }
             ]
           });
         }
@@ -1080,7 +1081,7 @@ exports.addTA = catchAsync(async (req, res, next) => {
         title: `TA Assignment: ${classroom.className}`,
         bodyText: `You have been assigned as a Teaching Assistant for <strong>${classroom.className} (${classroom.sectionPrefix})</strong>.`,
         details: [
-          { label: 'Assigned By', value: `${req.user.name} (${req.user.role})` }
+          { label: 'Assigned By', value: formatActor(req.user) }
         ]
       });
     }
@@ -1164,11 +1165,11 @@ exports.postNotice = catchAsync(async (req, res, next) => {
           to: studentEmail,
           subject: `New Notice: ${classroom.className} - ${newNotice.title}`,
           title: `Announcement: ${newNotice.title}`,
-          bodyText: `<strong>${escapeEmailHtml(req.user.name)}</strong> (${escapeEmailHtml(req.user.role)}) posted a new announcement in <strong>${escapeEmailHtml(classroom.className)}</strong>.<br><br><span style="color:#e4e4e7;">${emailPlainText(newNotice.content)}</span>`,
+          bodyText: `<strong>${escapeEmailHtml(req.user.name)}</strong> (${escapeEmailHtml(actorRoleLabel(req.user))}) posted a new announcement in <strong>${escapeEmailHtml(classroom.className)}</strong>.<br><br><span style="color:#e4e4e7;">${emailPlainText(newNotice.content)}</span>`,
           details: [
             { label: 'Course', value: classroom.className },
             { label: 'Notice Title', value: newNotice.title },
-            { label: 'Posted By', value: `${req.user.name} (${req.user.role})` }
+            { label: 'Posted By', value: formatActor(req.user) }
           ],
           kind: 'notice',
           actionUrl: noticeLink,

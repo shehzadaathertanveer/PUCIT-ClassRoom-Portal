@@ -1,0 +1,712 @@
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import {
+  ArrowLeftIcon,
+  ChartBarIcon,
+  CheckIcon,
+  ExclamationTriangleIcon,
+  LockClosedIcon,
+  LockOpenIcon,
+  PencilSquareIcon,
+  UserGroupIcon,
+} from '@heroicons/react/24/outline';
+import API from '../api/axios';
+import { useUI } from '../context/UIContext';
+import { applyVivaMultiplier, effectiveMarks } from '../utils/viva';
+import { withActorRole } from '../utils/actorRole';
+
+const UNGRADED_MARK = '-99';
+const BYPASS_MARK = 'B';
+
+const normKey = (value = '') => String(value || '').trim().toLowerCase();
+
+const isLabRowGraded = (item = {}) => {
+  if (item.isGraded === true) return true;
+  if (item.isGraded === false) return false;
+  if (item.isAbsent === true || item.isBypassed === true) return true;
+  return Number(item.obtainedMarks) > 0;
+};
+
+const getCategoryItems = (source, categoryKey, isLab) => {
+  if (!source) return [];
+  const direct = source[categoryKey];
+  if (Array.isArray(direct)) return direct;
+  if (direct && typeof direct === 'object' && direct.title) return [direct];
+
+  const wanted = normKey(categoryKey);
+  if (Array.isArray(source.customActivities)) {
+    const custom = source.customActivities.find(
+      (c) => normKey(c?.categoryName) === wanted
+    );
+    if (custom && Array.isArray(custom.items)) return custom.items;
+  }
+  return isLab ? [] : [];
+};
+
+const rowToInput = (row, isLab) => {
+  if (!row) return '';
+  if (row.isBypassed) return BYPASS_MARK;
+  if (row.isAbsent) return 'A';
+
+  if (isLab && !isLabRowGraded(row)) return '';
+
+  const rawStored = row.refGradingEnabled && row.ownObtainedMarks !== null && row.ownObtainedMarks !== undefined && String(row.ownObtainedMarks).trim() !== ''
+    ? row.ownObtainedMarks
+    : row.obtainedMarks;
+
+  if (rawStored === undefined || rawStored === null || String(rawStored).trim() === '') return '';
+  if (Number(rawStored) === -99) return '';
+  return String(rawStored);
+};
+
+const CompleteMarksSheet = () => {
+  const { classroomId, labroomId, category: rawCategory } = useParams();
+  const isLab = Boolean(labroomId);
+  const roomId = labroomId || classroomId;
+  const categoryKey = decodeURIComponent(rawCategory || '').trim();
+
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { confirm: confirmDialog } = useUI();
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [room, setRoom] = useState(null);
+  const [students, setStudents] = useState([]);
+  const [existingMarks, setExistingMarks] = useState([]);
+  const [edits, setEdits] = useState({});
+  const [isEditing, setIsEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const initialCellsRef = useRef({});
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((message) => {
+    setToastMessage(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMessage(''), 3200);
+  }, []);
+
+  const backPath = isLab ? `/labrooms/${roomId}` : `/classroom/${roomId}`;
+  const displayCategory = location.state?.categoryLabel || categoryKey;
+
+  const fetchSheetData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError('');
+      const res = await API.get(
+        isLab
+          ? `/labmarks/bulk-sheet/${roomId}`
+          : `/classroommarks/bulk-sheet/${roomId}`
+      );
+      const data = res.data?.data || {};
+      const currentRoom = isLab ? data.labroom : data.classroom;
+      const roster = data.students || [];
+      const marks = data.existingMarks || [];
+
+      setRoom(currentRoom || null);
+      setStudents(roster);
+      setExistingMarks(marks);
+
+      const cells = {};
+      roster.forEach((student) => {
+        cells[String(student._id)] = {};
+      });
+      marks.forEach((doc) => {
+        const studentId = String(doc.student?._id || doc.student);
+        if (!cells[studentId]) cells[studentId] = {};
+        getCategoryItems(doc, categoryKey, isLab).forEach((row) => {
+          if (!row?.title) return;
+          cells[studentId][normKey(row.title)] = rowToInput(row, isLab);
+        });
+      });
+
+      initialCellsRef.current = JSON.parse(JSON.stringify(cells));
+      setEdits(cells);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load the complete marksheet.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isLab, roomId, categoryKey]);
+
+  useEffect(() => {
+    if (roomId && categoryKey) fetchSheetData();
+  }, [roomId, categoryKey, fetchSheetData]);
+
+  const items = useMemo(() => {
+    const map = new Map();
+    getCategoryItems(room, categoryKey, isLab).forEach((def) => {
+      if (!def?.title) return;
+      const key = normKey(def.title);
+      map.set(key, {
+        key,
+        title: String(def.title).trim(),
+        totalMarks: Number(def.totalMarks) || 10,
+        hasViva: Boolean(def.hasViva),
+        refGradingEnabled: Boolean(def.refGradingEnabled),
+        ownWeightage: Number.isFinite(Number(def.ownWeightage)) ? Number(def.ownWeightage) : 100,
+        gradingRefs: Array.isArray(def.gradingRefs) ? def.gradingRefs : [],
+      });
+    });
+
+    existingMarks.forEach((doc) => {
+      getCategoryItems(doc, categoryKey, isLab).forEach((row) => {
+        if (!row?.title) return;
+        const key = normKey(row.title);
+        if (map.has(key)) return;
+        map.set(key, {
+          key,
+          title: String(row.title).trim(),
+          totalMarks: Number(row.totalMarks) || 10,
+          hasViva: Boolean(row.hasViva),
+          refGradingEnabled: Boolean(row.refGradingEnabled),
+          ownWeightage: Number.isFinite(Number(row.ownWeightage)) ? Number(row.ownWeightage) : 100,
+          gradingRefs: Array.isArray(row.gradingRefs) ? row.gradingRefs : [],
+        });
+      });
+    });
+
+    return [...map.values()];
+  }, [room, existingMarks, categoryKey, isLab]);
+
+  const rowsByStudent = useMemo(() => {
+    const map = {};
+    existingMarks.forEach((doc) => {
+      const studentId = String(doc.student?._id || doc.student);
+      const rowMap = {};
+      getCategoryItems(doc, categoryKey, isLab).forEach((row) => {
+        if (row?.title) rowMap[normKey(row.title)] = row;
+      });
+      map[studentId] = rowMap;
+    });
+    return map;
+  }, [existingMarks, categoryKey, isLab]);
+
+  const allocatedMarks = useMemo(() => {
+    const fromState = Number(location.state?.allocatedMarks);
+    if (Number.isFinite(fromState) && fromState > 0) return fromState;
+
+    const normalize = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const target = normalize(categoryKey);
+    const acts = room?.sessionalActivities || [];
+    const match = acts.find((act) => {
+      const n = normalize(act?.category);
+      if (!n) return false;
+      if (n === target || n.replace(/s$/, '') === target.replace(/s$/, '')) return true;
+      const groups = ['quiz', 'assign', 'viva', 'present', 'project', 'homework', 'particip', 'special', 'task', 'test', 'behavior', 'worksheet', 'troubleshoot', 'activ'];
+      return groups.some((token) => n.includes(token) && target.includes(token));
+    });
+    return Number(match?.allocatedMarks) || 0;
+  }, [location.state, room, categoryKey]);
+
+  const tas = room?.tas || [];
+
+  const handleEnableEdit = () => {
+    setIsEditing(true);
+  };
+
+  const handleCellChange = (studentId, itemKey, value) => {
+    setEdits((prev) => ({
+      ...prev,
+      [studentId]: {
+        ...(prev[studentId] || {}),
+        [itemKey]: value,
+      },
+    }));
+  };
+
+  const hasChanges = useMemo(() => {
+    return items.some((item) =>
+      students.some((student) => {
+        const sid = String(student._id);
+        const current = String(edits[sid]?.[item.key] ?? '').trim();
+        const initial = String(initialCellsRef.current[sid]?.[item.key] ?? '').trim();
+        return current !== initial;
+      })
+    );
+  }, [items, students, edits]);
+
+  const handleCancelEdit = async () => {
+    if (hasChanges) {
+      const ok = await confirmDialog({
+        title: 'Discard unsaved changes?',
+        message: 'Your edits on this complete marksheet will be lost.',
+        confirmLabel: 'Discard changes',
+        cancelLabel: 'Keep editing',
+        tone: 'danger',
+      });
+      if (!ok) return;
+    }
+    setEdits(JSON.parse(JSON.stringify(initialCellsRef.current)));
+    setIsEditing(false);
+  };
+
+  const rowSummary = useCallback((studentId) => {
+    let obtained = 0;
+    let max = 0;
+    let graded = 0;
+    const cells = edits[studentId] || {};
+    const storedRows = rowsByStudent[studentId] || {};
+
+    items.forEach((item) => {
+      const raw = String(cells[item.key] ?? '').trim();
+      if (raw.toUpperCase() === BYPASS_MARK) return;
+      max += item.totalMarks;
+      if (raw === '' || raw === UNGRADED_MARK) return;
+      if (raw.toUpperCase() === 'A') {
+        graded += 1;
+        return;
+      }
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return;
+      graded += 1;
+
+      const row = storedRows[item.key] || null;
+      const initialRaw = String(initialCellsRef.current[studentId]?.[item.key] ?? '').trim();
+      const unchanged = raw === initialRaw;
+
+      if (unchanged && row && (item.refGradingEnabled || row.refGradingEnabled)) {
+        obtained += effectiveMarks(row);
+      } else if (item.hasViva) {
+        obtained += applyVivaMultiplier(num, row?.vivaMarks);
+      } else {
+        obtained += num;
+      }
+    });
+
+    const percentage = max > 0 ? (obtained / max) * 100 : 0;
+    const solidObtained = allocatedMarks > 0 ? (percentage / 100) * allocatedMarks : 0;
+    return { obtained, max, percentage, graded, solidObtained };
+  }, [items, edits, rowsByStudent, allocatedMarks]);
+
+  const updaterLine = useCallback((studentId) => {
+    const storedRows = rowsByStudent[studentId] || {};
+    const names = [];
+    items.forEach((item) => {
+      const row = storedRows[item.key];
+      const name = row?.lastUpdatedByName || row?.createdByName;
+      if (name && !names.includes(name)) names.push(name);
+    });
+    return withActorRole(names.join(', '), tas);
+  }, [rowsByStudent, items, tas]);
+
+  const handleSave = async () => {
+    if (saving) return;
+
+    const changedItems = items.filter((item) =>
+      students.some((student) => {
+        const sid = String(student._id);
+        const current = String(edits[sid]?.[item.key] ?? '').trim();
+        const initial = String(initialCellsRef.current[sid]?.[item.key] ?? '').trim();
+        return current !== initial;
+      })
+    );
+
+    if (changedItems.length === 0) {
+      setIsEditing(false);
+      showToast('No mark changes to save.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      for (const item of changedItems) {
+        const marksData = [];
+        const clearedStudentIds = [];
+
+        students.forEach((student) => {
+          const sid = String(student._id);
+          const current = String(edits[sid]?.[item.key] ?? '').trim();
+          const initial = String(initialCellsRef.current[sid]?.[item.key] ?? '').trim();
+          const row = rowsByStudent[sid]?.[item.key] || null;
+
+          if (current === '' || current === UNGRADED_MARK) {
+            if (row && initial !== '' && initial !== UNGRADED_MARK) clearedStudentIds.push(sid);
+            return;
+          }
+
+          const upper = current.toUpperCase();
+          let parsed = current;
+          if (upper !== 'A' && upper !== BYPASS_MARK) {
+            const num = Number(current);
+            if (!Number.isFinite(num) || num < 0) {
+              throw new Error(`Invalid mark "${current}" for ${student.name || 'student'} in ${item.title}.`);
+            }
+            if (num > item.totalMarks) {
+              throw new Error(`${student.name || 'Student'} cannot score ${num} out of ${item.totalMarks} in ${item.title}.`);
+            }
+            parsed = num;
+          }
+
+          const entry = {
+            studentId: sid,
+            obtainedMarks: parsed,
+            isAbsent: upper === 'A',
+            file: null,
+          };
+          if (item.hasViva) entry.vivaMarks = row?.vivaMarks ?? undefined;
+          if (item.refGradingEnabled && upper !== 'A' && upper !== BYPASS_MARK) {
+            entry.ownObtainedMarks = parsed;
+          }
+          marksData.push(entry);
+        });
+
+        if (marksData.length === 0) {
+          throw new Error(`Cannot clear every mark in "${item.title}" from this complete marksheet. Open its single marksheet to remove all rows.`);
+        }
+
+        const refPayload = item.refGradingEnabled
+          ? {
+              enabled: true,
+              refs: (item.gradingRefs || []).map((r) => ({
+                category: r.categoryKey || r.category || categoryKey,
+                categoryLabel: r.categoryLabel || r.categoryKey || categoryKey,
+                title: r.itemTitle || r.title || '',
+                weightage: Number(r.weightage) || 0,
+                isFuture: Boolean(r.isFuture),
+              })),
+            }
+          : { enabled: false, refs: [] };
+
+        await API.post(isLab ? '/labmarks/batch-submit' : '/classroommarks/batch-submit', {
+          [isLab ? 'labroomId' : 'classroomId']: roomId,
+          category: categoryKey,
+          title: item.title,
+          originalTitle: item.title,
+          totalMarks: item.totalMarks,
+          hasViva: item.hasViva,
+          refGrading: refPayload,
+          syncLinked: false,
+          marksData,
+          clearedStudentIds,
+        });
+      }
+
+      await fetchSheetData();
+      setIsEditing(false);
+      showToast('Marks saved. Students with changed marks were emailed.');
+    } catch (err) {
+      showToast(err.response?.data?.message || err.message || 'Failed to save marks.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    try {
+      const header = ['Roll Number', 'Student Name', ...items.map((i) => `${i.title} (/${i.totalMarks})`), 'Total Obtained', 'Total Marks', 'Percentage'];
+      if (allocatedMarks > 0) header.push(`Solid Marks (/${allocatedMarks})`);
+      const lines = [header.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(',')];
+
+      students.forEach((student) => {
+        const sid = String(student._id);
+        const cells = edits[sid] || {};
+        const summary = rowSummary(sid);
+        const values = [
+          student.rollNo || '',
+          student.name || '',
+          ...items.map((item) => String(cells[item.key] ?? '')),
+          summary.obtained,
+          summary.max,
+          `${summary.percentage.toFixed(2)}%`,
+        ];
+        if (allocatedMarks > 0) values.push(summary.solidObtained.toFixed(2));
+        lines.push(values.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+      });
+
+      const csv = `data:text/csv;charset=utf-8,${encodeURIComponent(lines.join('\r\n'))}`;
+      const link = document.createElement('a');
+      link.setAttribute('href', csv);
+      link.setAttribute('download', `${room?.className || room?.labName || 'Room'}_${displayCategory}_Complete_Marks.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('Complete marksheet CSV downloaded.');
+    } catch {
+      showToast('Failed to export CSV.');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="lm-canvas min-h-dvh overflow-x-hidden flex flex-col items-center justify-center p-6">
+        <div className="lm-ambient" />
+        <div className="lm-card relative z-10 w-full max-w-xs px-6 py-10 flex flex-col items-center gap-5 text-center">
+          <div className="lm-bar" />
+          <p className="lm-eyebrow">Loading complete marksheet...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="lm-canvas min-h-dvh overflow-x-hidden flex flex-col items-center justify-center p-4">
+        <div className="lm-ambient" />
+        <div className="bg-red-950/60 border border-red-500/40 rounded-3xl p-5 sm:p-6 text-center max-w-sm w-full space-y-4 shadow-lift">
+          <ExclamationTriangleIcon className="w-8 h-8 mx-auto text-red-300" />
+          <p className="text-red-300 font-bold text-sm">Error Loading Sheet</p>
+          <p className="text-xs text-slate-300 break-words">{error}</p>
+          <Link to={backPath} className="lm-btn w-full">
+            <ArrowLeftIcon className="w-4 h-4" />
+            Back to Room
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const roomName = room?.className || room?.labName || (isLab ? 'Labroom' : 'Classroom');
+
+  return (
+    <div className="lm-canvas relative min-h-dvh flex flex-col justify-between px-4 sm:px-6 lg:px-8 py-4 sm:py-6 overflow-x-clip text-slate-100 selection:bg-orange-300 selection:text-slate-950">
+      <div className="lm-ambient" />
+
+      {toastMessage && (
+        <div className="fixed top-4 sm:top-5 left-1/2 -translate-x-1/2 z-[100] px-4 w-full max-w-md" aria-live="polite" role="status">
+          <div className="lm-toast flex items-center gap-3 px-4 py-3 border-white/10">
+            <CheckIcon className="w-5 h-5 shrink-0 text-orange-300" />
+            <span className="text-xs font-extrabold uppercase tracking-wide text-slate-100 break-words min-w-0">{toastMessage}</span>
+          </div>
+        </div>
+      )}
+
+      <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2.5">
+        <div className="lm-topline" />
+        <div className="lm-card w-full max-w-[1400px] mx-auto px-4 sm:px-5 py-4 backdrop-blur-xl min-w-0">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 min-w-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <Link to={backPath} className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
+                <ArrowLeftIcon className="w-4 h-4" />
+                Back
+              </Link>
+              <div className="min-w-0">
+                <h1 className="lm-title text-sm sm:text-lg font-black uppercase break-words leading-tight">
+                  {displayCategory} Complete Marksheet
+                </h1>
+                <p className="lm-eyebrow font-mono text-orange-300 break-words mt-1">
+                  {roomName} • {items.length} activit{items.length === 1 ? 'y' : 'ies'} • {students.length} student{students.length === 1 ? '' : 's'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button type="button" onClick={handleExportCsv} className="lm-btn-ghost shrink-0 text-cyan-300 hover:text-cyan-200">
+                <ChartBarIcon className="w-4 h-4" />
+                Export CSV
+              </button>
+            </div>
+          </div>
+          <hr className="lm-divider -mx-4 sm:-mx-5 mt-4" />
+        </div>
+      </header>
+
+      <main className="relative z-10 w-full max-w-[1400px] mx-auto my-5 sm:my-6 flex-grow min-w-0">
+        <section className="lm-card p-4 sm:p-6 space-y-5 min-w-0">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3.5">
+            <div className="min-w-0 text-xs text-slate-400 leading-relaxed">
+              {isEditing ? (
+                <span className="flex items-start gap-2 text-emerald-200">
+                  <LockOpenIcon className="h-4 w-4 shrink-0 text-emerald-300" />
+                  Editing is enabled. Change any cell, then press <span className="font-semibold text-slate-100">Save All Changes</span>. Changed students get an email with who updated their marks.
+                </span>
+              ) : (
+                <span className="flex items-start gap-2">
+                  <LockClosedIcon className="h-4 w-4 shrink-0 text-slate-500" />
+                  This complete marksheet is read-only by default. Enable editing to change marks. Hover a mark or read the name line to see who last updated it.
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+              {!isEditing ? (
+                <button type="button" onClick={handleEnableEdit} className="lm-btn w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500">
+                  <PencilSquareIcon className="w-4 h-4" />
+                  Enable Editing
+                </button>
+              ) : (
+                <>
+                  <button type="button" onClick={handleCancelEdit} disabled={saving} className="lm-btn-ghost w-full sm:w-auto border-red-500/40 bg-red-950/60 text-red-200 hover:bg-red-900/70">
+                    Lock
+                  </button>
+                  <button type="button" onClick={handleSave} disabled={saving} className="lm-btn w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500">
+                    <CheckIcon className="w-4 h-4" />
+                    {saving ? 'Saving...' : 'Save All Changes'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="lm-inset flex flex-wrap items-center gap-2 p-3 text-[10px] font-mono text-slate-400">
+            <span className="lm-badge border-red-500/40 text-red-300">A = Absent</span>
+            <span className="lm-badge border-stone-500/50 text-stone-300">B = Bypassed (excluded from totals)</span>
+            <span className="lm-badge text-slate-500">blank = Ungraded</span>
+            <span className="lm-badge text-slate-500">0 = Scored zero</span>
+            {allocatedMarks > 0 && (
+              <span className="lm-badge border-orange-500/40 text-orange-300">Solid marks are scaled to the category's allocated weight</span>
+            )}
+          </div>
+
+          <div className="lm-scroll-x rounded-2xl border border-white/[0.06] shadow-chrome">
+            <table className="lm-table keep-col">
+              <thead>
+                <tr>
+                  <th className="w-10">#</th>
+                  <th>Roll Number</th>
+                  <th>Student Name</th>
+                  {items.map((item) => (
+                    <th key={item.key} className="text-center align-bottom min-w-[110px]">
+                      <span className="block break-words">{item.title}</span>
+                      <span className="block text-[10px] font-mono text-slate-500">/ {item.totalMarks}</span>
+                      {(item.hasViva || item.refGradingEnabled) && (
+                        <span className="block text-[9px] font-mono text-emerald-300">
+                          {item.refGradingEnabled ? 'refs' : 'viva'}
+                        </span>
+                      )}
+                    </th>
+                  ))}
+                  <th className="text-right">Total Obtained</th>
+                  <th className="text-right">Total Marks</th>
+                  <th className="text-right">Percentage</th>
+                  {allocatedMarks > 0 && (
+                    <th className="text-right">Solid Marks (/{allocatedMarks})</th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {students.length === 0 ? (
+                  <tr>
+                    <td colSpan={6 + items.length + (allocatedMarks > 0 ? 1 : 0)} className="p-0">
+                      <div className="m-3 rounded-2xl border border-dashed border-white/[0.09] bg-slate-950/50 flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center">
+                        <UserGroupIcon className="w-7 h-7 text-slate-500" />
+                        <span className="text-slate-500 text-xs sm:text-sm italic">No students enrolled in this room.</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  students.map((student, idx) => {
+                    const sid = String(student._id);
+                    const cells = edits[sid] || {};
+                    const summary = rowSummary(sid);
+                    const updaters = updaterLine(sid);
+
+                    return (
+                      <tr key={sid}>
+                        <td className="font-mono text-slate-500">{idx + 1}</td>
+                        <td className="font-mono text-orange-200 font-bold whitespace-nowrap">{student.rollNo || 'N/A'}</td>
+                        <td className="text-slate-100 font-medium min-w-[160px]">
+                          <span className="block break-words">{student.name}</span>
+                          {updaters && (
+                            <span className="block text-[9px] sm:text-[10px] font-normal text-slate-500 break-words">
+                              Updated by {updaters}
+                            </span>
+                          )}
+                        </td>
+
+                        {items.map((item) => {
+                          const raw = String(cells[item.key] ?? '');
+                          const upper = raw.trim().toUpperCase();
+                          const row = rowsByStudent[sid]?.[item.key] || null;
+                          const initialRaw = String(initialCellsRef.current[sid]?.[item.key] ?? '');
+                          const changed = raw.trim() !== initialRaw.trim();
+                          const cellTone = upper === BYPASS_MARK
+                            ? 'border-stone-400/60 bg-stone-800/60 text-stone-100'
+                            : upper === 'A'
+                              ? 'border-red-500/50 bg-red-950/40 text-red-200'
+                              : changed
+                                ? 'border-amber-400/60 bg-amber-950/20 text-amber-100'
+                                : '';
+
+                          const tooltip = row
+                            ? `${row.lastUpdatedByName ? 'Updated' : 'Added'} by ${withActorRole(row.lastUpdatedByName || row.createdByName, tas) || 'staff'}`
+                            : 'Not graded';
+
+                          return (
+                            <td key={item.key} className="text-center" title={tooltip}>
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  value={raw}
+                                  onChange={(e) => handleCellChange(sid, item.key, e.target.value)}
+                                  aria-label={`${student.name} ${item.title}`}
+                                  className={`lm-field w-20 min-w-[72px] text-center text-xs font-mono ${cellTone}`}
+                                />
+                              ) : (
+                                <span className={`inline-flex min-w-[48px] justify-center rounded-lg px-2 py-1 text-xs font-mono font-semibold ${cellTone || (raw.trim() === '' ? 'text-slate-500' : 'text-slate-100')}`}>
+                                  {raw.trim() === '' || raw.trim() === UNGRADED_MARK ? '—' : raw}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
+
+                        <td className="text-right font-mono font-bold text-emerald-300 whitespace-nowrap">
+                          {summary.obtained.toFixed(2)}
+                        </td>
+                        <td className="text-right font-mono text-slate-300 whitespace-nowrap">
+                          {summary.max.toFixed(2)}
+                        </td>
+                        <td className="text-right font-mono font-bold text-orange-200 whitespace-nowrap">
+                          {summary.percentage.toFixed(2)}%
+                        </td>
+                        {allocatedMarks > 0 && (
+                          <td className="text-right font-mono font-bold text-amber-200 whitespace-nowrap">
+                            {summary.solidObtained.toFixed(2)} / {allocatedMarks}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="sticky bottom-0 z-20 pt-2 pb-[calc(0.25rem+env(safe-area-inset-bottom,0px))]">
+            <div className="lm-card-flat bg-slate-950/85 px-3 sm:px-4 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 backdrop-blur-xl">
+              <div className="flex items-center gap-2 px-1 text-[11px] font-medium text-slate-400">
+                {isEditing ? (
+                  <>
+                    <LockOpenIcon className="h-4 w-4 text-emerald-300" />
+                    Editing enabled
+                  </>
+                ) : (
+                  <>
+                    <LockClosedIcon className="h-4 w-4 text-slate-500" />
+                    Read-only
+                  </>
+                )}
+              </div>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                {!isEditing ? (
+                  <button type="button" onClick={handleEnableEdit} className="lm-btn w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500">
+                    <PencilSquareIcon className="w-4 h-4" />
+                    Enable Editing
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" onClick={handleCancelEdit} disabled={saving} className="lm-btn-ghost w-full sm:w-auto border-red-500/40 bg-red-950/60 text-red-200 hover:bg-red-900/70">
+                      Lock
+                    </button>
+                    <button type="button" onClick={handleSave} disabled={saving} className="lm-btn w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500">
+                      <CheckIcon className="w-4 h-4" />
+                      {saving ? 'Saving...' : 'Save All Changes'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="relative z-10 mt-8 mb-1 text-center text-xs text-slate-500 space-y-1">
+        <p>© 2026 PUCIT Classroom Portal • All Rights Reserved</p>
+      </footer>
+    </div>
+  );
+};
+
+export default CompleteMarksSheet;
