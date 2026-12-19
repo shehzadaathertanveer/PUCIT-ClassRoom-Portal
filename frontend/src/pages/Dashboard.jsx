@@ -849,14 +849,21 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
 
       {/* HEADER */}
       <header className="relative z-10 w-full max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-5 lm-card px-4 sm:px-6 py-5">
-        <div className="text-center lg:text-left space-y-1.5 w-full lg:w-auto min-w-0">
-          <p className="lm-eyebrow">Portal Console</p>
-          <h1 className="lm-title text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight break-words">
-            PUCIT Classroom &amp; Lab Portal
-          </h1>
-          <p className="text-xs sm:text-sm font-medium text-slate-300 leading-snug break-words">
-            Welcome, <span className="text-orange-300 font-bold">{user?.name || 'User'}</span> <span className="block sm:inline">({user?.rollNo || user?.email})</span> • <span className="uppercase text-slate-200 font-mono font-semibold break-all">{user?.role}</span>
-          </p>
+        <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4 text-center lg:text-left w-full lg:w-auto min-w-0">
+          <img
+            src="/icons/icon-192x192.png"
+            alt="The Classroom logo"
+            className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-2xl border border-white/10 object-cover shadow-chrome"
+          />
+          <div className="space-y-1.5 min-w-0">
+            <p className="lm-eyebrow">Portal Console</p>
+            <h1 className="lm-title text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight break-words">
+              PUCIT Classroom &amp; Lab Portal
+            </h1>
+            <p className="text-xs sm:text-sm font-medium text-slate-300 leading-snug break-words">
+              Welcome, <span className="text-orange-300 font-bold">{user?.name || 'User'}</span> <span className="block sm:inline">({user?.rollNo || user?.email})</span> • <span className="uppercase text-slate-200 font-mono font-semibold break-all">{user?.role}</span>
+            </p>
+          </div>
         </div>
 
         {!isAdmin && (

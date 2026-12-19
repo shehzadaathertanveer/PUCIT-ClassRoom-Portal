@@ -14,6 +14,7 @@ const labMarkRoutes = require("./routes/labMarkRoutes");
 const assignmentRoutes = require("./routes/assignmentRoutes");
 const attendanceRoutes = require("./routes/attendanceRoutes");
 const linkingRoutes = require("./routes/linkingRoutes");
+const pushRoutes = require("./routes/pushRoutes");
 
 const app = express();
 
@@ -99,6 +100,7 @@ app.use("/api/v1/labmarks", labMarkRoutes);
 app.use("/api/v1/assignments", assignmentRoutes);
 app.use("/api/v1/attendance", attendanceRoutes);
 app.use("/api/v1/linking", linkingRoutes);
+app.use("/api/v1/push", pushRoutes);
 
 // Legacy / Direct /api Fallback Mounts (Prevents 404s if frontend base URL omits /v1)
 app.use("/api/auth", authRoutes);
@@ -110,6 +112,7 @@ app.use("/api/labmarks", labMarkRoutes);
 app.use("/api/assignments", assignmentRoutes);
 app.use("/api/attendance", attendanceRoutes);
 app.use("/api/linking", linkingRoutes);
+app.use("/api/push", pushRoutes);
 
 // Handle Unhandled Routes (Fixed for Express 5 path-to-regexp compatibility)
 app.all(/(.*)/, (req, res, next) => {

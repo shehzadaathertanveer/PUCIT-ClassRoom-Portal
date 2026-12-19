@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { ShieldCheckIcon } from "@heroicons/react/24/outline";
 import { useAuth } from "./context/AuthContext";
+import PushNotificationToggle from "./components/PushNotificationToggle";
 
 const Login = lazy(() => import("./pages/Login"));
 const Register = lazy(() => import("./pages/Register"));
@@ -24,6 +24,11 @@ const PageFallback = () => (
     <div className="lm-ambient" aria-hidden="true"></div>
     <div className="lm-topline" aria-hidden="true"></div>
     <div className="lm-card relative z-10 px-6 py-6 text-center">
+      <img
+        src="/icons/icon-192x192.png"
+        alt="The Classroom logo"
+        className="mx-auto mb-4 h-14 w-14 rounded-2xl border border-white/10 object-cover shadow-chrome"
+      />
       <div className="lm-bar mx-auto" role="status" aria-live="polite"></div>
       <p className="lm-eyebrow mt-4">Loading Portal...</p>
     </div>
@@ -41,9 +46,11 @@ const ProtectedRoute = ({ children }) => {
         <div className="lm-topline" aria-hidden="true"></div>
 
         <div className="relative z-10 w-full max-w-sm text-center">
-          <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-orange-200 shadow-chrome">
-            <ShieldCheckIcon className="h-7 w-7" />
-          </div>
+          <img
+            src="/icons/icon-192x192.png"
+            alt="The Classroom logo"
+            className="mx-auto mb-6 h-14 w-14 rounded-2xl border border-white/10 object-cover shadow-chrome"
+          />
 
           <div className="lm-card px-6 py-7 sm:px-8">
             <div className="flex justify-center">
@@ -205,6 +212,7 @@ function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      <PushNotificationToggle />
     </BrowserRouter>
   );
 }

@@ -1,6 +1,7 @@
 const https = require("https");
 const nodemailer = require("nodemailer");
 const PlatformSetting = require("../models/platformSettingSchema");
+const { sendWebPushToEmail } = require("./webPushService");
 
 // Read an env var, treating whitespace-only values as "not set". This matters
 // because a blank `KEY=` line in one env file must not shadow a real value from
@@ -382,6 +383,8 @@ const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null, kin
     timeStyle: "short",
   });
   const icon = resolveEmailIcon(kind, subject);
+  const clientBase = envVal("CLIENT_URL").split(",")[0]?.trim().replace(/\/+$/, "") || "";
+  const logoUrl = clientBase ? `${clientBase}/logo.jpeg` : "";
 
   let otpBoxesHtml = "";
   if (otpCode) {
@@ -444,6 +447,7 @@ const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null, kin
                   <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
                     <tr>
                       <td>
+                        ${logoUrl ? `<img src="${escapeHtmlAttr(logoUrl)}" alt="PUCIT Classroom Portal" width="40" height="40" style="display: block; border: 0; outline: none; text-decoration: none; border-radius: 10px; margin-bottom: 10px;" />` : ""}
                         <span style="font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #f4f4f5; background: #27272a; padding: 6px 12px; border-radius: 6px; display: inline-block;">
                           PUCIT Classroom Portal
                         </span>
@@ -693,6 +697,23 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
     console.warn(`[emailService] Skipped duplicate "${subject}" -> ${to} (already sent within ${DUPLICATE_WINDOW_MS / 1000}s).`);
     return true;
   }
+
+  // Dual delivery: fire the matching Web Push at the same time as the email.
+  // Fire-and-forget so push failures/configuration can never affect email delivery.
+  const pushBody = String(bodyText || subject || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  sendWebPushToEmail(to, {
+    title: title || subject || "The Classroom",
+    body: otpCode
+      ? "Your verification code is ready. Open the email to view it."
+      : pushBody || subject,
+    url: actionUrl || "/",
+    tag: kind || undefined,
+  }).catch((err) => {
+    console.warn(`[emailService] Web Push trigger failed for "${subject}" -> ${to}: ${err?.message || err}`);
+  });
 
   const isImportant = importance === "important";
   const { sent, config } = await getQuotaSnapshot();

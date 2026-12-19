@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import API from '../api/axios';
-import { EyeIcon, EyeSlashIcon, ShieldCheckIcon } from '@heroicons/react/24/outline';
+import { EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 
 const Login = () => {
   const [rollNo, setRollNo] = useState('');
@@ -104,9 +104,11 @@ const Login = () => {
 
         {/* Header Branding */}
         <div className="flex flex-col items-center gap-3 text-center">
-          <div className="lm-inset flex h-12 w-12 items-center justify-center text-orange-200">
-            <ShieldCheckIcon className="w-6 h-6" />
-          </div>
+          <img
+            src="/icons/icon-192x192.png"
+            alt="The Classroom logo"
+            className="h-14 w-14 rounded-2xl border border-white/10 object-cover shadow-chrome"
+          />
           <div className="space-y-1.5">
             <h1 className="lm-title text-2xl sm:text-3xl font-black tracking-tight">
               PUCIT Classroom

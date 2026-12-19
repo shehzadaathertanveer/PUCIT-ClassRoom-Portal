@@ -32,9 +32,11 @@ const ForgotPassword = () => {
 
       <div className="lm-card relative z-10 my-auto w-full max-w-md p-5 space-y-6 sm:p-8">
         <div className="flex flex-col items-center gap-3 text-center">
-          <div className="lm-inset flex h-12 w-12 items-center justify-center text-orange-200">
-            <EnvelopeIcon className="w-6 h-6" />
-          </div>
+          <img
+            src="/icons/icon-192x192.png"
+            alt="The Classroom logo"
+            className="h-14 w-14 rounded-2xl border border-white/10 object-cover shadow-chrome"
+          />
           <div className="space-y-1.5">
             <h1 className="lm-title text-xl font-black tracking-tight sm:text-2xl">Password Recovery</h1>
             <p className="text-xs leading-relaxed text-slate-400">Enter your registered email address to receive a verification code.</p>
