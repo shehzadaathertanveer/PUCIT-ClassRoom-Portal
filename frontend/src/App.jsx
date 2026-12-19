@@ -1,7 +1,7 @@
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./context/AuthContext";
-import PushNotificationToggle from "./components/PushNotificationToggle";
+import NotificationCenter from "./components/NotificationCenter";
 
 const Login = lazy(() => import("./pages/Login"));
 const Register = lazy(() => import("./pages/Register"));
@@ -212,7 +212,7 @@ function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
-      <PushNotificationToggle />
+      <NotificationCenter />
     </BrowserRouter>
   );
 }

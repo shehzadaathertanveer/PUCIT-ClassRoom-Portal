@@ -2,6 +2,7 @@ const https = require("https");
 const nodemailer = require("nodemailer");
 const PlatformSetting = require("../models/platformSettingSchema");
 const { sendWebPushToEmail } = require("./webPushService");
+const { createInAppNotification } = require("./notificationService");
 
 // Read an env var, treating whitespace-only values as "not set". This matters
 // because a blank `KEY=` line in one env file must not shadow a real value from
@@ -698,21 +699,52 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
     return true;
   }
 
-  // Dual delivery: fire the matching Web Push at the same time as the email.
-  // Fire-and-forget so push failures/configuration can never affect email delivery.
+  // Dual delivery: save an in-app notification and fire the matching Web Push
+  // alongside the email. Fire-and-forget so notification failures/configuration
+  // can never affect email delivery. OTP codes are never stored in the inbox.
   const pushBody = String(bodyText || subject || "")
     .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
-  sendWebPushToEmail(to, {
-    title: title || subject || "The Classroom",
-    body: otpCode
-      ? "Your verification code is ready. Open the email to view it."
-      : pushBody || subject,
-    url: actionUrl || "/",
-    tag: kind || undefined,
-  }).catch((err) => {
-    console.warn(`[emailService] Web Push trigger failed for "${subject}" -> ${to}: ${err?.message || err}`);
+  const notificationTitle = title || subject || "The Classroom";
+  const notificationUrl = actionUrl || "/";
+  const notificationKind = kind || "general";
+
+  const dispatchNotification = async () => {
+    let inAppNotification = null;
+    if (!otpCode) {
+      inAppNotification = await createInAppNotification({
+        to,
+        title: notificationTitle,
+        body: pushBody || subject || "",
+        url: notificationUrl,
+        kind: notificationKind,
+      });
+    }
+
+    const pushResult = await sendWebPushToEmail(to, {
+      title: notificationTitle,
+      body: otpCode
+        ? "Your verification code is ready. Open the email to view it."
+        : pushBody || subject,
+      url: notificationUrl,
+      kind: notificationKind,
+      notificationId: inAppNotification?._id ? String(inAppNotification._id) : "",
+    });
+
+    const total = pushResult.total ?? pushResult.sent + pushResult.failed;
+    if (total === 0) {
+      console.log(`[webPush] No subscribed devices for "${subject}" -> ${to}.`);
+    } else {
+      console.log(
+        `[webPush] "${subject}" -> ${to}: ${pushResult.sent}/${total} delivered${pushResult.failed ? `, ${pushResult.failed} failed` : ""}.`
+      );
+    }
+  };
+
+  dispatchNotification().catch((err) => {
+    console.warn(`[emailService] Notification trigger failed for "${subject}" -> ${to}: ${err?.message || err}`);
   });
 
   const isImportant = importance === "important";
