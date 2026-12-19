@@ -46,6 +46,10 @@ const userSchema = new mongoose.Schema(
       trim: true,
       default: null,
     },
+    notificationsEnabled: {
+      type: Boolean,
+      default: true,
+    },
     requiresEmail: {
       type: Boolean,
       default: true,

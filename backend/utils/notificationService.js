@@ -29,7 +29,7 @@ const findUserByEmail = async (email) => {
   return User.findOne({
     $or: [{ email: target }, { personalNotificationEmail: target }],
   })
-    .select("_id name email personalNotificationEmail")
+    .select("_id name email personalNotificationEmail notificationsEnabled")
     .lean();
 };
 
@@ -46,6 +46,7 @@ const createInAppNotification = async ({
   try {
     const recipient = user?._id ? user : await findUserByEmail(to);
     if (!recipient?._id) return null;
+    if (recipient.notificationsEnabled === false) return null;
 
     const safeTitle = cleanText(title, 160) || "The Classroom";
     const safeBody = cleanText(body, 500);

@@ -15,6 +15,7 @@ const AppError = require("../utils/appError");
 const { publicIdsFromMarkDoc, safeDestroyPublicIds } = require("../utils/cloudinaryCleanup");
 const sendStyledEmail = require("../utils/emailService");
 const { getEmailQuotaStatus, updateEmailQuotaConfig, resetEmailQuotaCounter, getEmailProviderStatus } = require("../utils/emailService");
+const { removeAllPushSubscriptionsForUser } = require("../utils/webPushService");
 
 // In-memory maintenance flag object
 let systemMaintenance = {
@@ -380,6 +381,7 @@ exports.getMe = catchAsync(async (req, res, next) => {
         registrationNo: user.registrationNo,
         role: user.role,
         personalNotificationEmail: user.personalNotificationEmail,
+        notificationsEnabled: user.notificationsEnabled !== false,
         isUniversityEmailVerified: user.isUniversityEmailVerified,
         isEmailVerified: user.isEmailVerified,
       },
@@ -914,6 +916,7 @@ exports.login = catchAsync(async (req, res, next) => {
       registrationNo: user.registrationNo,
       role: user.role,
       personalNotificationEmail: user.personalNotificationEmail,
+      notificationsEnabled: user.notificationsEnabled !== false,
       isUniversityEmailVerified: user.isUniversityEmailVerified,
       isEmailVerified: user.isEmailVerified,
     },
@@ -1058,12 +1061,19 @@ exports.updatePasswordInProfile = catchAsync(async (req, res, next) => {
 // 8. UPDATE USER PROFILE (Allows upgrading temporary roll number to official roll number)
 // =============================================================================
 exports.updateProfile = catchAsync(async (req, res, next) => {
-  const { name, password, currentPassword, personalNotificationEmail, rollNo, registrationNo } = req.body;
+  const { name, password, currentPassword, personalNotificationEmail, notificationsEnabled, rollNo, registrationNo } = req.body;
 
   const user = await User.findById(req.user._id).select('+password');
   if (!user) return next(new AppError("User not found.", 404));
 
   if (name) user.name = name.trim();
+  if (notificationsEnabled !== undefined) {
+    const enabled = notificationsEnabled === true || notificationsEnabled === 'true';
+    user.notificationsEnabled = enabled;
+    if (!enabled) {
+      await removeAllPushSubscriptionsForUser(user);
+    }
+  }
   if (password && password.trim().length >= 6) {
     if (!currentPassword || !(await user.correctPassword(currentPassword, user.password))) {
       return next(new AppError("Current password is incorrect!", 401));
@@ -1107,6 +1117,7 @@ exports.updateProfile = catchAsync(async (req, res, next) => {
         name: user.name,
         email: user.email,
         personalNotificationEmail: user.personalNotificationEmail,
+        notificationsEnabled: user.notificationsEnabled !== false,
         role: user.role,
         rollNo: user.rollNo,
         registrationNo: user.registrationNo,
@@ -1476,6 +1487,7 @@ exports.updateFresherRollNo = catchAsync(async (req, res, next) => {
         registrationNo: user.registrationNo,
         role: user.role,
         personalNotificationEmail: user.personalNotificationEmail,
+        notificationsEnabled: user.notificationsEnabled !== false,
         isUniversityEmailVerified: user.isUniversityEmailVerified,
       },
     },

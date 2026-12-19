@@ -5,6 +5,7 @@ import {
   ArrowPathIcon,
   ArrowRightIcon,
   BeakerIcon,
+  BellAlertIcon,
   BookOpenIcon,
   ChartBarIcon,
   CheckCircleIcon,
@@ -28,6 +29,17 @@ import API from '../api/axios';
 import RoomColorPicker from '../components/RoomColorPicker';
 import AssignmentNoticeBar, { useMyAssignments, remainingTime, useTick } from '../components/AssignmentNoticeBar';
 import { DEFAULT_ROOM_COLOR, roomCardStyle, roomRowStyle } from '../utils/roomColors';
+import {
+  fetchVapidConfig,
+  getCurrentPushSubscription,
+  getNotificationPermission,
+  getPushSupportHint,
+  isIOSNonStandalone,
+  isPushSupported,
+  registerServiceWorker,
+  subscribeToPush,
+  unsubscribeFromPush,
+} from '../utils/pushNotifications';
 
 const RoomPendingWork = ({ assignments, roomType, courseId }) => {
   const navigate = useNavigate();
@@ -157,6 +169,12 @@ const Dashboard = () => {
   const [profileSuccess, setProfileSuccess] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [notifSettingBusy, setNotifSettingBusy] = useState(false);
+  const [notifSettingMessage, setNotifSettingMessage] = useState('');
+  const [notifSettingError, setNotifSettingError] = useState('');
+  const [notifPromptVisible, setNotifPromptVisible] = useState(false);
+  const [notifPromptBusy, setNotifPromptBusy] = useState(false);
+  const [notifPromptHint, setNotifPromptHint] = useState('');
 
   // Roll Number & Official Email Missing Check States
   const [isRollNoModalOpen, setIsRollNoModalOpen] = useState(false);
@@ -549,6 +567,143 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     }
   };
 
+  const notificationsEnabled = user?.notificationsEnabled !== false;
+  const notificationDeviceHint =
+    getPushSupportHint() ||
+    (notificationsEnabled && getNotificationPermission() === 'denied'
+      ? 'Notifications are blocked in your browser settings for this site. Allow them, then toggle notifications off and on again.'
+      : '');
+
+  // Show a one-time prompt on the dashboard so users know notifications exist.
+  // Once they turn notifications on or dismiss it, it never comes back.
+  useEffect(() => {
+    if (!user?._id || user.notificationsEnabled === false) {
+      setNotifPromptVisible(false);
+      return undefined;
+    }
+    const dismissKey = `lm-notif-prompt-dismissed:${user._id}`;
+    try {
+      if (localStorage.getItem(dismissKey) === '1') {
+        setNotifPromptVisible(false);
+        return undefined;
+      }
+    } catch {
+      // Ignore storage access errors and decide from device state.
+    }
+    if (!isPushSupported() || isIOSNonStandalone()) {
+      setNotifPromptVisible(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const checkPrompt = async () => {
+      try {
+        const config = await fetchVapidConfig();
+        if (cancelled) return;
+        if (!config.enabled || !config.publicKey) {
+          setNotifPromptVisible(false);
+          return;
+        }
+        await registerServiceWorker();
+        const permission = getNotificationPermission();
+        const subscription = await getCurrentPushSubscription();
+        if (cancelled) return;
+        setNotifPromptVisible(!(permission === 'granted' && subscription));
+      } catch {
+        if (!cancelled) setNotifPromptVisible(false);
+      }
+    };
+    checkPrompt();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?._id, user?.notificationsEnabled]);
+
+  const dismissNotificationPrompt = () => {
+    if (user?._id) {
+      try {
+        localStorage.setItem(`lm-notif-prompt-dismissed:${user._id}`, '1');
+      } catch {
+        // Ignore storage access errors.
+      }
+    }
+    setNotifPromptVisible(false);
+    setNotifPromptHint('');
+  };
+
+  const handleEnableNotificationsFromPrompt = async () => {
+    setNotifPromptBusy(true);
+    setNotifPromptHint('');
+    try {
+      const hint = getPushSupportHint();
+      if (hint) throw new Error(hint);
+      await subscribeToPush();
+      dismissNotificationPrompt();
+    } catch (err) {
+      setNotifPromptHint(
+        err?.response?.data?.message || err?.message || 'Could not enable notifications.'
+      );
+    } finally {
+      setNotifPromptBusy(false);
+    }
+  };
+
+  const handleToggleNotificationsSetting = async () => {
+    if (notifSettingBusy) return;
+    const nextEnabled = !notificationsEnabled;
+    setNotifSettingBusy(true);
+    setNotifSettingError('');
+    setNotifSettingMessage('');
+    try {
+      if (nextEnabled) {
+        const hint = getPushSupportHint();
+        if (hint) throw new Error(hint);
+        await subscribeToPush();
+      }
+      const res = await API.patch('/auth/update-profile', {
+        notificationsEnabled: nextEnabled,
+      });
+      if (res.data?.data?.user) {
+        updateUser(res.data.data.user);
+      }
+      if (!nextEnabled) {
+        await unsubscribeFromPush();
+        try {
+          if (user?._id) localStorage.setItem(`lm-notif-prompt-dismissed:${user._id}`, '1');
+        } catch {
+          // Ignore storage access errors.
+        }
+      }
+      setNotifSettingMessage(
+        nextEnabled
+          ? 'Notifications are on for this device.'
+          : 'Notifications are off for your account.'
+      );
+    } catch (err) {
+      setNotifSettingError(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Could not update notification settings.'
+      );
+    } finally {
+      setNotifSettingBusy(false);
+    }
+  };
+
+  const openProfileModal = () => {
+    setProfileData({
+      name: user?.name || '',
+      password: '',
+      currentPassword: '',
+      personalNotificationEmail: user?.personalNotificationEmail || '',
+    });
+    setProfileError('');
+    setProfileSuccess('');
+    setNotifSettingError('');
+    setNotifSettingMessage('');
+    setIsProfileModalOpen(true);
+  };
+
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
     setUpdatingProfile(true);
@@ -805,6 +960,42 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
       <div className="lm-ambient" />
       <div className="lm-topline" />
 
+      {notifPromptVisible && (
+        <div className="relative z-20 max-w-6xl mx-auto w-full mb-4 rounded-2xl border border-orange-500/40 bg-orange-950/45 backdrop-blur-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-chrome">
+          <div className="flex items-start sm:items-center gap-3 text-center sm:text-left min-w-0">
+            <BellAlertIcon className="w-6 h-6 text-orange-300 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-orange-200 uppercase tracking-wide">Never miss a notification</p>
+              <p className="text-[11px] text-slate-300">
+                Turn on notifications to get push alerts for notices, marks, enrollments, assignments and more on this device. You can change this anytime in Profile settings.
+              </p>
+              {notifPromptHint && (
+                <p className="mt-1 text-[11px] font-semibold text-amber-300">{notifPromptHint}</p>
+              )}
+            </div>
+          </div>
+          <div className="flex w-full sm:w-auto items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleEnableNotificationsFromPrompt}
+              disabled={notifPromptBusy}
+              className="lm-btn flex-1 sm:flex-none !py-2.5 disabled:opacity-50"
+            >
+              <BellAlertIcon className="w-4 h-4" />
+              {notifPromptBusy ? 'Turning on...' : 'Turn On'}
+            </button>
+            <button
+              type="button"
+              onClick={dismissNotificationPrompt}
+              disabled={notifPromptBusy}
+              className="lm-btn-ghost flex-1 sm:flex-none !py-2.5 disabled:opacity-50"
+            >
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
+
       {needsRollNo && (
         <div className="relative z-20 max-w-6xl mx-auto w-full mb-4 rounded-2xl border border-rose-500/45 bg-rose-950/55 backdrop-blur-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-chrome">
           <div className="flex items-start sm:items-center gap-3 text-center sm:text-left min-w-0">
@@ -834,7 +1025,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
             </div>
           </div>
           <button
-            onClick={() => { setProfileData({ name: user?.name || '', password: '', currentPassword: '', personalNotificationEmail: user?.personalNotificationEmail || '' }); setIsProfileModalOpen(true); }}
+            onClick={openProfileModal}
             className="lm-btn w-full sm:w-auto shrink-0"
           >
             Verify Email Now
@@ -931,7 +1122,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
 
         <div className="flex flex-wrap items-center justify-center gap-2 w-full lg:w-auto">
           <button
-            onClick={() => { setProfileData({ name: user?.name || '', password: '', currentPassword: '', personalNotificationEmail: user?.personalNotificationEmail || '' }); setIsProfileModalOpen(true); }}
+            onClick={openProfileModal}
             className="lm-btn-ghost w-full sm:w-auto"
           >
             <Cog6ToothIcon className="w-4 h-4" />
@@ -1829,6 +2020,59 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               >
                 <XMarkIcon className="w-5 h-5" />
               </button>
+            </div>
+
+            <div className="lm-inset p-3.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
+                    <BellAlertIcon className="w-4 h-4 text-orange-300" />
+                    Notifications
+                  </p>
+                  <p className="mt-1 text-[11px] leading-snug text-slate-400">
+                    {notificationsEnabled
+                      ? 'Push notifications are on. You will get alerts for notices, marks, enrollments, assignments and more.'
+                      : 'Push notifications are off. Turn them on to get alerts on this device.'}
+                  </p>
+                  {notifSettingMessage && (
+                    <p className="mt-1 text-[11px] font-semibold text-emerald-300">
+                      {notifSettingMessage}
+                    </p>
+                  )}
+                  {notifSettingError && (
+                    <p className="mt-1 text-[11px] font-semibold text-rose-300">
+                      {notifSettingError}
+                    </p>
+                  )}
+                  {!notifSettingError && notificationDeviceHint && (
+                    <p className="mt-1 text-[11px] leading-snug text-amber-300">
+                      {notificationDeviceHint}
+                    </p>
+                  )}
+                  {notifSettingBusy && (
+                    <p className="mt-1 text-[11px] font-semibold text-slate-400">Updating...</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={notificationsEnabled}
+                  aria-label="Toggle notifications"
+                  disabled={notifSettingBusy}
+                  onClick={handleToggleNotificationsSetting}
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
+                    notificationsEnabled
+                      ? 'border-orange-400/70 bg-orange-500/80'
+                      : 'border-white/15 bg-white/10'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      notificationsEnabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
 
             {profileError && (

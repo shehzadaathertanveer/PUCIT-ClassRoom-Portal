@@ -28,6 +28,7 @@ exports.getPushStatus = catchAsync(async (req, res) => {
       publicKey: getVapidPublicKey(),
       subscriptions,
       subscriptionCount: subscriptions,
+      notificationsEnabled: req.user.notificationsEnabled !== false,
     },
   });
 });

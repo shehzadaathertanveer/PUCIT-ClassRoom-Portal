@@ -187,8 +187,12 @@ const sendWebPushToEmail = async (email, payload = {}) => {
     const user = await User.findOne({
       $or: [{ email: target }, { personalNotificationEmail: target }],
     })
-      .select("_id name email personalNotificationEmail")
+      .select("_id name email personalNotificationEmail notificationsEnabled")
       .lean();
+
+    if (user && user.notificationsEnabled === false) {
+      return { sent: 0, failed: 0, total: 0, skipped: true };
+    }
 
     const subscriptions = await PushSubscription.find(
       buildEmailSubscriptionQuery(target, user)
@@ -211,10 +215,13 @@ const sendWebPushToUser = async (userOrId, payload = {}) => {
       const id = userOrId?._id || userOrId;
       if (!id) return { sent: 0, failed: 0, total: 0 };
       user = await User.findById(id)
-        .select("_id name email personalNotificationEmail")
+        .select("_id name email personalNotificationEmail notificationsEnabled")
         .lean();
     }
     if (!user?._id) return { sent: 0, failed: 0, total: 0 };
+    if (user.notificationsEnabled === false) {
+      return { sent: 0, failed: 0, total: 0, skipped: true };
+    }
 
     const query = buildUserSubscriptionQuery(user);
     if (!query) return { sent: 0, failed: 0, total: 0 };
@@ -224,6 +231,28 @@ const sendWebPushToUser = async (userOrId, payload = {}) => {
   } catch (err) {
     console.warn("[webPush] Could not dispatch push notification:", err?.message || err);
     return { sent: 0, failed: 0, total: 0 };
+  }
+};
+
+// Remove every stored push endpoint for a user (used when they switch
+// notifications off in settings).
+const removeAllPushSubscriptionsForUser = async (userOrId) => {
+  try {
+    let user = userOrId;
+    if (!user || typeof user !== "object" || !user.email) {
+      const id = userOrId?._id || userOrId;
+      if (!id) return 0;
+      user = await User.findById(id)
+        .select("_id email personalNotificationEmail")
+        .lean();
+    }
+    const query = buildUserSubscriptionQuery(user);
+    if (!query) return 0;
+    const result = await PushSubscription.deleteMany(query);
+    return result?.deletedCount || 0;
+  } catch (err) {
+    console.warn("[webPush] Could not remove push subscriptions:", err?.message || err);
+    return 0;
   }
 };
 
@@ -255,4 +284,5 @@ module.exports = {
   sendWebPushToEmail,
   sendWebPushToUser,
   getUserPushSubscriptionCount,
+  removeAllPushSubscriptionsForUser,
 };
