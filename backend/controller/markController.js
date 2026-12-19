@@ -284,7 +284,7 @@ exports.getBulkMarkSheet = catchAsync(async (req, res, next) => {
         quizzes: (classroom.quizzes || []).sort((a, b) => {
           const na = Number((a.title || '').match(/(\d+)/)?.[1] || 0);
           const nb = Number((b.title || '').match(/(\d+)/)?.[1] || 0);
-          return nb - na;
+          return na - nb;
         }),
         assignments: classroom.assignments,
         presentations: classroom.presentations,
@@ -429,7 +429,7 @@ exports.getPendingGradingActivities = catchAsync(async (req, res, next) => {
     { key: 'quizzes', items: (classroom.quizzes || []).sort((a, b) => {
           const na = Number((a.title || '').match(/(\d+)/)?.[1] || 0);
           const nb = Number((b.title || '').match(/(\d+)/)?.[1] || 0);
-          return nb - na;
+          return na - nb;
         }) },
     { key: 'assignments', items: classroom.assignments || [] },
     { key: 'presentations', items: classroom.presentations || [] },

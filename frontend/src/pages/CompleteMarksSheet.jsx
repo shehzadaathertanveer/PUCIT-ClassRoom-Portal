@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import { useParams, useLocation, Link } from 'react-router-dom';
 import {
   ArrowLeftIcon,
   ChartBarIcon,
@@ -14,6 +14,7 @@ import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { applyVivaMultiplier, effectiveMarks } from '../utils/viva';
 import { withActorRole } from '../utils/actorRole';
+import { sortActivitiesAscending } from '../utils/activitySort';
 
 const UNGRADED_MARK = '-99';
 const BYPASS_MARK = 'B';
@@ -65,7 +66,6 @@ const CompleteMarksSheet = () => {
   const roomId = labroomId || classroomId;
   const categoryKey = decodeURIComponent(rawCategory || '').trim();
 
-  const navigate = useNavigate();
   const location = useLocation();
   const { confirm: confirmDialog } = useUI();
 
@@ -167,7 +167,7 @@ const CompleteMarksSheet = () => {
       });
     });
 
-    return [...map.values()];
+    return sortActivitiesAscending(map.values());
   }, [room, existingMarks, categoryKey, isLab]);
 
   const rowsByStudent = useMemo(() => {

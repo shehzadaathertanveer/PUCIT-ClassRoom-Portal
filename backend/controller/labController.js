@@ -1985,7 +1985,7 @@ const labroom = await Labroom.findById(labroomId)
         quizzes: (labroom.quizzes || []).sort((a, b) => {
           const na = Number((a.title || '').match(/(\d+)/)?.[1] || 0);
           const nb = Number((b.title || '').match(/(\d+)/)?.[1] || 0);
-          return nb - na;
+          return na - nb;
         }),
         assignments: labroom.assignments || [],
         presentations: labroom.presentations || [],

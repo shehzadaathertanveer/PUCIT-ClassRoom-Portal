@@ -43,6 +43,7 @@ import GradeBadge from '../components/GradeBadge';
 import RefGradingPanel from '../components/RefGradingPanel';
 import { getGradeAndGpa } from '../utils/gradeScale';
 import { withActorRole } from '../utils/actorRole';
+import { sortActivitiesAscending } from '../utils/activitySort';
 import { partitionRoster, csvPad, rosterWidths, blankRow } from '../utils/exportCsv';
 import { effectiveMarks } from '../utils/viva';
 import {
@@ -2692,7 +2693,7 @@ const studentBreakdownItems = [
           const cat = act.category;
           if (activeTab !== cat.toLowerCase()) return null;
           const targetKey = getCategoryTargetKey(cat);
-          const itemsList = [...getItemsForCategory(cat)].reverse();
+          const itemsList = sortActivitiesAscending(getItemsForCategory(cat));
 
           return (
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4 min-w-0">

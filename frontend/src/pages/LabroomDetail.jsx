@@ -47,6 +47,7 @@ import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 import { effectiveMarks } from '../utils/viva';
 import { withActorRole } from '../utils/actorRole';
+import { sortActivitiesAscending } from '../utils/activitySort';
 import {
   getItemMarkStats,
   getCategoryMarkStats,
@@ -2240,7 +2241,7 @@ const LabroomDetail = () => {
           const cat = act.category;
           if (activeTab !== cat.toLowerCase()) return null;
           const targetKey = getCategoryTargetKey(cat);
-          const itemsList = [...(labroom[targetKey] || [])].reverse();
+          const itemsList = sortActivitiesAscending(labroom[targetKey] || []);
 
           return (
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4">
