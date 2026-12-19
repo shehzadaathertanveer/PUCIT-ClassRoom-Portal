@@ -61,6 +61,10 @@ const LAB_REF_CATEGORIES = [
   { key: 'quizzes', label: 'Quizzes' },
   { key: 'assignments', label: 'Assignments' },
   { key: 'presentations', label: 'Presentations' },
+  { key: 'labParticipation', label: 'Lab Participation' },
+  { key: 'problemSolving', label: 'Problem Solving' },
+  { key: 'homework', label: 'Homework' },
+  { key: 'specialMarks', label: 'Special Marks' },
   { key: 'projects', label: 'Projects' },
   { key: 'vivas', label: 'Vivas' },
   { key: 'labActivities', label: 'Lab Activities' },
@@ -70,6 +74,15 @@ const LAB_REF_CATEGORIES = [
   { key: 'labMids', label: 'Lab Mids' },
   { key: 'labFinals', label: 'Lab Finals' },
   { key: 'finalProject', label: 'Final Project' },
+];
+
+// Every lab activity option the backend can grade. Kept in one place so the
+// settings dropdown, creation form and marksheet all offer the same set.
+const LAB_PRESET_CATEGORIES = [
+  'Lab Tasks', 'Vivas', 'Lab Tests', 'Projects', 'Quizzes', 'Assignments',
+  'Presentations', 'Lab Behaviour', 'Lab Participation', 'Problem Solving',
+  'Homework', 'Special Marks', 'Final Project', 'Lab Mids', 'Lab Finals',
+  'Lab Activities', 'Lab Worksheets', 'Troubleshooting',
 ];
 
 const LabroomDetail = () => {
@@ -294,6 +307,11 @@ const LabroomDetail = () => {
     if (clean.includes('quiz')) return 'quizzes';
     if (clean.includes('assign')) return 'assignments';
     if (clean.includes('present')) return 'presentations';
+    if (clean.includes('class participation') || clean.includes('classparticipation')) return 'labTasks';
+    if (clean.includes('particip')) return 'labParticipation';
+    if (clean.includes('problem')) return 'problemSolving';
+    if (clean.includes('homework') || clean.includes('home work')) return 'homework';
+    if (clean.includes('special')) return 'specialMarks';
     if (clean === 'mids' || clean === 'midterm' || clean.includes('lab mid') || clean.includes('labmid')) return 'labMids';
     if (clean === 'finals' || clean === 'final' || clean.includes('lab final') || clean.includes('labfinal')) return 'labFinals';
     if (clean.includes('activ')) return 'labActivities';
@@ -429,8 +447,13 @@ const LabroomDetail = () => {
         : defaultActs;
 
       setEditSessionalActivities(activities.map(a => ({ ...a })));
-      if (activities.length > 0 && !itemCategory) {
-        setItemCategory(activities[0].category);
+      const activityCategories = activities.map(a => a.category).filter(Boolean);
+      if (activityCategories.length > 0) {
+        const firstCategory = activityCategories[0];
+        // Keep the current selection only when it is still offered; otherwise
+        // fall back to the first activity so the visible option and state agree.
+        setItemCategory((prev) => (activityCategories.includes(prev) ? prev : firstCategory));
+        setExcelCategory((prev) => (activityCategories.includes(prev) ? prev : firstCategory));
       }
 
       try {
@@ -3388,8 +3411,6 @@ const LabroomDetail = () => {
                 
                 <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                   {editSessionalActivities.map((act, index) => {
-                    const presetCategories = ['Lab Tasks', 'Vivas', 'Lab Tests', 'Projects', 'Quizzes', 'Assignments'];
-
                     return (
                       <div key={index} className="lm-inset flex items-center gap-2 p-2">
                         <select
@@ -3402,10 +3423,10 @@ const LabroomDetail = () => {
                           }}
                           className="lm-field flex-1 min-w-0 !rounded-lg !py-1.5 !px-2.5 font-mono uppercase !text-xs"
                         >
-                          {!presetCategories.includes(act.category) && (
+                          {!LAB_PRESET_CATEGORIES.includes(act.category) && (
                             <option value={act.category} key={`current-${act.category}`}>{act.category}</option>
                           )}
-                          {presetCategories.map(cat => (
+                          {LAB_PRESET_CATEGORIES.map(cat => (
                             <option key={cat} value={cat}>{cat}</option>
                           ))}
                         </select>

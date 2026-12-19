@@ -33,7 +33,7 @@ const getRollDigits = (rollNo = '') => {
 // =============================================================================
 // HELPER: Normalize Lab Target Keys Safely (Mapped to Expanded Lab Schema)
 // =============================================================================
-const LAB_CATEGORY_KEYS = ['labTasks','vivas','labTests','projects','quizzes','assignments','presentations','finalProject','labMids','labFinals','labActivities','labBehavior','labWorksheets','troubleshooting'];
+const LAB_CATEGORY_KEYS = ['labTasks','vivas','labTests','projects','quizzes','assignments','presentations','labParticipation','problemSolving','homework','specialMarks','finalProject','labMids','labFinals','labActivities','labBehavior','labWorksheets','troubleshooting'];
 const getNormalizedLabTargetKey = (rawType = '') => {
   // Pass canonical schema keys straight through so the resolver is idempotent.
   const raw = String(rawType || '').trim();
@@ -48,6 +48,14 @@ const getNormalizedLabTargetKey = (rawType = '') => {
   if (clean.includes('quiz')) return 'quizzes';
   if (clean.includes('assign')) return 'assignments';
   if (clean.includes('present')) return 'presentations';
+  // Older labs created with the dashboard's "Class Participation" option stored
+  // their items under labTasks; keep resolving that legacy label there so those
+  // marks stay visible. The new "Lab Participation" option uses its own bucket.
+  if (clean.includes('class participation') || clean.includes('classparticipation')) return 'labTasks';
+  if (clean.includes('particip')) return 'labParticipation';
+  if (clean.includes('problem')) return 'problemSolving';
+  if (clean.includes('homework') || clean.includes('home work')) return 'homework';
+  if (clean.includes('special')) return 'specialMarks';
   if (clean === 'mids' || clean === 'midterm' || clean.includes('lab mid') || clean.includes('labmid')) return 'labMids';
   if (clean === 'finals' || clean === 'final' || clean.includes('lab final') || clean.includes('labfinal')) return 'labFinals';
   if (clean.includes('activ')) return 'labActivities';
@@ -57,7 +65,8 @@ const getNormalizedLabTargetKey = (rawType = '') => {
   
   const standardKeys = [
     'labTasks', 'vivas', 'labTests', 'projects', 'quizzes', 'assignments',
-    'presentations', 'finalProject', 'labMids', 'labFinals',
+    'presentations', 'labParticipation', 'problemSolving', 'homework', 'specialMarks',
+    'finalProject', 'labMids', 'labFinals',
     'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'
   ];
   
@@ -76,7 +85,8 @@ const getNormalizedLabTargetKey = (rawType = '') => {
 // recorded scores to the new schema key instead of wiping the old activity.
 const LAB_ARRAY_KEYS = [
   'labTasks', 'vivas', 'labTests', 'projects', 'quizzes', 'assignments',
-  'presentations', 'finalProject', 'labMids', 'labFinals',
+  'presentations', 'labParticipation', 'problemSolving', 'homework', 'specialMarks',
+  'finalProject', 'labMids', 'labFinals',
   'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'
 ];
 
@@ -323,6 +333,11 @@ exports.setLabroomRoster = catchAsync(async (req, res, next) => {
             quizzes: [],
             assignments: [],
             presentations: [],
+            labTests: [],
+            labParticipation: [],
+            problemSolving: [],
+            homework: [],
+            specialMarks: [],
             vivas: [],
             projects: [],
             finalProject: [],
@@ -491,8 +506,8 @@ exports.addStudentToLabroom = catchAsync(async (req, res, next) => {
       $setOnInsert: { 
         labroom: targetLabId, 
         student: studentId, 
-        labTasks: [], quizzes: [], assignments: [], presentations: [], 
-        vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [], 
+        labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
+        vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
         labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [] 
       } 
     },
@@ -789,8 +804,8 @@ exports.addStudentByRollNo = catchAsync(async (req, res, next) => {
       $setOnInsert: { 
         labroom: targetLabId, 
         student: student._id, 
-        labTasks: [], quizzes: [], assignments: [], presentations: [], 
-        vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [], 
+        labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
+        vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
         labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [] 
       } 
     },
@@ -947,8 +962,8 @@ exports.bulkApproveAvailableLabStudents = catchAsync(async (req, res, next) => {
           $setOnInsert: { 
             labroom: labroomId, 
             student: student._id, 
-            labTasks: [], quizzes: [], assignments: [], presentations: [], 
-            vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [], 
+            labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
+            vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
             labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [] 
           } 
         },
@@ -1029,8 +1044,8 @@ exports.addStudentsBySuffixRolls = catchAsync(async (req, res, next) => {
           $setOnInsert: { 
             labroom: targetLabId, 
             student: student._id, 
-            labTasks: [], quizzes: [], assignments: [], presentations: [], 
-            vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [], 
+            labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
+            vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
             labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [] 
           } 
         },
@@ -1117,8 +1132,8 @@ exports.addBulkLabStudentsByRange = catchAsync(async (req, res, next) => {
           $setOnInsert: { 
             labroom: targetLabId, 
             student: student._id, 
-            labTasks: [], quizzes: [], assignments: [], presentations: [], 
-            vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [], 
+            labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
+            vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
             labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [] 
           } 
         },
@@ -1197,8 +1212,8 @@ exports.addDropLabSeniorsList = catchAsync(async (req, res, next) => {
           $setOnInsert: { 
             labroom: targetLabId, 
             student: student._id, 
-            labTasks: [], quizzes: [], assignments: [], presentations: [], 
-            vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [], 
+            labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
+            vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
             labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [] 
           } 
         },
@@ -1293,8 +1308,8 @@ exports.updateWholeClassLabMarks = catchAsync(async (req, res, next) => {
       markRec = await LabMark.create({ 
         labroom: labroomId, 
         student: scoreEntry.studentId, 
-        labTasks: [], quizzes: [], assignments: [], presentations: [], 
-        vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [], 
+        labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
+        vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
         labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [] 
       });
     }
@@ -1549,8 +1564,8 @@ exports.createLabGradedItem = catchAsync(async (req, res, next) => {
       markDoc = await LabMark.create({
         labroom: labroomId,
         student: studId,
-        labTasks: [], quizzes: [], assignments: [], presentations: [], 
-        vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [], 
+        labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
+        vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
         labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: []
       });
     }
@@ -1964,6 +1979,7 @@ const labroom = await Labroom.findById(labroomId)
         labName: labroom.labName,
         sectionPrefix: labroom.sectionPrefix,
         labTasks: labroom.labTasks || [],
+        labTests: labroom.labTests || [],
         quizzes: (labroom.quizzes || []).sort((a, b) => {
           const na = Number((a.title || '').match(/(\d+)/)?.[1] || 0);
           const nb = Number((b.title || '').match(/(\d+)/)?.[1] || 0);
@@ -1971,6 +1987,10 @@ const labroom = await Labroom.findById(labroomId)
         }),
         assignments: labroom.assignments || [],
         presentations: labroom.presentations || [],
+        labParticipation: labroom.labParticipation || [],
+        problemSolving: labroom.problemSolving || [],
+        homework: labroom.homework || [],
+        specialMarks: labroom.specialMarks || [],
         vivas: labroom.vivas || [],
         projects: labroom.projects || [],
         finalProject: labroom.finalProject || [],
@@ -2124,7 +2144,7 @@ exports.syncExcelLabMarks = catchAsync(async (req, res, next) => {
       markDoc = new LabMark({
         labroom: labroomId,
         student: studentId,
-        labTasks: [], quizzes: [], assignments: [], presentations: [],
+        labTasks: [], quizzes: [], assignments: [], presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [], labTests: [],
         vivas: [], projects: [], finalProject: [], labMids: [], labFinals: [],
         labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: []
       });

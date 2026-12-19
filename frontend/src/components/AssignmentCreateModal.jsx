@@ -4,12 +4,14 @@ import { uploadToCloudinary } from '../utils/cloudinary';
 import { invalidateAssignments } from './AssignmentNoticeBar';
 
 const CLASS_KEYS = ['quizzes', 'assignments', 'presentations', 'projects', 'homework', 'classActivities', 'classParticipation', 'vivas', 'specialMarks'];
-const LAB_KEYS = ['labTasks', 'labTests', 'quizzes', 'assignments', 'presentations', 'vivas', 'projects', 'finalProject', 'labMids', 'labFinals', 'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'];
+const LAB_KEYS = ['labTasks', 'labTests', 'quizzes', 'assignments', 'presentations', 'labParticipation', 'problemSolving', 'homework', 'specialMarks', 'vivas', 'projects', 'finalProject', 'labMids', 'labFinals', 'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'];
 const ALIASES = {
   quiz: 'quizzes', assignment: 'assignments', presentation: 'presentations', project: 'projects',
   classactivity: 'classActivities', classparticipation: 'classParticipation', viva: 'vivas', specialmark: 'specialMarks',
   labtask: 'labTasks', labtest: 'labTests', finalproject: 'finalProject', labmid: 'labMids', labfinal: 'labFinals',
-  labactivity: 'labActivities', labbehavior: 'labBehavior', labworksheet: 'labWorksheets',
+  labactivity: 'labActivities', labbehavior: 'labBehavior', labbehaviour: 'labBehavior', labworksheet: 'labWorksheets',
+  labparticipation: 'labParticipation', problemsolving: 'problemSolving', homework: 'homework', specialmarks: 'specialMarks',
+  troubleshooting: 'troubleshooting',
 };
 
 const resolveKey = (roomType, label) => {
@@ -17,6 +19,9 @@ const resolveKey = (roomType, label) => {
   const raw = String(label || '').trim();
   if (keys.includes(raw)) return raw;
   const compact = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  // Legacy labs created with "Class Participation" stored their items under
+  // labTasks, so route that label there instead of the classroom key.
+  if (roomType === 'LABROOM' && compact === 'classparticipation') return 'labTasks';
   const resolved = ALIASES[compact] || keys.find((key) => key.toLowerCase() === compact) || '';
   return keys.includes(resolved) ? resolved : '';
 };

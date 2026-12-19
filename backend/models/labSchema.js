@@ -225,6 +225,8 @@ const labRoomSchema = new mongoose.Schema(
     quizzes: [labEvaluationItemSchema],
     assignments: [labEvaluationItemSchema],
     presentations: [labEvaluationItemSchema],
+    labParticipation: [labEvaluationItemSchema],
+    problemSolving: [labEvaluationItemSchema],
     vivas: [labEvaluationItemSchema],
     projects: [labEvaluationItemSchema],
     homework: [labEvaluationItemSchema],

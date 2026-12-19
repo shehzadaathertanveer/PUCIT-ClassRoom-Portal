@@ -60,6 +60,11 @@ const labTargetKey = (catName = '') => {
   if (clean.includes('quiz')) return 'quizzes';
   if (clean.includes('assign')) return 'assignments';
   if (clean.includes('present')) return 'presentations';
+  if (clean.includes('class participation') || clean.includes('classparticipation')) return 'labTasks';
+  if (clean.includes('particip')) return 'labParticipation';
+  if (clean.includes('problem')) return 'problemSolving';
+  if (clean.includes('homework') || clean.includes('home work')) return 'homework';
+  if (clean.includes('special')) return 'specialMarks';
   if (clean === 'mids' || clean === 'midterm' || clean.includes('lab mid') || clean.includes('labmid')) return 'labMids';
   if (clean === 'finals' || clean === 'final' || clean.includes('lab final') || clean.includes('labfinal')) return 'labFinals';
   if (clean.includes('activ')) return 'labActivities';

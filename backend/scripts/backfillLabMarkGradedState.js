@@ -42,7 +42,8 @@ dotenv.config({ path: path.join(__dirname, '..', 'config', 'config.env'), overri
 
 const CATEGORIES = [
   'labTasks', 'vivas', 'labTests', 'projects', 'quizzes', 'assignments',
-  'presentations', 'finalProject', 'labMids', 'labFinals',
+  'presentations', 'labParticipation', 'problemSolving', 'homework', 'specialMarks',
+  'finalProject', 'labMids', 'labFinals',
   'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'
 ];
 

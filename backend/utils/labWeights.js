@@ -40,13 +40,22 @@
 const VALID_STANDARD_CATEGORIES = [
   'labTasks', 'vivas', 'labTests', 'projects', 'quizzes', 'assignments',
   'presentations', 'finalProject', 'labMids', 'labFinals',
-  'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'
+  'labActivities', 'labBehavior', 'labParticipation', 'problemSolving',
+  'labWorksheets', 'troubleshooting', 'homework', 'specialMarks'
 ];
 
 const { effectiveMarks } = require('./viva');
 
+// Labels like "Lab Behaviour" must resolve to the canonical `labBehavior` key
+// just like the American spelling does. Legacy labrooms created with the
+// dashboard's "Class Participation" option stored their items under labTasks,
+// so that label keeps pointing at labTasks; "Lab Participation" is its own key.
+const normalizeLabel = (s) => String(s || '')
+  .replace(/behaviour/gi, 'behavior')
+  .replace(/class\s*participation/gi, 'lab tasks');
+
 const normKey = (s) =>
-  String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  normalizeLabel(s).toLowerCase().replace(/[^a-z0-9]/g, '')
     .replace(/ies$/, 'y').replace(/sses$/, 'ss').replace(/([^s])s$/, '$1');
 
 /**

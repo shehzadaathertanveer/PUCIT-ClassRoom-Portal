@@ -57,9 +57,9 @@ const CLASSROOM_ARRAYS = [
 ];
 const LAB_ARRAYS = [
   'labTasks', 'labTests', 'quizzes', 'assignments', 'presentations', 'vivas',
-  'projects', 'homework', 'classParticipation', 'specialMarks', 'finalProject',
-  'labMids', 'labFinals', 'labActivities', 'labBehavior', 'labWorksheets',
-  'troubleshooting'
+  'projects', 'labParticipation', 'problemSolving', 'homework', 'classParticipation',
+  'specialMarks', 'finalProject', 'labMids', 'labFinals', 'labActivities',
+  'labBehavior', 'labWorksheets', 'troubleshooting'
 ];
 // Strictly single-entry exams, stored as a subdocument rather than an array.
 const SINGLE_EXAMS = ['mids', 'finals', 'finalProject'];

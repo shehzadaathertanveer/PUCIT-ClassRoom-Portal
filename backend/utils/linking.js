@@ -33,6 +33,10 @@ const LAB_CATEGORY_LABELS = {
   quizzes: 'Quizzes',
   assignments: 'Assignments',
   presentations: 'Presentations',
+  labParticipation: 'Lab Participation',
+  problemSolving: 'Problem Solving',
+  homework: 'Homework',
+  specialMarks: 'Special Marks',
   vivas: 'Vivas',
   projects: 'Projects',
   finalProject: 'Final Project',
@@ -76,8 +80,8 @@ const CLASS_TO_LAB_COUNTERPART = {
   finals: 'labFinals',
   classActivities: 'labActivities',
   homework: 'labWorksheets',
-  classParticipation: 'labBehavior',
-  specialMarks: 'labBehavior',
+  classParticipation: 'labParticipation',
+  specialMarks: 'specialMarks',
 };
 
 const norm = (s) => String(s || '').trim().toLowerCase();
@@ -167,8 +171,13 @@ function categoryKeyFromLabel(type, rawLabel) {
   if (clean.includes('quiz')) return 'quizzes';
   if (clean.includes('assign')) return 'assignments';
   if (clean.includes('present')) return 'presentations';
+  if (clean.includes('class participation') || clean.includes('classparticipation')) return 'labTasks';
+  if (clean.includes('particip')) return 'labParticipation';
+  if (clean.includes('problem')) return 'problemSolving';
   if (clean.includes('viva')) return 'vivas';
   if (clean.includes('project')) return 'projects';
+  if (clean.includes('homework') || clean.includes('home work')) return 'homework';
+  if (clean.includes('special')) return 'specialMarks';
   if (clean.includes('worksheet')) return 'labWorksheets';
   if (clean.includes('behavior') || clean.includes('behaviour')) return 'labBehavior';
   if (clean.includes('troubleshoot')) return 'troubleshooting';

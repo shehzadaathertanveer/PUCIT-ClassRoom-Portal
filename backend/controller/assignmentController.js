@@ -19,7 +19,7 @@ const {
 } = require('../utils/cloudinaryCleanup');
 
 const CLASS_KEYS = ['quizzes', 'assignments', 'presentations', 'projects', 'homework', 'classActivities', 'classParticipation', 'vivas', 'specialMarks'];
-const LAB_KEYS = ['labTasks', 'labTests', 'quizzes', 'assignments', 'presentations', 'vivas', 'projects', 'finalProject', 'labMids', 'labFinals', 'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'];
+const LAB_KEYS = ['labTasks', 'labTests', 'quizzes', 'assignments', 'presentations', 'labParticipation', 'problemSolving', 'homework', 'specialMarks', 'vivas', 'projects', 'finalProject', 'labMids', 'labFinals', 'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'];
 const UNIT_MULTIPLIERS = { B: 1, KB: 1024, MB: 1024 * 1024, GB: 1024 * 1024 * 1024 };
 const ALLOWED_TYPES = ['pdf', 'zip', 'doc', 'docx', 'ppt', 'pptx', 'png', 'jpg', 'jpeg'];
 const INSTRUCTION_FILE_LIMIT = 10 * 1024 * 1024;

@@ -19,7 +19,8 @@ const { applyVivaMultiplier, normalizeVivaScore, withVivaAdjusted, effectiveMark
 const VALID_STANDARD_CATEGORIES = [
   'labTasks', 'vivas', 'labTests', 'projects', 'quizzes', 'assignments',
   'presentations', 'finalProject', 'labMids', 'labFinals',
-  'labActivities', 'labBehavior', 'labWorksheets', 'troubleshooting'
+  'labActivities', 'labBehavior', 'labParticipation', 'problemSolving',
+  'labWorksheets', 'troubleshooting', 'homework', 'specialMarks'
 ];
 
 // Helper: Normalizes input categories to match schema arrays safely
@@ -33,6 +34,12 @@ const RESOLVE_LAB_CATEGORY = (raw = '') => {
   if (clean.includes('quiz')) return 'quizzes';
   if (clean.includes('assign')) return 'assignments';
   if (clean.includes('present')) return 'presentations';
+  // Legacy "Class Participation" labrooms stored their items under labTasks.
+  if (clean.includes('class participation') || clean.includes('classparticipation')) return 'labTasks';
+  if (clean.includes('particip')) return 'labParticipation';
+  if (clean.includes('problem')) return 'problemSolving';
+  if (clean.includes('homework') || clean.includes('home work')) return 'homework';
+  if (clean.includes('special')) return 'specialMarks';
   if (clean === 'mids' || clean === 'midterm' || clean.includes('lab mid') || clean.includes('labmid')) return 'labMids';
   if (clean === 'finals' || clean === 'final' || clean.includes('lab final') || clean.includes('labfinal')) return 'labFinals';
   if (clean.includes('activ')) return 'labActivities';
@@ -161,6 +168,10 @@ exports.getBulkLabMarkSheet = catchAsync(async (req, res, next) => {
         }),
         assignments: labroom.assignments || [],
         presentations: labroom.presentations || [],
+        labParticipation: labroom.labParticipation || [],
+        problemSolving: labroom.problemSolving || [],
+        homework: labroom.homework || [],
+        specialMarks: labroom.specialMarks || [],
         finalProject: labroom.finalProject || [],
         labMids: labroom.labMids || [],
         labFinals: labroom.labFinals || [],
@@ -337,7 +348,8 @@ exports.getLabroomAnalytics = catchAsync(async (req, res, next) => {
         labroom: labroomId,
         student: userId,
         labTasks: [], vivas: [], labTests: [], projects: [], quizzes: [], assignments: [],
-        presentations: [], finalProject: [], labMids: [], labFinals: [],
+        presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [],
+        finalProject: [], labMids: [], labFinals: [],
         labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: []
       };
     }
@@ -909,7 +921,8 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
         labroom: labroomId,
         student: entry.studentId,
         labTasks: [], vivas: [], labTests: [], projects: [], quizzes: [], assignments: [],
-        presentations: [], finalProject: [], labMids: [], labFinals: [],
+        presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [],
+        finalProject: [], labMids: [], labFinals: [],
         labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [],
         createdBy: req.user._id,
         createdByName: req.user.name || '',
@@ -1189,7 +1202,8 @@ exports.updateSingleStudentLabMark = catchAsync(async (req, res, next) => {
       labroom: labroomId,
       student: studentId,
       labTasks: [], vivas: [], labTests: [], projects: [], quizzes: [], assignments: [],
-      presentations: [], finalProject: [], labMids: [], labFinals: [],
+      presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [],
+      finalProject: [], labMids: [], labFinals: [],
       labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: [],
       createdBy: req.user._id,
       createdByName: req.user.name || '',
@@ -1342,7 +1356,8 @@ exports.getStudentLabMarks = catchAsync(async (req, res, next) => {
       labroom: labroomId,
       student: studentId,
       labTasks: [], vivas: [], labTests: [], projects: [], quizzes: [], assignments: [],
-      presentations: [], finalProject: [], labMids: [], labFinals: [],
+      presentations: [], labParticipation: [], problemSolving: [], homework: [], specialMarks: [],
+      finalProject: [], labMids: [], labFinals: [],
       labActivities: [], labBehavior: [], labWorksheets: [], troubleshooting: []
     });
     markDoc = await LabMark.findById(markDoc._id)
@@ -1556,7 +1571,7 @@ exports.autoBypassLabCategory = catchAsync(async (req, res, next) => {
 exports.getLabBypassLimits = catchAsync(async (req, res, next) => {
   const { labroomId } = req.params;
   const labroom = await Labroom.findById(labroomId)
-    .select('labName bypassLimits labTasks quizzes assignments presentations vivas labTests projects troubleshooting labWorksheets labBehavior labActivities labMids labFinals finalProject sessionalActivities')
+    .select('labName bypassLimits labTasks quizzes assignments presentations labParticipation problemSolving vivas labTests projects troubleshooting labWorksheets labBehavior labActivities labMids labFinals finalProject homework specialMarks sessionalActivities')
     .lean();
   if (!labroom) return next(new AppError('Labroom not found!', 404));
 

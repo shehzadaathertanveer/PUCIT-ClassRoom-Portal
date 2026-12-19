@@ -2516,16 +2516,17 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                             <option value="Quizzes">Quizzes</option>
                             <option value="Assignments">Assignments</option>
                             <option value="Presentations">Presentations</option>
+                            <option value="Lab Behaviour">Lab Behaviour</option>
+                            <option value="Lab Participation">Lab Participation</option>
+                            <option value="Problem Solving">Problem Solving</option>
                             <option value="Vivas">Vivas</option>
                             <option value="Projects">Projects</option>
                             <option value="Homework">Homework</option>
-                            <option value="Class Participation">Class Participation</option>
                             <option value="Special Marks">Special Marks</option>
                             <option value="Final Project">Final Project</option>
                             <option value="Lab Mids">Lab Mids</option>
                             <option value="Lab Finals">Lab Finals</option>
                             <option value="Lab Activities">Lab Activities</option>
-                            <option value="Lab Behavior">Lab Behavior</option>
                             <option value="Lab Worksheets">Lab Worksheets</option>
                             <option value="Troubleshooting">Troubleshooting</option>
                           </select>
