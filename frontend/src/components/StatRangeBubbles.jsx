@@ -12,20 +12,20 @@
 
 const ACCENTS = {
   orange: {
-    avg: 'border-orange-400/40 bg-orange-400/10 text-orange-200',
-    label: 'text-orange-300',
+    avg: 'border-white/15 bg-white/[0.06] text-slate-50',
+    label: 'text-slate-300',
   },
   blue: {
-    avg: 'border-blue-400/40 bg-blue-400/10 text-blue-200',
-    label: 'text-blue-300',
+    avg: 'border-white/15 bg-white/[0.06] text-slate-50',
+    label: 'text-slate-300',
   },
   cyan: {
-    avg: 'border-cyan-400/40 bg-cyan-400/10 text-cyan-200',
-    label: 'text-cyan-300',
+    avg: 'border-white/15 bg-white/[0.06] text-slate-50',
+    label: 'text-slate-300',
   },
   emerald: {
-    avg: 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200',
-    label: 'text-emerald-300',
+    avg: 'border-white/15 bg-white/[0.06] text-slate-50',
+    label: 'text-slate-300',
   },
 };
 
@@ -57,8 +57,8 @@ const StatRangeBubbles = ({
       label: 'Min',
       value: minValue,
       student: stats.minStudent,
-      tone: 'border-rose-400/30 bg-rose-400/[0.07] text-rose-200',
-      labelTone: 'text-rose-300',
+      tone: 'border-white/10 bg-white/[0.03] text-slate-200',
+      labelTone: 'text-slate-400',
     },
     {
       key: 'avg',
@@ -73,8 +73,8 @@ const StatRangeBubbles = ({
       label: 'Max',
       value: maxValue,
       student: stats.maxStudent,
-      tone: 'border-emerald-400/30 bg-emerald-400/[0.07] text-emerald-200',
-      labelTone: 'text-emerald-300',
+      tone: 'border-white/10 bg-white/[0.03] text-slate-200',
+      labelTone: 'text-slate-400',
     },
   ];
 

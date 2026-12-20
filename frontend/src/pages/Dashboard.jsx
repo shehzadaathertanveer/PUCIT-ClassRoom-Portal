@@ -1286,83 +1286,113 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               </div>
             </div>
 
-            <div className={`grid w-full gap-2 lg:flex lg:flex-wrap lg:items-center lg:justify-end lg:w-auto shrink-0 ${isAdmin ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2 sm:flex'}`}>
-              {isTeacherOrAdmin && (
+            {!isAdmin && (
+              <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center lg:w-auto lg:justify-end">
+                {isTeacherOrAdmin && (
+                  <button
+                    onClick={() => setIsModalOpen(true)}
+                    className="lm-btn col-span-2 w-full !py-2.5 sm:w-auto"
+                  >
+                    <PlusIcon className="w-4 h-4" />
+                    Create Course
+                  </button>
+                )}
+
                 <button
-                  onClick={() => setIsModalOpen(true)}
-                  className={`lm-btn w-full ${isAdmin ? 'col-span-2 sm:col-span-3 lg:w-auto' : 'col-span-2 sm:w-auto'} !py-2.5`}
+                  onClick={openProfileModal}
+                  className="lm-btn-ghost w-full sm:w-auto"
                 >
-                  <PlusIcon className="w-4 h-4" />
-                  Create Course
+                  <Cog6ToothIcon className="w-4 h-4" />
+                  Profile
                 </button>
-              )}
+
+                <button
+                  onClick={logout}
+                  className="lm-btn-ghost w-full border-red-500/35 bg-red-950/55 text-red-200 hover:text-red-50 sm:w-auto"
+                >
+                  <ArrowRightOnRectangleIcon className="w-4 h-4" />
+                  Logout
+                </button>
+              </div>
+            )}
+          </div>
+
+          {isAdmin && (
+            <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-4 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-center">
+              <button
+                onClick={() => setIsModalOpen(true)}
+                className="lm-btn col-span-2 w-full !py-2.5 sm:col-span-3 lg:w-auto"
+              >
+                <PlusIcon className="w-4 h-4" />
+                Create Course
+              </button>
 
               <button
                 onClick={openProfileModal}
-                className="lm-btn-ghost w-full sm:w-auto"
+                className="lm-btn-ghost w-full lg:w-auto"
               >
                 <Cog6ToothIcon className="w-4 h-4" />
                 Profile
               </button>
 
-            {user?.role === 'ADMIN' && (
-              <>
-                <button
-                  onClick={() => { setIsApproveModalOpen(true); fetchAdminData({ force: true }); }}
-                  className="lm-btn-ghost w-full lg:w-auto text-purple-200 hover:text-purple-100"
-                >
-                  <ShieldCheckIcon className="w-4 h-4" />
-                  Teachers {pendingTeachers.length > 0 && `(${pendingTeachers.length})`}
-                </button>
-                <button
-                  onClick={() => setIsMaintenanceModalOpen(true)}
-                  className={`lm-btn-ghost w-full lg:w-auto ${
-                    maintenance?.isUnderMaintenance
-                      ? 'border-red-500/40 bg-red-950/60 text-red-300 animate-pulse'
-                      : 'border-emerald-500/30 bg-emerald-950/60 text-emerald-300'
-                  }`}
-                >
-                  Maint: {maintenance?.isUnderMaintenance ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  onClick={handleToggleFresherMode}
-                  disabled={togglingFresherMode || fresherMode === null}
-                  className={`lm-btn-ghost w-full lg:w-auto disabled:opacity-50 disabled:cursor-not-allowed ${
-                    fresherMode
-                      ? 'border-sky-500/30 bg-sky-950/60 text-sky-300'
-                      : 'text-slate-400'
-                  }`}
-                >
-                  Fresher Reg: {fresherMode === null ? '…' : fresherMode ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  onClick={() => { setIsOtpLookupOpen(true); setOtpLookupResult(null); setOtpLookupError(''); setOtpLookupQuery(''); }}
-                  title="Trace where a registration OTP was delivered"
-                  className="lm-btn-ghost w-full lg:w-auto text-teal-200 hover:text-teal-100"
-                >
-                  <MagnifyingGlassIcon className="w-4 h-4" />
-                  OTP Lookup
-                </button>
-                <button
-                  onClick={handleRepairStudents}
-                  disabled={repairingStudents}
-                  title={repairMessage || 'Dry-run preview, then confirm to fix student emails/roll numbers'}
-                  className="lm-btn-ghost w-full lg:w-auto border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {repairingStudents ? 'Repairing…' : 'Fix Student Emails'}
-                </button>
-              </>
-            )}
+              <button
+                onClick={() => { setIsApproveModalOpen(true); fetchAdminData({ force: true }); }}
+                className="lm-btn-ghost w-full text-purple-200 hover:text-purple-100 lg:w-auto"
+              >
+                <ShieldCheckIcon className="w-4 h-4" />
+                Teachers {pendingTeachers.length > 0 && `(${pendingTeachers.length})`}
+              </button>
+
+              <button
+                onClick={() => setIsMaintenanceModalOpen(true)}
+                className={`lm-btn-ghost w-full lg:w-auto ${
+                  maintenance?.isUnderMaintenance
+                    ? 'border-red-500/40 bg-red-950/60 text-red-300 animate-pulse'
+                    : 'border-emerald-500/30 bg-emerald-950/60 text-emerald-300'
+                }`}
+              >
+                Maint: {maintenance?.isUnderMaintenance ? 'ON' : 'OFF'}
+              </button>
+
+              <button
+                onClick={handleToggleFresherMode}
+                disabled={togglingFresherMode || fresherMode === null}
+                className={`lm-btn-ghost w-full disabled:cursor-not-allowed disabled:opacity-50 lg:w-auto ${
+                  fresherMode
+                    ? 'border-sky-500/30 bg-sky-950/60 text-sky-300'
+                    : 'text-slate-400'
+                }`}
+              >
+                Fresher Reg: {fresherMode === null ? '…' : fresherMode ? 'ON' : 'OFF'}
+              </button>
+
+              <button
+                onClick={() => { setIsOtpLookupOpen(true); setOtpLookupResult(null); setOtpLookupError(''); setOtpLookupQuery(''); }}
+                title="Trace where a registration OTP was delivered"
+                className="lm-btn-ghost w-full text-teal-200 hover:text-teal-100 lg:w-auto"
+              >
+                <MagnifyingGlassIcon className="w-4 h-4" />
+                OTP Lookup
+              </button>
+
+              <button
+                onClick={handleRepairStudents}
+                disabled={repairingStudents}
+                title={repairMessage || 'Dry-run preview, then confirm to fix student emails/roll numbers'}
+                className="lm-btn-ghost w-full border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 lg:w-auto"
+              >
+                {repairingStudents ? 'Repairing…' : 'Fix Student Emails'}
+              </button>
 
               <button
                 onClick={logout}
-                className={`lm-btn-ghost w-full sm:w-auto border-red-500/35 bg-red-950/55 text-red-200 hover:text-red-50 ${isAdmin ? 'col-span-2 sm:col-span-1 lg:col-span-1' : ''}`}
+                className="lm-btn-ghost col-span-2 w-full border-red-500/35 bg-red-950/55 text-red-200 hover:text-red-50 sm:col-span-1 lg:w-auto"
               >
                 <ArrowRightOnRectangleIcon className="w-4 h-4" />
                 Logout
               </button>
             </div>
-          </div>
+          )}
 
           {!isAdmin && (
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-4 border-t border-white/[0.08] pt-4">

@@ -2012,7 +2012,7 @@ const studentBreakdownItems = [
             </div>
           </div>
 
-          <ScrollStrip label="Classroom controls" className="px-0.5">
+          <ScrollStrip label="Classroom controls" className="px-0.5 lm-strip-wrap-wide">
             {user?.role === 'STUDENT' && !isAssignedTa && (
               <button type="button" onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost shrink-0 border-amber-500/40 text-amber-300 hover:text-amber-200">
                 <ExclamationTriangleIcon className="w-4 h-4" />
@@ -2525,14 +2525,14 @@ const studentBreakdownItems = [
                       </div>
                       <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-2">
                         {[
-                          { key: 'Sessional', field: 'sessionalPercentage', color: 'text-amber-200', stats: getComponentStatsFor('sessionalPercentage') },
-                          { key: 'Mids', field: 'midsPercentage', color: 'text-orange-200', stats: getExamStats('mids') },
-                          { key: 'Finals', field: 'finalsPercentage', color: 'text-rose-200', stats: getExamStats('finals') },
+                          { key: 'Sessional', field: 'sessionalPercentage', color: 'text-slate-100', stats: getComponentStatsFor('sessionalPercentage') },
+                          { key: 'Mids', field: 'midsPercentage', color: 'text-slate-100', stats: getExamStats('mids') },
+                          { key: 'Finals', field: 'finalsPercentage', color: 'text-slate-100', stats: getExamStats('finals') },
                         ].map(c => (
                           <div key={c.key} className="lm-inset p-2.5 space-y-1.5 min-w-0">
                             <span className="lm-field-label whitespace-nowrap">{c.key}</span>
-                            <p className={`font-mono font-black text-lg sm:text-xl leading-none whitespace-nowrap ${c.color}`}>
-                              {Number(c.stats.average.pct).toFixed(2)}<small className="text-[10px] text-slate-500">%</small>
+                            <p className={`font-mono font-black text-base leading-none whitespace-nowrap ${c.color}`}>
+                              {Number(c.stats.average.pct).toFixed(2)}<small className="ml-0.5 text-xs text-slate-400">%</small>
                             </p>
                             <div className="lm-progress">
                               <span style={{ width: `${Math.max(0, Math.min(100, Number(c.stats.average.pct) || 0))}%` }} />
@@ -2614,7 +2614,7 @@ const studentBreakdownItems = [
                             <article key={catKey} className="lm-subcard p-3.5 sm:p-4 min-w-0 flex flex-col gap-3">
                               <div className="flex items-start justify-between gap-2 min-w-0">
                                 <div className="min-w-0">
-                                  <h4 className="text-xs sm:text-sm font-extrabold text-orange-200 uppercase tracking-wide break-words">{metric.label}</h4>
+                                  <h4 className="text-xs sm:text-sm font-extrabold text-slate-100 uppercase tracking-wide break-words">{metric.label}</h4>
                                   <p className="lm-metric-sub !mt-0">{prog.graded}/{prog.total} graded</p>
                                 </div>
                                 <span className={`lm-room-pill lm-room-pill-accent shrink-0 ${getAvgColor(avg)}`}>{avg}%</span>
@@ -2662,7 +2662,7 @@ const studentBreakdownItems = [
                 <div className="lm-profile-row">
                   <span className="lm-profile-label">Enrollment</span>
                   <span className="lm-profile-value font-mono">
-                    <strong className="text-orange-200">{totalStudentsCount}</strong>
+                    <strong className="text-slate-100">{totalStudentsCount}</strong>
                     <span className="text-slate-500"> / </span>
                     {classroom.maxCapacity || 50} max
                   </span>
@@ -2682,7 +2682,7 @@ const studentBreakdownItems = [
                 </div>
                 <div className="lm-profile-row">
                   <span className="lm-profile-label">TAs Assigned</span>
-                  <span className="lm-profile-value font-mono font-bold text-cyan-300">{(classroom.tas || []).length} Active TAs</span>
+                  <span className="lm-profile-value font-mono font-bold text-slate-100">{(classroom.tas || []).length} Active TAs</span>
                 </div>
               </div>
 

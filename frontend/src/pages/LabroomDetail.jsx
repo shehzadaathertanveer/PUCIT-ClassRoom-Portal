@@ -1667,7 +1667,7 @@ const LabroomDetail = () => {
           </div>
         </div>
 
-        <ScrollStrip label="Lab controls" className="px-0.5">
+        <ScrollStrip label="Lab controls" className="px-0.5 lm-strip-wrap-wide">
           {user?.role === 'STUDENT' && !isAssignedTa && (
             <button onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300 border border-blue-500/30">
               <ExclamationTriangleIcon className="w-4 h-4" />
@@ -2232,7 +2232,7 @@ const LabroomDetail = () => {
               <div className="space-y-2 text-xs">
                 <div className="lm-profile-row">
                   <span className="lm-profile-label">Lab Code</span>
-                  <span className="lm-profile-value font-mono font-bold text-cyan-300">{labroom.sectionPrefix}-{labroomId.slice(-4).toUpperCase()}</span>
+                  <span className="lm-profile-value font-mono font-bold text-slate-100">{labroom.sectionPrefix}-{labroomId.slice(-4).toUpperCase()}</span>
                 </div>
                 <div className="lm-profile-row">
                   <span className="lm-profile-label">Instructor</span>
@@ -2240,19 +2240,19 @@ const LabroomDetail = () => {
                 </div>
                 <div className="lm-profile-row">
                   <span className="lm-profile-label">Section</span>
-                  <span className="lm-profile-value font-mono font-bold text-blue-300">{labroom.sectionPrefix}</span>
+                  <span className="lm-profile-value font-mono font-bold text-slate-100">{labroom.sectionPrefix}</span>
                 </div>
                 <div className="lm-profile-row">
                   <span className="lm-profile-label">Enrollment</span>
                   <span className="lm-profile-value font-mono">
-                    <strong className="text-emerald-300">{totalStudentsCount}</strong>
+                    <strong className="text-slate-100">{totalStudentsCount}</strong>
                     <span className="text-slate-500"> / </span>
                     {labroom.maxCapacity || 40} max
                   </span>
                 </div>
                 <div className="lm-profile-row">
                   <span className="lm-profile-label">TAs Assigned</span>
-                  <span className="lm-profile-value font-mono font-bold text-cyan-300">{(labroom.tas || []).length} Active TAs</span>
+                  <span className="lm-profile-value font-mono font-bold text-slate-100">{(labroom.tas || []).length} Active TAs</span>
                 </div>
               </div>
 
