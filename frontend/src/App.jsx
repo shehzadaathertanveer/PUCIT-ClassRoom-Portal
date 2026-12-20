@@ -1,9 +1,9 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "./context/AuthContext";
 import NotificationBanners from "./components/NotificationBanners";
 import ScrollManager from "./components/ScrollManager";
-import LoadingScreen from "./components/LoadingScreen";
+import { RouteLoading } from "./components/LoadingScreen";
 
 const Login = lazy(() => import("./pages/Login"));
 const Register = lazy(() => import("./pages/Register"));
@@ -21,14 +21,20 @@ const AttendancePage = lazy(() => import("./pages/AttendancePage"));
 const AssignmentPage = lazy(() => import("./pages/AssignmentPage"));
 const Maintenance = lazy(() => import("./pages/Maintenance"));
 
-const PageFallback = () => <LoadingScreen status="Loading portal…" tone="portal" />;
+// Every route gets the skeleton that matches its final layout, so the very
+// first paint of a room, sheet or auth page already looks like the page.
+const PageFallback = () => {
+  const { pathname } = useLocation();
+  return <RouteLoading pathname={pathname} status="Loading portal…" />;
+};
 
 // Protected Route Component to block unauthenticated users and enforce Maintenance Mode (Admin only bypass)
 const ProtectedRoute = ({ children }) => {
   const { user, loading, maintenance } = useAuth();
+  const { pathname } = useLocation();
 
   if (loading) {
-    return <LoadingScreen status="Verifying your session…" tone="portal" />;
+    return <RouteLoading pathname={pathname} status="Verifying your session…" />;
   }
 
   // Enforce Maintenance Mode Lock: ONLY ADMIN can bypass. Teachers and students are locked out.

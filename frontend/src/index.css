@@ -2679,6 +2679,55 @@ button.lm-metric {
   }
 }
 
+/* Admin control rail.
+   Phones: two columns with the primary action full width.
+   Tablet: three columns. Laptop: four even columns, so no button is ever left
+   alone on a wrapped line. Desktop (1280px+): one row of natural-width
+   buttons. Unlayered on purpose, so it wins over the utility classes. */
+.lm-admin-rail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.lm-admin-rail > * {
+  grid-column: auto;
+  width: 100%;
+  min-width: 0;
+}
+.lm-admin-rail > :first-child,
+.lm-admin-rail > :last-child {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 640px) {
+  .lm-admin-rail {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .lm-admin-rail > :last-child {
+    grid-column: auto;
+  }
+}
+
+@media (min-width: 1024px) {
+  .lm-admin-rail {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .lm-admin-rail > :first-child {
+    grid-column: auto;
+  }
+}
+
+@media (min-width: 1280px) {
+  .lm-admin-rail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .lm-admin-rail > * {
+    width: auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lm-skel {
     animation: none;

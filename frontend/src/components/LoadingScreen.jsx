@@ -30,7 +30,7 @@ function Block({ className = '', delay = 0, style }) {
   );
 }
 
-function PortalSkeleton({ status }) {
+function PortalSkeleton({ status, admin = false }) {
   return (
     <div
       role="status"
@@ -58,30 +58,74 @@ function PortalSkeleton({ status }) {
                   </div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-end">
-                <Line className="h-10 w-32" delay={140} />
-                <Line className="h-10 w-24" delay={180} />
-                <Line className="h-10 w-24" delay={220} />
-              </div>
+              {!admin && (
+                <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-end">
+                  <Line className="h-10 w-32" delay={140} />
+                  <Line className="h-10 w-24" delay={180} />
+                  <Line className="h-10 w-24" delay={220} />
+                </div>
+              )}
             </div>
 
-            <div className="flex flex-col gap-3 border-t border-white/[0.07] pt-5 xl:flex-row xl:items-center">
-              <Line className="mx-auto h-2.5 w-28 shrink-0 xl:mx-0" delay={160} />
-              <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-3">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="lm-inset flex items-center gap-3 p-3 sm:p-3.5">
-                    <Block className="h-9 w-9 shrink-0 rounded-xl" delay={180 + i * 80} />
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <Line className="h-2 w-20 max-w-full" delay={200 + i * 80} />
-                      <Line className="h-5 w-8 rounded-md" delay={220 + i * 80} />
+            {admin ? (
+              <div className="flex flex-wrap gap-2 border-t border-white/[0.07] pt-4">
+                {[128, 92, 116, 102, 128, 110, 138, 92].map((w, i) => (
+                  <Line key={i} className="h-10 shrink-0" style={{ width: w }} delay={140 + i * 40} />
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 border-t border-white/[0.07] pt-5 xl:flex-row xl:items-center">
+                <Line className="mx-auto h-2.5 w-28 shrink-0 xl:mx-0" delay={160} />
+                <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="lm-inset flex items-center gap-3 p-3 sm:p-3.5">
+                      <Block className="h-9 w-9 shrink-0 rounded-xl" delay={180 + i * 80} />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <Line className="h-2 w-20 max-w-full" delay={200 + i * 80} />
+                        <Line className="h-5 w-8 rounded-md" delay={220 + i * 80} />
+                      </div>
+                      <Line className="h-2 w-6 shrink-0" delay={240 + i * 80} />
                     </div>
-                    <Line className="h-2 w-6 shrink-0" delay={240 + i * 80} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </header>
+
+        {admin && (
+          <>
+            <section className="mt-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Line className="h-2.5 w-52" delay={60} />
+                <Line className="h-8 w-52" delay={90} />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="lm-card min-w-0 space-y-2.5 p-4">
+                    <Line className="mx-auto h-2 w-24 max-w-full" delay={100 + i * 60} />
+                    <Line className="mx-auto h-7 w-12 rounded-md" delay={120 + i * 60} />
+                    <Line className="mx-auto h-2 w-20 max-w-full" delay={140 + i * 60} />
                   </div>
                 ))}
               </div>
-            </div>
-          </div>
-        </header>
+            </section>
+
+            <section className="lm-card mt-4 min-w-0 space-y-3 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 space-y-1.5">
+                  <Line className="h-2.5 w-40 max-w-full" delay={120} />
+                  <Line className="h-2 w-56 max-w-full" delay={140} />
+                </div>
+                <Line className="h-2 w-48 max-w-[40%]" delay={160} />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Block className="h-10 w-full rounded-xl" delay={180} />
+                <Block className="h-10 w-full rounded-xl" delay={210} />
+              </div>
+            </section>
+          </>
+        )}
 
         <section className="mt-8 sm:mt-10">
           <div className="flex items-end justify-between gap-4">
@@ -95,8 +139,8 @@ function PortalSkeleton({ status }) {
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2">
-            {[0, 1].map((i) => {
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map((i) => {
               const accent = i === 0
                 ? { '--room-hex': '#f4b978', '--room-wash': 'rgb(244 185 120 / 0.18)' }
                 : { '--room-hex': '#74b5ff', '--room-wash': 'rgb(116 181 255 / 0.18)' };
@@ -315,36 +359,52 @@ function SheetSkeleton({ tone, status }) {
       <div className="lm-topline" aria-hidden="true" />
 
       <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 sm:gap-5">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          <Line className="h-9 w-[4.6rem] shrink-0" delay={20} />
-          <Block className="hidden h-10 w-10 shrink-0 rounded-2xl sm:block" delay={40} />
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <Line className="h-5 w-52 max-w-full rounded-lg" delay={60} />
-            <Line className="h-2.5 w-36 max-w-full" delay={80} />
-          </div>
-          <Line className="h-9 w-28 shrink-0" delay={100} />
-        </div>
-
-        <section className="lm-panel min-w-0 flex-1 space-y-4 p-4 sm:p-5 lg:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <Block className="h-9 w-9 shrink-0 rounded-xl" delay={100} />
+        <header className="lm-card w-full min-w-0 px-4 py-4 sm:px-5">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
+              <Line className="h-9 w-[4.6rem] shrink-0 self-start" delay={20} />
               <div className="min-w-0 space-y-1.5">
-                <Line className="h-2 w-24" delay={120} />
-                <Line className="h-4 w-40 max-w-full rounded-md" delay={140} />
+                <Line className="h-4 w-52 max-w-full rounded-lg" delay={60} />
+                <Line className="h-2.5 w-36 max-w-full" delay={80} />
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Line className="h-8 w-24" delay={160} />
-              <Line className="h-8 w-24" delay={180} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Line className="h-9 w-28 shrink-0" delay={100} />
+              <Line className="h-9 w-32 shrink-0" delay={120} />
+            </div>
+          </div>
+        </header>
+
+        <section className="lm-card min-w-0 flex-1 space-y-5 p-4 sm:p-6">
+          <div className="flex flex-col gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3 sm:flex-row sm:items-center sm:justify-between sm:p-3.5">
+            <div className="min-w-0 space-y-1.5">
+              <Line className="h-2 w-20" delay={100} />
+              <Line className="h-3 w-32 max-w-full" delay={120} />
+            </div>
+            <div className="w-full min-w-0 space-y-2 sm:w-72">
+              <Line className="h-2.5 w-24" delay={140} />
+              <div className="grid grid-cols-3 gap-1.5">
+                <Block className="h-8 rounded-lg" delay={160} />
+                <Block className="h-8 rounded-lg" delay={180} />
+                <Block className="h-8 rounded-lg" delay={200} />
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Block className="h-10 w-full rounded-xl sm:w-56" delay={180} />
-            <Line className="h-9 w-24" delay={210} />
-            <Line className="h-9 w-28" delay={240} />
-            <Line className="ml-auto h-9 w-28" delay={270} />
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
+            <div className="w-full space-y-2 lg:w-1/3">
+              <Line className="h-2 w-24" delay={200} />
+              <Block className="h-10 w-full rounded-xl" delay={220} />
+            </div>
+            <div className="w-full space-y-2 lg:w-1/4">
+              <Line className="h-2 w-20" delay={230} />
+              <Block className="h-10 w-full rounded-xl" delay={250} />
+            </div>
+            <div className="w-full space-y-2 lg:w-1/4">
+              <Line className="h-2 w-24" delay={260} />
+              <Block className="h-10 w-full rounded-xl" delay={280} />
+            </div>
+            <Line className="h-10 w-full shrink-0 lg:ml-auto lg:w-28" delay={300} />
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.015]">
@@ -464,6 +524,198 @@ function AssignmentSkeleton({ status }) {
   );
 }
 
+function AuthSkeleton({ status }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="lm-canvas auth-shell relative flex min-h-dvh w-full flex-col items-center justify-between overflow-x-hidden px-4 py-5 text-slate-100 sm:px-6 sm:py-8 lg:px-8"
+    >
+      <span className="sr-only">{status}</span>
+      <div className="lm-topline" aria-hidden="true" />
+      <div className="lm-ambient" aria-hidden="true" />
+
+      <div className="hidden sm:block" aria-hidden="true" />
+
+      <div className="lm-card lm-auth-card relative z-10 w-full max-w-md space-y-5 p-5 sm:p-8">
+        <div className="flex flex-col items-center gap-3">
+          <Block className="h-16 w-16 rounded-2xl" delay={20} />
+          <div className="flex w-full flex-col items-center gap-2">
+            <Line className="h-7 w-52 max-w-full rounded-lg" delay={60} />
+            <Line className="h-2.5 w-36" delay={90} />
+          </div>
+        </div>
+
+        <Block className="h-14 w-full rounded-xl" delay={120} />
+
+        <div className="space-y-2">
+          <Line className="h-2.5 w-24" delay={150} />
+          <Block className="h-11 w-full rounded-xl" delay={170} />
+        </div>
+
+        <div className="flex items-center gap-3">
+          <Line className="h-px flex-1 rounded-none" delay={180} />
+          <Line className="h-2.5 w-12" delay={200} />
+          <Line className="h-px flex-1 rounded-none" delay={180} />
+        </div>
+
+        <div className="space-y-2">
+          <Line className="h-2.5 w-28" delay={200} />
+          <Block className="h-11 w-full rounded-xl" delay={220} />
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Line className="h-2.5 w-20" delay={240} />
+            <Line className="h-2.5 w-24" delay={260} />
+          </div>
+          <Block className="h-11 w-full rounded-xl" delay={280} />
+        </div>
+
+        <Block className="h-11 w-full rounded-xl" delay={310} />
+
+        <div className="flex items-center justify-center gap-2 border-t border-white/[0.07] pt-4">
+          <Line className="h-2.5 w-40 max-w-full" delay={330} />
+        </div>
+      </div>
+
+      <div className="relative z-10 flex w-full flex-col items-center gap-2 pt-8">
+        <Line className="h-2.5 w-64 max-w-full" delay={360} />
+        <Line className="h-2 w-52 max-w-full" delay={380} />
+      </div>
+    </div>
+  );
+}
+
+/** The course cards in their final shape: one per column, same gaps. */
+export function CourseCardsSkeleton({ status = 'Syncing academic portal…' }) {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
+      <span className="sr-only">{status}</span>
+      {[0, 1, 2].map((i) => {
+        const accent = i % 2 === 0
+          ? { '--room-hex': '#f4b978', '--room-wash': 'rgb(244 185 120 / 0.18)' }
+          : { '--room-hex': '#74b5ff', '--room-wash': 'rgb(116 181 255 / 0.18)' };
+        const base = i * 120;
+        return (
+          <div key={i} className="lm-course-card p-4 sm:p-5" style={accent}>
+            <div className="space-y-4">
+              <div className="flex items-center gap-1.5">
+                <Line className="h-5 w-16" delay={base + 40} />
+                <Line className="h-5 w-24" delay={base + 70} />
+                <Line className="ml-auto h-5 w-16" delay={base + 100} />
+              </div>
+              <Line className="h-6 w-4/5 max-w-full rounded-lg" delay={base + 80} />
+              <Line className="h-5 w-24" delay={base + 110} />
+              <div className="lm-inset flex items-center gap-3 p-3.5 sm:p-4">
+                <Block className="h-9 w-9 shrink-0 rounded-full" delay={base + 140} />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <Line className="h-2 w-36 max-w-full" delay={base + 160} />
+                  <Line className="h-3.5 w-28 max-w-full" delay={base + 180} />
+                  <Line className="h-2 w-40 max-w-full" delay={base + 200} />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <Line className="h-2.5 w-24" delay={base + 220} />
+                  <Line className="h-2.5 w-10" delay={base + 240} />
+                </div>
+                <Block className="h-1.5 w-full rounded-full" delay={base + 260} />
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
+                <Line className="h-2.5 w-16" delay={base + 280} />
+                <Line className="h-9 w-28" delay={base + 300} />
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Body-only portal skeleton. Dashboard pages paint the hero straight away,
+ *  so only the course list needs a placeholder in its exact final shape. */
+export function PortalBodySkeleton({ admin = false, status = 'Syncing academic portal…' }) {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="space-y-5">
+      <span className="sr-only">{status}</span>
+      {admin && (
+        <>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Line className="h-2.5 w-52" delay={40} />
+              <Line className="h-8 w-52" delay={60} />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="lm-card min-w-0 space-y-2.5 p-4">
+                  <Line className="mx-auto h-2 w-24 max-w-full" delay={80 + i * 50} />
+                  <Line className="mx-auto h-7 w-12 rounded-md" delay={100 + i * 50} />
+                  <Line className="mx-auto h-2 w-20 max-w-full" delay={120 + i * 50} />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="lm-card min-w-0 space-y-3 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 space-y-1.5">
+                <Line className="h-2.5 w-40 max-w-full" delay={120} />
+                <Line className="h-2 w-56 max-w-full" delay={140} />
+              </div>
+              <Line className="h-2 w-48 max-w-[40%]" delay={160} />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Block className="h-10 w-full rounded-xl" delay={180} />
+              <Block className="h-10 w-full rounded-xl" delay={210} />
+            </div>
+          </div>
+        </>
+      )}
+
+      <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
+        <div className="min-w-0 space-y-2">
+          <Line className="h-2.5 w-28" delay={60} />
+          <Line className="h-6 w-64 max-w-full rounded-lg" delay={90} />
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Line className="h-8 w-24" delay={110} />
+          <Line className="h-8 w-24" delay={130} />
+        </div>
+      </div>
+
+      <CourseCardsSkeleton status={status} />
+    </div>
+  );
+}
+
+/** Pick the skeleton that matches the route, so the session check and the
+ *  lazy-chunk fallback never paint a portal skeleton on a room or sheet. */
+const AUTH_PATH = /^\/(login|register|otp-verify|forgot-password|verify-recovery-otp|reset-password)/;
+const cachedRole = () => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || '{}')?.role || '';
+  } catch {
+    return '';
+  }
+};
+
+export function RouteLoading({ pathname = '/', status = 'Loading portal…' }) {
+  const path = pathname || '/';
+  if (AUTH_PATH.test(path)) return <AuthSkeleton status={status} />;
+  if (/^\/assignments\//.test(path)) return <AssignmentSkeleton status={status} />;
+  if (/\/(sheet|complete)\//.test(path)) {
+    const labPath = /^\/labrooms?\//.test(path);
+    return <SheetSkeleton tone={labPath ? 'lab' : 'classroom'} status={status} />;
+  }
+  if (/^\/(classroom|labroom|labrooms)\//.test(path)) {
+    const labPath = /^\/labrooms?\//.test(path);
+    return <RoomSkeleton tone={labPath ? 'lab' : 'classroom'} status={status} />;
+  }
+  return <PortalSkeleton status={status} admin={cachedRole() === 'ADMIN'} />;
+}
+
 /**
  * Portal-faithful skeleton loading screens.
  *
@@ -476,9 +728,13 @@ export default function LoadingScreen({
   status = 'Loading portal…',
   tone = 'portal',
   compact = false,
+  admin = false,
 }) {
   if (tone === 'portal') {
-    return compact ? <AssignmentSkeleton status={status} /> : <PortalSkeleton status={status} />;
+    return compact ? <AssignmentSkeleton status={status} /> : <PortalSkeleton status={status} admin={admin} />;
+  }
+  if (tone === 'auth') {
+    return <AuthSkeleton status={status} />;
   }
   return compact
     ? <SheetSkeleton tone={tone} status={status} />

@@ -14,3 +14,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     </AuthProvider>
   </React.StrictMode>
 );
+
+// Drop the first-paint splash once React controls the screen. The skeleton
+// components take over from here, so the hand-off stays seamless.
+requestAnimationFrame(() => {
+  document.getElementById('boot-splash')?.remove();
+});

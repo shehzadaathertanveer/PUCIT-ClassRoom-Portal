@@ -24,8 +24,79 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
+    <style>
+      /* First-paint splash. It covers the HTML parse gap before React mounts
+         and is removed by main.jsx as soon as the app renders. */
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background-color: #05070b;
+        background-image:
+          radial-gradient(90% 60% at 12% 0%, rgb(82 132 194 / 0.22) 0%, transparent 60%),
+          radial-gradient(70% 60% at 92% 4%, rgb(196 130 68 / 0.18) 0%, transparent 58%);
+        color: #e8eef6;
+        font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      #boot-splash img {
+        width: 84px;
+        height: 84px;
+        border-radius: 22px;
+        border: 1px solid rgb(255 255 255 / 0.12);
+        box-shadow: 0 18px 46px -22px rgb(0 0 0 / 0.9), 0 0 60px -28px rgb(129 177 230 / 0.8);
+      }
+      #boot-splash .boot-title {
+        font-size: 1.15rem;
+        font-weight: 800;
+        letter-spacing: 0.01em;
+      }
+      #boot-splash .boot-sub {
+        margin-top: 6px;
+        font-size: 0.62rem;
+        font-weight: 700;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: #8fa3ba;
+      }
+      #boot-splash .boot-track {
+        width: 168px;
+        height: 3px;
+        margin-top: 4px;
+        border-radius: 999px;
+        overflow: hidden;
+        background-color: rgb(255 255 255 / 0.1);
+      }
+      #boot-splash .boot-bar {
+        display: block;
+        width: 44%;
+        height: 100%;
+        border-radius: 999px;
+        background-image: linear-gradient(90deg, transparent, #dce7f4, transparent);
+        animation: boot-slide 1.15s ease-in-out infinite;
+      }
+      @keyframes boot-slide {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(240%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash .boot-bar { animation: none; width: 100%; opacity: 0.55; }
+      }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-live="polite" aria-label="Opening the portal">
+      <img src="/icons/icon-192x192.png" alt="" />
+      <div style="text-align: center">
+        <div class="boot-title">PUCIT Classroom</div>
+        <div class="boot-sub">Opening portal…</div>
+      </div>
+      <div class="boot-track"><span class="boot-bar"></span></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

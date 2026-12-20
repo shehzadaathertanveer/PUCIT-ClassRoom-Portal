@@ -28,6 +28,7 @@ import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import API from '../api/axios';
 import RoomColorPicker from '../components/RoomColorPicker';
+import { CourseCardsSkeleton } from '../components/LoadingScreen';
 import AssignmentNoticeBar, { useMyAssignments, remainingTime, useTick } from '../components/AssignmentNoticeBar';
 import { DEFAULT_ROOM_COLOR, roomAccentStyle, roomRowStyle } from '../utils/roomColors';
 import { readCache, writeCache, mutateCache } from '../utils/dataCache';
@@ -1318,7 +1319,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
           </div>
 
           {isAdmin && (
-            <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-4 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-center">
+            <div className="lm-admin-rail border-t border-white/[0.08] pt-4">
               <button
                 onClick={() => setIsModalOpen(true)}
                 className="lm-btn col-span-2 w-full !py-2.5 sm:col-span-3 lg:w-auto"
@@ -1585,34 +1586,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
           </div>
 
           {loading ? (
-            <div role="status" aria-live="polite" className="space-y-4">
-              <span className="sr-only">Syncing academic portal...</span>
-              <div className="flex items-center justify-center gap-2 py-2" aria-hidden="true">
-                <span className="lm-bar" />
-                <span className="lm-bar" />
-                <span className="lm-bar" />
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6" aria-hidden="true">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="lm-card p-4 sm:p-6 space-y-4 animate-pulse">
-                    <div className="flex items-center gap-2">
-                      <span className="h-6 w-20 rounded-lg bg-white/[0.06]" />
-                      <span className="h-6 w-24 rounded-lg bg-white/[0.04]" />
-                    </div>
-                    <span className="block h-5 w-3/4 rounded-lg bg-white/[0.07]" />
-                    <div className="lm-inset p-3 space-y-2">
-                      <span className="block h-3 w-1/2 rounded bg-white/[0.05]" />
-                      <span className="block h-3 w-2/3 rounded bg-white/[0.06]" />
-                      <span className="block h-3 w-1/3 rounded bg-white/[0.04]" />
-                    </div>
-                    <div className="flex items-center justify-between pt-3 border-t border-white/10">
-                      <span className="h-3 w-16 rounded bg-white/[0.05]" />
-                      <span className="h-9 w-28 rounded-xl bg-white/[0.08]" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <CourseCardsSkeleton status="Syncing academic portal…" />
           ) : fetchError ? (
             <div className="rounded-3xl border border-red-500/40 bg-red-950/55 backdrop-blur-xl p-6 sm:p-8 text-center space-y-3 max-w-md mx-auto shadow-chrome">
               <ExclamationTriangleIcon className="w-10 h-10 text-red-300 mx-auto" />
