@@ -3,6 +3,7 @@ import ShieldCheckIcon from '@heroicons/react/24/solid/ShieldCheckIcon';
 import ExclamationTriangleIcon from '@heroicons/react/24/solid/ExclamationTriangleIcon';
 import CheckCircleIcon from '@heroicons/react/24/solid/CheckCircleIcon';
 import API from '../api/axios';
+import { CompactPanelSkeleton } from './LoadingScreen';
 
 // Standard categories per room type. The `key` values must match the keys marks
 // are stored under, because the server resolves limits with the same resolver.
@@ -183,7 +184,7 @@ export default function BypassLimitsPanel({
   ).length;
 
   if (loading && !loaded) {
-    return <p className="text-xs text-slate-400 py-2">Loading bypass limits…</p>;
+    return <CompactPanelSkeleton rows={4} status="Loading bypass limits…" />;
   }
 
   return (

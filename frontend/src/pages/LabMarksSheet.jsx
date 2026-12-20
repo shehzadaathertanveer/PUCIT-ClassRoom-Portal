@@ -860,7 +860,7 @@ const LabMarksSheet = () => {
       {/* Header */}
       <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2.5">
         <div className="lm-topline" />
-        <div className="lm-card w-full max-w-6xl mx-auto px-4 sm:px-5 py-4 backdrop-blur-xl min-w-0">
+        <div className="lm-card w-full max-w-6xl mx-auto px-4 sm:px-5 py-4 bg-[#0b111a]/95 min-w-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 min-w-0">
             <div className="flex flex-col items-stretch sm:flex-row sm:items-center gap-2.5 sm:gap-3 min-w-0">
               <button type="button" onClick={() => goBack()} className="lm-btn-ghost shrink-0 self-start" aria-label="Back" title="Back">
@@ -1236,7 +1236,7 @@ const LabMarksSheet = () => {
 
             {/* Sticky action bar */}
             <div className="sticky bottom-0 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
-              <div className="lm-card-flat bg-slate-950/85 px-3 sm:px-4 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 backdrop-blur-xl">
+              <div className="lm-card-flat bg-[#0a1018]/95 px-3 sm:px-4 py-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2 px-1 text-[11px] font-medium text-slate-400">
                   {isEditing ? (
                     <>

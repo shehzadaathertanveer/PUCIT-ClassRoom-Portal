@@ -8,8 +8,12 @@ import {
   ArrowRightIcon,
   BeakerIcon,
   ChartBarIcon,
+  ChatBubbleLeftRightIcon,
   CheckCircleIcon,
   CheckIcon,
+  ClipboardDocumentCheckIcon,
+  ClipboardDocumentListIcon,
+  ClockIcon,
   Cog6ToothIcon,
   ShieldCheckIcon,
   DocumentTextIcon,
@@ -25,7 +29,7 @@ import {
   PencilSquareIcon,
   PlusIcon,
   RectangleStackIcon,
-  StarIcon,
+  SparklesIcon,
   TrashIcon,
   TrophyIcon,
   UserGroupIcon,
@@ -44,7 +48,7 @@ import GradeBadge from '../components/GradeBadge';
 import RefGradingPanel from '../components/RefGradingPanel';
 import RoomColorPicker from '../components/RoomColorPicker';
 import ExportMenu from '../components/ExportMenu';
-import LoadingScreen from '../components/LoadingScreen';
+import LoadingScreen, { ListModalSkeleton } from '../components/LoadingScreen';
 import ScrollStrip from '../components/ScrollStrip';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
@@ -1679,7 +1683,7 @@ const LabroomDetail = () => {
             onClick={() => navigate(`/labroom/${labroomId}/attendance`)}
             className="lm-btn-ghost uppercase text-emerald-300 border border-emerald-500/30"
           >
-            <CheckIcon className="w-4 h-4" />
+            <ClipboardDocumentCheckIcon className="w-4 h-4" />
             Attendance
           </button>
           {isStaffOrAdmin && (
@@ -1691,7 +1695,7 @@ const LabroomDetail = () => {
                 }}
                 className="lm-btn-ghost uppercase text-cyan-300 border border-cyan-500/30 relative"
               >
-                <ArrowDownTrayIcon className="w-4 h-4" />
+                <ChatBubbleLeftRightIcon className="w-4 h-4" />
                 Feedback
                 {complaintUnreadCount > 0 && (
                   <span className="lm-badge border-cyan-400/40 bg-cyan-500/20 text-cyan-200 font-mono">
@@ -1748,7 +1752,10 @@ const LabroomDetail = () => {
               <button onClick={() => setIsExcelModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300"><ChartBarIcon className="w-4 h-4" />Upload Sync</button>
               <button onClick={() => setIsItemModalOpen(true)} className="lm-btn uppercase"><PlusIcon className="w-4 h-4" />Evaluation</button>
               {isStaffOrAdmin && (
-                <button type="button" onClick={() => setIsAssignmentModalOpen(true)} className="lm-btn-ghost shrink-0">Assign Work</button>
+                <button type="button" onClick={() => setIsAssignmentModalOpen(true)} className="lm-btn-ghost shrink-0 border-violet-500/40 text-violet-200 hover:text-violet-100">
+                  <ClipboardDocumentListIcon className="w-4 h-4" />
+                  Assign Work
+                </button>
               )}
             </>
           )}
@@ -2016,7 +2023,10 @@ const LabroomDetail = () => {
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                     <div className="lm-metric lm-metric--blue">
-                      <span className="lm-metric-label">Overall Lab Percentage</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Overall Lab Percentage</span>
+                        <ChartBarIcon className="w-4 h-4 text-sky-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{studentAnalyticsData.overall}<small>%</small></span>
                       <div className="lm-metric-extra space-y-1.5">
                         <div className="lm-progress">
@@ -2030,7 +2040,10 @@ const LabroomDetail = () => {
                       </div>
                     </div>
                     <div className="lm-metric lm-metric--cyan">
-                      <span className="lm-metric-label">Lab Standing & Rank</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Lab Standing & Rank</span>
+                        <TrophyIcon className="w-4 h-4 text-cyan-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{studentRankInfo.rank}<small> / {studentRankInfo.total}</small></span>
                       <span className="lm-metric-sub">Ranked by weighted lab percentage</span>
                     </div>
@@ -2100,7 +2113,10 @@ const LabroomDetail = () => {
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                     <div className="lm-metric lm-metric--blue sm:col-span-2 xl:col-span-1">
-                      <span className="lm-metric-label">Overall Lab Average</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Overall Lab Average</span>
+                        <ChartBarIcon className="w-4 h-4 text-sky-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{classAverageOverall.toFixed(2)}<small>%</small></span>
                       <div className="lm-metric-extra space-y-1.5">
                         <div className="lm-progress">
@@ -2110,12 +2126,18 @@ const LabroomDetail = () => {
                       </div>
                     </div>
                     <div className="lm-metric lm-metric--cyan">
-                      <span className="lm-metric-label">Class Average GPA</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Class Average GPA</span>
+                        <SparklesIcon className="w-4 h-4 text-cyan-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{classAverageGpa.toFixed(2)}<small> / 4.00</small></span>
                       <span className="lm-metric-sub">Mean of student grade points</span>
                     </div>
                     <div className="lm-metric lm-metric--emerald">
-                      <span className="lm-metric-label">Evaluated Students</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Evaluated Students</span>
+                        <UserGroupIcon className="w-4 h-4 text-emerald-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{evaluatedStudentsCount}<small> / {totalStudentsCount}</small></span>
                       <div className="lm-metric-extra space-y-1.5">
                         <div className="lm-progress">
@@ -2130,7 +2152,10 @@ const LabroomDetail = () => {
                       disabled={totalPendingCount <= 0}
                       className={`lm-metric lm-metric--amber w-full text-left sm:col-span-2 xl:col-span-1 ${totalPendingCount > 0 ? 'cursor-pointer' : 'cursor-default'}`}
                     >
-                      <span className="lm-metric-label">Pending Grades</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Pending Grades</span>
+                        <ClockIcon className="w-4 h-4 text-amber-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{totalPendingCount}</span>
                       <span className="lm-metric-sub">
                         {totalPendingCount > 0 ? 'Open pending activities →' : 'All grading up to date'}
@@ -2330,8 +2355,16 @@ const LabroomDetail = () => {
 
                       return (
                         <tr key={idx}>
-                          <td className="font-mono font-bold text-blue-400 whitespace-nowrap">
-                            {idx === 0 ? <span className="inline-flex items-center gap-1"><StarIcon className="w-3.5 h-3.5 text-orange-300" />#1</span> : idx === 1 ? <span className="inline-flex items-center gap-1"><StarIcon className="w-3.5 h-3.5 text-orange-200" />#2</span> : idx === 2 ? <span className="inline-flex items-center gap-1"><StarIcon className="w-3.5 h-3.5 text-slate-400" />#3</span> : `#${idx + 1}`}
+                          <td className="font-mono font-bold whitespace-nowrap">
+                            {idx === 0 ? (
+                              <span className="lm-rank-badge lm-rank-badge--1"><TrophyIcon className="w-3.5 h-3.5" />#1</span>
+                            ) : idx === 1 ? (
+                              <span className="lm-rank-badge lm-rank-badge--2"><TrophyIcon className="w-3.5 h-3.5" />#2</span>
+                            ) : idx === 2 ? (
+                              <span className="lm-rank-badge lm-rank-badge--3"><TrophyIcon className="w-3.5 h-3.5" />#3</span>
+                            ) : (
+                              <span className="text-slate-400 pl-2">#{idx + 1}</span>
+                            )}
                           </td>
                           <td className="font-mono text-cyan-400 font-bold break-all">{studentRoll}</td>
                           <td className="text-slate-100 font-medium">
@@ -3241,10 +3274,7 @@ const LabroomDetail = () => {
 
                   <div className="lm-inset max-h-56 overflow-y-auto space-y-2 p-3">
                     {loadingDirectory ? (
-                      <div className="flex flex-col items-center gap-3 py-6 text-center">
-                        <div className="lm-bar"></div>
-                        <p className="text-xs text-slate-500">Scanning class directory...</p>
-                      </div>
+                      <ListModalSkeleton rows={3} showActions={false} status="Scanning class directory…" />
                     ) : classDirectoryStudents.length === 0 ? (
                       <p className="text-center text-xs text-slate-500 py-6 italic">No registered user accounts found matching prefix {labroom?.sectionPrefix}. Try shorthand or range mode.</p>
                     ) : (
@@ -3728,10 +3758,7 @@ const LabroomDetail = () => {
               </button>
             </div>
             {loadingComplaints ? (
-              <div className="lm-inset flex flex-col items-center gap-3 p-6 text-center">
-                <div className="lm-bar"></div>
-                <p className="text-xs text-slate-400">Loading submissions...</p>
-              </div>
+              <ListModalSkeleton rows={3} showActions={false} status="Loading submissions…" />
             ) : complaintsList.length === 0 ? (
               <div className="lm-inset p-6 text-center">
                 <p className="text-xs text-slate-500 italic">No feedback submissions received yet.</p>
@@ -3779,10 +3806,7 @@ const LabroomDetail = () => {
               </button>
             </div>
             {loadingPendingActivities ? (
-              <div className="lm-inset flex flex-col items-center gap-3 p-6 text-center">
-                <div className="lm-bar"></div>
-                <p className="text-xs text-slate-400">Loading pending activities...</p>
-              </div>
+              <ListModalSkeleton rows={3} showActions={true} status="Loading pending activities…" />
             ) : pendingActivitiesList.length === 0 ? (
               <div className="lm-inset p-6 text-center">
                 <CheckIcon className="w-7 h-7 mx-auto text-emerald-400" />
@@ -3900,10 +3924,7 @@ const LabroomDetail = () => {
               </div>
             )}
             {loadingRechecks ? (
-              <div className="lm-inset flex flex-col items-center gap-3 p-6 text-center">
-                <div className="lm-bar"></div>
-                <p className="text-xs text-slate-400">Loading recheck requests...</p>
-              </div>
+              <ListModalSkeleton rows={3} showActions={true} status="Loading recheck requests…" />
             ) : recheckList.length === 0 ? (
               <div className="lm-inset p-6 text-center">
                 <CheckIcon className="w-7 h-7 mx-auto text-emerald-400" />

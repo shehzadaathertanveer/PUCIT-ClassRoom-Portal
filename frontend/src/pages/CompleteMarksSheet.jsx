@@ -469,7 +469,7 @@ const CompleteMarksSheet = () => {
 
       <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2.5">
         <div className="lm-topline" />
-        <div className="lm-card w-full max-w-[1400px] mx-auto px-4 sm:px-5 py-4 backdrop-blur-xl min-w-0">
+        <div className="lm-card w-full max-w-[1400px] mx-auto px-4 sm:px-5 py-4 bg-[#0b111a]/95 min-w-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 min-w-0">
             <div className="flex flex-col items-stretch sm:flex-row sm:items-center gap-2.5 sm:gap-3 min-w-0">
               <button type="button" onClick={() => goBack()} className="lm-btn-ghost shrink-0 self-start" aria-label="Back" title="Back">

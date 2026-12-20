@@ -14,51 +14,67 @@ export const AuthProvider = ({ children }) => {
   });
 
   useEffect(() => {
-    const initializeAuth = async () => {
-      // 1. Check global maintenance status first
-      try {
-        const maintRes = await API.get('/auth/maintenance/status');
-        if (maintRes.data?.data) {
-          setMaintenance(maintRes.data.data);
-        }
-      } catch (err) {
-        console.warn("Could not fetch maintenance status:", err.message);
-      }
+    let alive = true;
 
-      // 2. Check stored tokens & user session
+    const initializeAuth = async () => {
       const token = localStorage.getItem('token');
       const storedUser = localStorage.getItem('user');
 
+      // Optimistically hydrate from storage and unblock routing immediately so
+      // cached dashboards/rooms paint at once while session & maintenance
+      // checks run in parallel in the background.
+      let hydrated = false;
       if (token && storedUser) {
-        // Optimistically set from storage for instant UI paint
         try {
-          setUser(JSON.parse(storedUser));
+          const parsed = JSON.parse(storedUser);
+          if (parsed && typeof parsed === 'object') {
+            setUser(parsed);
+            hydrated = true;
+          }
         } catch (e) {
           console.error("Failed to parse stored user:", e);
         }
-
-        // Fetch fresh user data from server to keep state and permissions updated
-        try {
-          const res = await API.get('/auth/me');
-          if (res.data?.data?.user) {
-            const freshUser = res.data.data.user;
-            localStorage.setItem('user', JSON.stringify(freshUser));
-            setUser(freshUser);
-          }
-        } catch (err) {
-          console.warn("Session validation failed or token expired:", err?.response?.data?.message || err.message);
-          // If token is invalid/expired, clear session
-          if (err.response?.status === 401) {
-            localStorage.removeItem('token');
-            localStorage.removeItem('user');
-            setUser(null);
-          }
-        }
       }
-      setLoading(false);
+
+      if (hydrated) {
+        setLoading(false);
+      }
+
+      const maintPromise = API.get('/auth/maintenance/status', { timeout: 8000 })
+        .then((maintRes) => {
+          if (alive && maintRes.data?.data) {
+            setMaintenance(maintRes.data.data);
+          }
+        })
+        .catch((err) => {
+          console.warn("Could not fetch maintenance status:", err.message);
+        });
+
+      const mePromise = token
+        ? API.get('/auth/me', { timeout: 10000 })
+            .then((res) => {
+              if (alive && res.data?.data?.user) {
+                const freshUser = res.data.data.user;
+                localStorage.setItem('user', JSON.stringify(freshUser));
+                setUser(freshUser);
+              }
+            })
+            .catch((err) => {
+              console.warn("Session validation failed or token expired:", err?.response?.data?.message || err.message);
+              if (alive && err.response?.status === 401) {
+                localStorage.removeItem('token');
+                localStorage.removeItem('user');
+                setUser(null);
+              }
+            })
+        : Promise.resolve();
+
+      await Promise.all([maintPromise, mePromise]);
+      if (alive) setLoading(false);
     };
 
     initializeAuth();
+    return () => { alive = false; };
   }, []);
 
   const login = (userData, token) => {

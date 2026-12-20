@@ -9,8 +9,12 @@ import {
   BuildingOffice2Icon,
   CameraIcon,
   ChartBarIcon,
+  ChatBubbleLeftRightIcon,
   CheckCircleIcon,
   CheckIcon,
+  ClipboardDocumentCheckIcon,
+  ClipboardDocumentListIcon,
+  ClockIcon,
   Cog6ToothIcon,
   ShieldCheckIcon,
   ExclamationTriangleIcon,
@@ -23,7 +27,7 @@ import {
   PencilSquareIcon,
   PlusIcon,
   RectangleStackIcon,
-  StarIcon,
+  SparklesIcon,
   TrophyIcon,
   TrashIcon,
   UserGroupIcon,
@@ -54,7 +58,7 @@ import {
 } from '../utils/markStats';
 import ExportMenu from '../components/ExportMenu';
 import ScrollStrip from '../components/ScrollStrip';
-import LoadingScreen from '../components/LoadingScreen';
+import LoadingScreen, { ListModalSkeleton } from '../components/LoadingScreen';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 import { useUrlTab, useRoomBack } from '../utils/navigation';
@@ -2028,7 +2032,7 @@ const studentBreakdownItems = [
                 }}
                 className="lm-btn-ghost shrink-0 border-amber-500/40 text-amber-200 hover:text-amber-100 relative"
               >
-                <ArrowDownTrayIcon className="w-4 h-4" />
+                <ChatBubbleLeftRightIcon className="w-4 h-4" />
                 Feedback
                 {complaintUnreadCount > 0 && (
                   <span className="lm-badge border-amber-400/40 bg-amber-500/20 text-amber-200 font-mono">
@@ -2057,7 +2061,7 @@ const studentBreakdownItems = [
               onClick={() => navigate(`/classroom/${classroomId}/attendance`)}
               className="lm-btn-ghost shrink-0 border-emerald-500/40 text-emerald-300 hover:text-emerald-100 relative"
             >
-              <CheckIcon className="w-4 h-4" />
+              <ClipboardDocumentCheckIcon className="w-4 h-4" />
               Attendance
             </button>
             {isTeacherOrAdmin && (
@@ -2098,7 +2102,10 @@ const studentBreakdownItems = [
                 </button>
                 <button type="button" onClick={() => setIsItemModalOpen(true)} className="lm-btn shrink-0"><PlusIcon className="w-4 h-4" />Result</button>
                 {isStaffOrAdmin && (
-                  <button type="button" onClick={() => setIsAssignmentModalOpen(true)} className="lm-btn-ghost shrink-0 border-violet-500/40 text-violet-200 hover:text-violet-100">Assign Work</button>
+                  <button type="button" onClick={() => setIsAssignmentModalOpen(true)} className="lm-btn-ghost shrink-0 border-violet-500/40 text-violet-200 hover:text-violet-100">
+                    <ClipboardDocumentListIcon className="w-4 h-4" />
+                    Assign Work
+                  </button>
                 )}
               </>
             )}
@@ -2373,7 +2380,10 @@ const studentBreakdownItems = [
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="lm-metric lm-metric--amber">
-                      <span className="lm-metric-label">Overall Percentage</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Overall Percentage</span>
+                        <ChartBarIcon className="w-4 h-4 text-amber-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{studentAnalyticsData.overall}<small>%</small></span>
                       <div className="lm-metric-extra space-y-1.5">
                         <div className="lm-progress">
@@ -2386,7 +2396,10 @@ const studentBreakdownItems = [
                       </div>
                     </div>
                     <div className="lm-metric lm-metric--blue">
-                      <span className="lm-metric-label">Sessional Activity %</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Sessional Activity %</span>
+                        <FolderIcon className="w-4 h-4 text-sky-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{studentAnalyticsData.sessional}<small>%</small></span>
                       <div className="lm-metric-extra space-y-1.5">
                         <div className="lm-progress">
@@ -2396,7 +2409,10 @@ const studentBreakdownItems = [
                       </div>
                     </div>
                     <div className="lm-metric lm-metric--rose">
-                      <span className="lm-metric-label">Class Standing</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Class Standing</span>
+                        <TrophyIcon className="w-4 h-4 text-rose-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{studentRankInfo.rank}<small> / {studentRankInfo.total}</small></span>
                       <span className="lm-metric-sub">Ranked by overall percentage</span>
                     </div>
@@ -2472,7 +2488,10 @@ const studentBreakdownItems = [
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                     <div className="lm-metric lm-metric--amber">
-                      <span className="lm-metric-label">Overall Class Average</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Overall Class Average</span>
+                        <ChartBarIcon className="w-4 h-4 text-amber-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{classOverallAverage.toFixed(2)}<small>%</small></span>
                       <div className="lm-metric-extra space-y-1.5">
                         <div className="lm-progress">
@@ -2482,12 +2501,18 @@ const studentBreakdownItems = [
                       </div>
                     </div>
                     <div className="lm-metric lm-metric--cyan">
-                      <span className="lm-metric-label">Class Average GPA</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Class Average GPA</span>
+                        <SparklesIcon className="w-4 h-4 text-sky-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{classAverageGpa.toFixed(2)}<small> / 4.00</small></span>
                       <span className="lm-metric-sub">Mean of student grade points</span>
                     </div>
                     <div className="lm-metric lm-metric--emerald">
-                      <span className="lm-metric-label">Evaluated Students</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Evaluated Students</span>
+                        <UserGroupIcon className="w-4 h-4 text-emerald-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{classEvaluatedCount}<small> / {totalStudentsCount}</small></span>
                       <div className="lm-metric-extra space-y-1.5">
                         <div className="lm-progress">
@@ -2502,7 +2527,10 @@ const studentBreakdownItems = [
                       disabled={totalPendingCount <= 0}
                       className={`lm-metric lm-metric--rose w-full text-left ${totalPendingCount > 0 ? 'cursor-pointer' : 'cursor-default'}`}
                     >
-                      <span className="lm-metric-label">Pending Grades</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="lm-metric-label">Pending Grades</span>
+                        <ClockIcon className="w-4 h-4 text-rose-300/80 shrink-0" />
+                      </div>
                       <span className="lm-metric-value">{totalPendingCount}</span>
                       <span className="lm-metric-sub">{totalPendingCount > 0 ? 'Open pending activities →' : 'All grading up to date'}</span>
                     </button>
@@ -2766,15 +2794,15 @@ const studentBreakdownItems = [
 
                       return (
                         <tr key={idx}>
-                          <td className="font-mono font-bold text-amber-200 whitespace-nowrap">
+                          <td className="font-mono font-bold whitespace-nowrap">
                             {idx === 0 ? (
-                              <span className="inline-flex items-center gap-1.5"><StarIcon className="w-4 h-4" />#1</span>
+                              <span className="lm-rank-badge lm-rank-badge--1"><TrophyIcon className="w-3.5 h-3.5" />#1</span>
                             ) : idx === 1 ? (
-                              <span className="inline-flex items-center gap-1.5"><RectangleStackIcon className="w-4 h-4" />#2</span>
+                              <span className="lm-rank-badge lm-rank-badge--2"><TrophyIcon className="w-3.5 h-3.5" />#2</span>
                             ) : idx === 2 ? (
-                              <span className="inline-flex items-center gap-1.5"><RectangleStackIcon className="w-4 h-4" />#3</span>
+                              <span className="lm-rank-badge lm-rank-badge--3"><TrophyIcon className="w-3.5 h-3.5" />#3</span>
                             ) : (
-                              <span>#{idx + 1}</span>
+                              <span className="text-slate-400 pl-2">#{idx + 1}</span>
                             )}
                           </td>
                           <td className="font-mono text-orange-200 font-bold break-words">{studentRoll}</td>
@@ -3653,10 +3681,7 @@ const studentBreakdownItems = [
                    
                   <div className="lm-inset max-h-56 overflow-y-auto space-y-2 p-2">
                     {loadingAutoStudents ? (
-                      <div className="py-4 text-center space-y-2">
-                        <div className="lm-bar mx-auto"></div>
-                        <p className="text-xs text-slate-500">Scanning database for matching students...</p>
-                      </div>
+                      <ListModalSkeleton rows={3} showActions={false} status="Scanning database for matching students…" />
                     ) : availableAutoStudents.length === 0 ? (
                       <p className="text-center text-xs text-slate-500 py-4 italic break-words">No matching students found for prefix {classroom?.sectionPrefix}.</p>
                     ) : (
@@ -4125,10 +4150,7 @@ const studentBreakdownItems = [
               </button>
             </div>
             {loadingComplaints ? (
-              <div className="py-6 space-y-2 text-center">
-                <div className="lm-bar mx-auto"></div>
-                <p className="text-xs text-slate-400">Loading submissions...</p>
-              </div>
+              <ListModalSkeleton rows={3} showActions={false} status="Loading submissions…" />
             ) : complaintsList.length === 0 ? (
               <div className="lm-inset p-6 text-center">
                 <MegaphoneIcon className="w-7 h-7 mx-auto text-slate-600" />
@@ -4177,10 +4199,7 @@ const studentBreakdownItems = [
               </button>
             </div>
             {loadingPendingActivities ? (
-              <div className="py-6 space-y-2 text-center">
-                <div className="lm-bar mx-auto"></div>
-                <p className="text-xs text-slate-400">Loading pending activities...</p>
-              </div>
+              <ListModalSkeleton rows={3} showActions={true} status="Loading pending activities…" />
             ) : pendingActivitiesList.length === 0 ? (
               <div className="lm-inset p-6 text-center">
                 <CheckIcon className="w-7 h-7 mx-auto text-emerald-400" />
@@ -4299,10 +4318,7 @@ const studentBreakdownItems = [
               </div>
             )}
             {loadingRechecks ? (
-              <div className="py-6 space-y-2 text-center">
-                <div className="lm-bar mx-auto"></div>
-                <p className="text-xs text-slate-400">Loading recheck requests...</p>
-              </div>
+              <ListModalSkeleton rows={3} showActions={true} status="Loading recheck requests…" />
             ) : recheckList.length === 0 ? (
               <div className="lm-inset p-6 text-center">
                 <CheckIcon className="w-7 h-7 mx-auto text-emerald-400" />

@@ -35,21 +35,19 @@ export default function ScrollStrip({
     );
   }, []);
 
-  // Re-measure after every render (async via rAF) so adding/removing buttons,
-  // switching tabs or resizing text updates the arrow visibility.
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(sync);
-    return () => window.cancelAnimationFrame(frame);
-  });
-
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return undefined;
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
-    observer?.observe(el);
+    const frame = window.requestAnimationFrame(sync);
+    const resizeObs = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
+    const mutObs = typeof MutationObserver !== 'undefined' ? new MutationObserver(sync) : null;
+    resizeObs?.observe(el);
+    mutObs?.observe(el, { childList: true, subtree: false });
     window.addEventListener('resize', sync);
     return () => {
-      observer?.disconnect();
+      window.cancelAnimationFrame(frame);
+      resizeObs?.disconnect();
+      mutObs?.disconnect();
       window.removeEventListener('resize', sync);
     };
   }, [sync]);

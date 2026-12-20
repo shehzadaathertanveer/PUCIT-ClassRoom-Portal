@@ -690,6 +690,133 @@ export function PortalBodySkeleton({ admin = false, status = 'Syncing academic p
   );
 }
 
+/** Reusable list-of-rows skeleton for modals (teachers, complaints, pending items, rechecks, roster). */
+export function ListModalSkeleton({ rows = 4, showActions = true, status = 'Loading items…' }) {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="space-y-3">
+      <span className="sr-only">{status}</span>
+      {Array.from({ length: rows }).map((_, i) => {
+        const base = i * 65;
+        return (
+          <div key={i} className="lm-inset p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-2">
+              <Line className="h-3.5 w-44 max-w-[80%]" delay={base} />
+              <Line className="h-2.5 w-64 max-w-[95%]" delay={base + 30} />
+              <Line className="h-2 w-32 max-w-[60%]" delay={base + 55} />
+            </div>
+            {showActions && (
+              <div className="flex items-center gap-2 shrink-0">
+                <Line className="h-8 w-20" delay={base + 40} />
+                <Line className="h-8 w-20" delay={base + 70} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Compact panel skeleton for settings panels (Bypass Limits, Linking, Notice bars). */
+export function CompactPanelSkeleton({ rows = 3, status = 'Loading settings…' }) {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="space-y-3 py-1">
+      <span className="sr-only">{status}</span>
+      <div className="flex items-center justify-between gap-3">
+        <Line className="h-3 w-36" delay={20} />
+        <Line className="h-5 w-24" delay={50} />
+      </div>
+      <Line className="h-2.5 w-full max-w-md" delay={70} />
+      <div className="space-y-2">
+        {Array.from({ length: rows }).map((_, i) => (
+          <div key={i} className="lm-inset p-3 rounded-xl flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Line className="h-3 w-32 max-w-[75%]" delay={90 + i * 50} />
+              <Line className="h-2 w-48 max-w-[90%]" delay={110 + i * 50} />
+            </div>
+            <Block className="h-8 w-20 shrink-0 rounded-lg" delay={130 + i * 50} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Skeleton for AttendancePanel body (menu / dates / roster table). */
+export function AttendanceBodySkeleton({ rows = 6, status = 'Loading attendance…' }) {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true" className="space-y-4">
+      <span className="sr-only">{status}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Line className="h-9 w-28" delay={20} />
+          <Line className="h-9 w-36" delay={50} />
+        </div>
+        <div className="flex items-center gap-2">
+          <Line className="h-9 w-24" delay={80} />
+          <Line className="h-9 w-28" delay={110} />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="lm-inset p-3.5 space-y-2">
+            <Line className="h-2 w-20" delay={100 + i * 50} />
+            <Line className="h-5 w-16 rounded-md" delay={130 + i * 50} />
+          </div>
+        ))}
+      </div>
+
+      <div className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.015]">
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)_5rem] items-center gap-3 border-b border-white/[0.07] bg-white/[0.03] px-3.5 py-2.5">
+          <Line className="h-2 w-14" delay={160} />
+          <Line className="h-2 w-24" delay={180} />
+          <Line className="ml-auto h-2 w-12" delay={200} />
+        </div>
+        {Array.from({ length: rows }).map((_, i) => (
+          <div key={i} className="grid grid-cols-[6rem_minmax(0,1fr)_5rem] items-center gap-3 border-b border-white/[0.05] px-3.5 py-3 last:border-b-0">
+            <Line className="h-3 w-20" delay={200 + i * 45} />
+            <Line className="h-3 w-40 max-w-full" delay={220 + i * 45} />
+            <Block className="ml-auto h-7 w-14 rounded-full" delay={240 + i * 45} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AttendancePageSkeleton({ tone = 'classroom', status = 'Loading attendance…' }) {
+  const themeClass = THEME_CLASS[tone] || THEME_CLASS.classroom;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className={`${themeClass} lm-canvas relative isolate flex min-h-dvh flex-col overflow-hidden px-4 py-4 text-slate-100 sm:px-6 sm:py-6 lg:px-8`}
+    >
+      <span className="sr-only">{status}</span>
+      <div className="lm-ambient" aria-hidden="true" />
+      <div className="lm-topline" aria-hidden="true" />
+
+      <div className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5">
+        <header className="lm-card w-full min-w-0 px-4 py-4 sm:px-5">
+          <div className="flex items-center gap-3">
+            <Line className="h-9 w-20 shrink-0" delay={20} />
+            <div className="min-w-0 space-y-1.5">
+              <Line className="h-5 w-32 rounded-lg" delay={50} />
+              <Line className="h-2.5 w-48 max-w-full" delay={80} />
+            </div>
+          </div>
+        </header>
+
+        <section className="lm-card min-w-0 flex-1 p-4 sm:p-6">
+          <AttendanceBodySkeleton status={status} />
+        </section>
+      </div>
+    </div>
+  );
+}
+
 /** Pick the skeleton that matches the route, so the session check and the
  *  lazy-chunk fallback never paint a portal skeleton on a room or sheet. */
 const AUTH_PATH = /^\/(login|register|otp-verify|forgot-password|verify-recovery-otp|reset-password)/;
@@ -705,6 +832,10 @@ export function RouteLoading({ pathname = '/', status = 'Loading portal…' }) {
   const path = pathname || '/';
   if (AUTH_PATH.test(path)) return <AuthSkeleton status={status} />;
   if (/^\/assignments\//.test(path)) return <AssignmentSkeleton status={status} />;
+  if (/\/attendance\/?$/.test(path)) {
+    const labPath = /^\/labrooms?\//.test(path);
+    return <AttendancePageSkeleton tone={labPath ? 'lab' : 'classroom'} status={status} />;
+  }
   if (/\/(sheet|complete)\//.test(path)) {
     const labPath = /^\/labrooms?\//.test(path);
     return <SheetSkeleton tone={labPath ? 'lab' : 'classroom'} status={status} />;

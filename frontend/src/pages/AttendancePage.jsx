@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
-import { ArrowLeftIcon, CheckIcon } from '@heroicons/react/24/outline';
+import { ArrowLeftIcon, CheckIcon, ClipboardDocumentCheckIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext';
 import API from '../api/axios';
 import AttendancePanel from '../components/AttendancePanel';
+import { AttendanceBodySkeleton } from '../components/LoadingScreen';
 import { useSmartBack } from '../utils/navigation';
 
 /**
@@ -148,17 +149,20 @@ const AttendancePage = () => {
       {/* Header - same shape as the marksheet page */}
       <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2.5">
         <div className="lm-topline" />
-        <div className="lm-card w-full max-w-6xl mx-auto px-4 sm:px-5 py-4 backdrop-blur-xl min-w-0">
+        <div className="lm-card w-full max-w-6xl mx-auto px-4 sm:px-5 py-4 min-w-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 min-w-0">
             <div className="flex items-center gap-3 min-w-0">
               <button type="button" onClick={() => goBack()} className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
                 <ArrowLeftIcon className="w-4 h-4" />
                 Back
               </button>
+              <span className="lm-room-icon hidden sm:inline-grid !w-10 !h-10 !text-emerald-300 !border-emerald-400/25">
+                <ClipboardDocumentCheckIcon className="w-5 h-5" />
+              </span>
               <div className="min-w-0">
                 <h1 className="lm-title text-sm sm:text-lg font-black uppercase break-words leading-tight">Attendance</h1>
                 <p className="lm-eyebrow font-mono text-orange-300 break-words mt-1">
-                  {roomName || '…'}{room?.sectionPrefix ? ` • ${room.sectionPrefix}` : ''}
+                  {roomName || 'Loading room…'}{room?.sectionPrefix ? ` • ${room.sectionPrefix}` : ''}
                 </p>
               </div>
             </div>
@@ -170,7 +174,7 @@ const AttendancePage = () => {
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 flex-grow min-w-0">
         <section className="lm-card p-4 sm:p-6 space-y-5 min-w-0">
           {loading ? (
-            <p className="text-sm text-slate-400">Loading attendance…</p>
+            <AttendanceBodySkeleton status="Loading attendance…" />
           ) : error ? (
             <div role="alert" className="rounded-xl border border-red-500/40 bg-red-950/60 px-3 py-2.5">
               <p className="text-xs font-semibold text-red-200 break-words">{error}</p>

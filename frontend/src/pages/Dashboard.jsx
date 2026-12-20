@@ -11,6 +11,7 @@ import {
   ChartBarIcon,
   CheckCircleIcon,
   CheckIcon,
+  ClockIcon,
   Cog6ToothIcon,
   EnvelopeIcon,
   ExclamationTriangleIcon,
@@ -19,16 +20,20 @@ import {
   PaperAirplaneIcon,
   PlusIcon,
   ShieldCheckIcon,
+  SparklesIcon,
   TrashIcon,
   UserGroupIcon,
   UserIcon,
+  UserPlusIcon,
+  UsersIcon,
+  WrenchScrewdriverIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import API from '../api/axios';
 import RoomColorPicker from '../components/RoomColorPicker';
-import { CourseCardsSkeleton } from '../components/LoadingScreen';
+import { CourseCardsSkeleton, ListModalSkeleton } from '../components/LoadingScreen';
 import AssignmentNoticeBar, { useMyAssignments, remainingTime, useTick } from '../components/AssignmentNoticeBar';
 import { DEFAULT_ROOM_COLOR, roomAccentStyle, roomRowStyle } from '../utils/roomColors';
 import { readCache, writeCache, mutateCache } from '../utils/dataCache';
@@ -63,27 +68,40 @@ const formatLabroomList = (labrooms = []) =>
     className: lab.labName || lab.name || 'Untitled Lab'
   }));
 
-const RoomPendingWork = ({ assignments, roomType, courseId }) => {
+const PendingWorkList = ({ items }) => {
   const navigate = useNavigate();
   const now = useTick();
-  const pending = (assignments || []).filter((item) => {
-    const itemRoomId = item.roomId || item.room?._id || item.room;
-    return item.roomType === roomType && String(itemRoomId) === String(courseId) && !item.mySubmission && new Date(item.dueAt).getTime() > now;
-  });
-
-  if (!pending.length) return null;
+  const active = items.filter((item) => new Date(item.dueAt).getTime() > now);
+  if (!active.length) return null;
 
   return (
-    <div className="lm-inset border-amber-400/25 bg-amber-950/20 p-2.5 space-y-1.5">
-      <p className="text-xs font-bold uppercase tracking-wide text-amber-200">Pending Work</p>
-      {pending.slice(0, 3).map((item) => (
-        <button key={item._id} type="button" onClick={() => navigate(`/assignments/${item._id}`)} className="flex w-full items-center justify-between gap-2 text-left text-xs text-slate-200 hover:text-amber-200">
+    <div className="lm-inset border-amber-400/25 bg-amber-950/25 p-2.5 space-y-1.5">
+      <p className="text-xs font-bold uppercase tracking-wide text-amber-200 inline-flex items-center gap-1.5">
+        <ClockIcon className="w-3.5 h-3.5 text-amber-300" />
+        Pending Work
+      </p>
+      {active.slice(0, 3).map((item) => (
+        <button key={item._id} type="button" onClick={() => navigate(`/assignments/${item._id}`)} className="flex w-full items-center justify-between gap-2 text-left text-xs text-slate-200 hover:text-amber-200 transition-colors">
           <span className="truncate">{item.title}</span>
           <span className="font-mono text-amber-300 shrink-0">{remainingTime(item.dueAt, now)}</span>
         </button>
       ))}
     </div>
   );
+};
+
+const RoomPendingWork = ({ assignments, roomType, courseId }) => {
+  const candidatePending = useMemo(() => {
+    if (!assignments || assignments.length === 0) return [];
+    const now = Date.now();
+    return assignments.filter((item) => {
+      const itemRoomId = item.roomId || item.room?._id || item.room;
+      return item.roomType === roomType && String(itemRoomId) === String(courseId) && !item.mySubmission && new Date(item.dueAt).getTime() > now;
+    });
+  }, [assignments, roomType, courseId]);
+
+  if (!candidatePending.length) return null;
+  return <PendingWorkList items={candidatePending} />;
 };
 
 const Dashboard = () => {
@@ -1027,10 +1045,10 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
   };
 
   const getParticipantRole = (cls) => {
-    if (user?.role === 'ADMIN') return { label: 'Administrator', color: 'bg-purple-500/10 border-purple-500/30 text-purple-400' };
-    if (cls.teacher?._id === user?._id || cls.teacher === user?._id) return { label: 'Instructor', color: 'bg-orange-500/10 border-orange-500/30 text-orange-400' };
-    if (cls.tas?.some(ta => ta._id === user?._id || ta === user?._id)) return { label: 'Teaching Assistant (TA)', color: 'bg-blue-500/10 border-blue-500/30 text-blue-400' };
-    return { label: 'Student Enrolled', color: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' };
+    if (user?.role === 'ADMIN') return { label: 'Administrator', color: 'bg-purple-500/12 border-purple-400/35 text-purple-200' };
+    if (cls.teacher?._id === user?._id || cls.teacher === user?._id) return { label: 'Instructor', color: 'bg-amber-500/12 border-amber-400/35 text-amber-200' };
+    if (cls.tas?.some(ta => ta._id === user?._id || ta === user?._id)) return { label: 'Teaching Assistant (TA)', color: 'bg-sky-500/12 border-sky-400/35 text-sky-200' };
+    return { label: 'Student Enrolled', color: 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200' };
   };
 
   const isStudent = user?.role === 'STUDENT';
@@ -1054,57 +1072,86 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
   const needsRollNo = isStudent && isTempOrFresherRoll;
   const needsEmailLink = isStudent && !isPucitVerified;
 
-  const classroomsOnly = classroomsList.filter(c => c.courseType !== 'LAB');
-  const labroomsOnly = classroomsList.filter(c => c.courseType === 'LAB');
+  const {
+    classroomsOnly,
+    labroomsOnly,
+    enrolledClassrooms,
+    enrolledLabs,
+    assignedTAsCourses,
+    createdClassrooms,
+    createdLabrooms,
+    assignedTeacherCourses,
+    assignedUserIds,
+    classEnrolledStudentIds,
+    labEnrolledStudentIds,
+  } = useMemo(() => {
+    const uid = user?._id;
+    const classes = classroomsList.filter(c => c.courseType !== 'LAB');
+    const labs = classroomsList.filter(c => c.courseType === 'LAB');
+    const assignedIds = new Set();
+    const classStudentIds = new Set();
+    const labStudentIds = new Set();
 
-  const enrolledClassrooms = classroomsOnly.filter(c => c.students?.some(s => (s._id || s) === user?._id));
-  const enrolledLabs = labroomsOnly.filter(l => l.students?.some(s => (s._id || s) === user?._id));
-  const assignedTAsCourses = classroomsList.filter(c => c.tas?.some(ta => (ta._id || ta) === user?._id));
-
-  const createdClassrooms = classroomsOnly.filter(c => (c.teacher?._id || c.teacher) === user?._id);
-  const createdLabrooms = labroomsOnly.filter(l => (l.teacher?._id || l.teacher) === user?._id);
-  const assignedTeacherCourses = classroomsList.filter(c => (c.teacher?._id || c.teacher) === user?._id || c.tas?.some(ta => (ta._id || ta) === user?._id));
-
-  const assignedUserIds = new Set();
-  const classEnrolledStudentIds = new Set();
-  const labEnrolledStudentIds = new Set();
-  classroomsList.forEach(c => {
-    const isClass = c.courseType === 'CLASSROOM';
-    const isLab = c.courseType === 'LAB';
-    (c.students || []).forEach(s => {
-      const id = s?._id || s;
-      if (!id) return;
-      assignedUserIds.add(String(id));
-      if (isClass) classEnrolledStudentIds.add(String(id));
-      if (isLab) labEnrolledStudentIds.add(String(id));
+    classroomsList.forEach(c => {
+      const isClass = c.courseType === 'CLASSROOM';
+      const isLab = c.courseType === 'LAB';
+      (c.students || []).forEach(s => {
+        const id = s?._id || s;
+        if (!id) return;
+        assignedIds.add(String(id));
+        if (isClass) classStudentIds.add(String(id));
+        if (isLab) labStudentIds.add(String(id));
+      });
+      (c.tas || []).forEach(t => {
+        const id = t?._id || t;
+        if (id) assignedIds.add(String(id));
+      });
+      const tid = c.teacher?._id || c.teacher;
+      if (tid) assignedIds.add(String(tid));
+      const cid = c.createdBy?._id || c.createdBy;
+      if (cid) assignedIds.add(String(cid));
     });
-    (c.tas || []).forEach(t => {
-      const id = t?._id || t;
-      if (id) assignedUserIds.add(String(id));
-    });
-    const tid = c.teacher?._id || c.teacher;
-    if (tid) assignedUserIds.add(String(tid));
-    const cid = c.createdBy?._id || c.createdBy;
-    if (cid) assignedUserIds.add(String(cid));
-  });
 
-  const unassignedUsersCount = detailedAnalyticsData.users.filter(u => !assignedUserIds.has(String(u._id))).length;
-  const unassignedStudentsCount = detailedAnalyticsData.users.filter(u => u.role === 'STUDENT' && !classEnrolledStudentIds.has(String(u._id)) && !labEnrolledStudentIds.has(String(u._id))).length;
+    return {
+      classroomsOnly: classes,
+      labroomsOnly: labs,
+      enrolledClassrooms: classes.filter(c => c.students?.some(s => (s._id || s) === uid)),
+      enrolledLabs: labs.filter(l => l.students?.some(s => (s._id || s) === uid)),
+      assignedTAsCourses: classroomsList.filter(c => c.tas?.some(ta => (ta._id || ta) === uid)),
+      createdClassrooms: classes.filter(c => (c.teacher?._id || c.teacher) === uid),
+      createdLabrooms: labs.filter(l => (l.teacher?._id || l.teacher) === uid),
+      assignedTeacherCourses: classroomsList.filter(c => (c.teacher?._id || c.teacher) === uid || c.tas?.some(ta => (ta._id || ta) === uid)),
+      assignedUserIds: assignedIds,
+      classEnrolledStudentIds: classStudentIds,
+      labEnrolledStudentIds: labStudentIds,
+    };
+  }, [classroomsList, user?._id]);
+
+  const unassignedUsersCount = useMemo(
+    () => detailedAnalyticsData.users.filter(u => !assignedUserIds.has(String(u._id))).length,
+    [detailedAnalyticsData.users, assignedUserIds]
+  );
+  const unassignedStudentsCount = useMemo(
+    () => detailedAnalyticsData.users.filter(u => u.role === 'STUDENT' && !classEnrolledStudentIds.has(String(u._id)) && !labEnrolledStudentIds.has(String(u._id))).length,
+    [detailedAnalyticsData.users, classEnrolledStudentIds, labEnrolledStudentIds]
+  );
   const assignmentFilterLabel = userAssignmentFilter === 'UNASSIGNED_USERS' ? 'Unassigned Users' : userAssignmentFilter === 'UNASSIGNED_STUDENTS' ? 'Unassigned Students' : 'ALL';
 
-  const filteredAnalyticsUsers = detailedAnalyticsData.users.filter(u => {
-    if (userRoleFilter !== 'ALL' && u.role !== userRoleFilter) return false;
-    if (userAssignmentFilter === 'UNASSIGNED_USERS' && assignedUserIds.has(String(u._id))) return false;
-    if (userAssignmentFilter === 'UNASSIGNED_STUDENTS' && (u.role !== 'STUDENT' || classEnrolledStudentIds.has(String(u._id)) || labEnrolledStudentIds.has(String(u._id)))) return false;
-    if (userSearchQuery.trim()) {
-      const q = userSearchQuery.trim().toLowerCase();
-      return (u.name || '').toLowerCase().includes(q)
-        || (u.email || '').toLowerCase().includes(q)
-        || (u.rollNo || '').toLowerCase().includes(q)
-        || (u.registrationNo || '').toLowerCase().includes(q);
-    }
-    return true;
-  });
+  const filteredAnalyticsUsers = useMemo(() => {
+    const q = userSearchQuery.trim().toLowerCase();
+    return detailedAnalyticsData.users.filter(u => {
+      if (userRoleFilter !== 'ALL' && u.role !== userRoleFilter) return false;
+      if (userAssignmentFilter === 'UNASSIGNED_USERS' && assignedUserIds.has(String(u._id))) return false;
+      if (userAssignmentFilter === 'UNASSIGNED_STUDENTS' && (u.role !== 'STUDENT' || classEnrolledStudentIds.has(String(u._id)) || labEnrolledStudentIds.has(String(u._id)))) return false;
+      if (q) {
+        return (u.name || '').toLowerCase().includes(q)
+          || (u.email || '').toLowerCase().includes(q)
+          || (u.rollNo || '').toLowerCase().includes(q)
+          || (u.registrationNo || '').toLowerCase().includes(q);
+      }
+      return true;
+    });
+  }, [detailedAnalyticsData.users, userRoleFilter, userAssignmentFilter, userSearchQuery, assignedUserIds, classEnrolledStudentIds, labEnrolledStudentIds]);
 
   const quickTiles = isStudent
     ? [
@@ -1172,9 +1219,11 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
       <div className="lm-topline" />
 
       {notifPromptVisible && (
-        <div className="relative z-20 max-w-6xl mx-auto w-full mb-4 rounded-2xl border border-orange-500/40 bg-orange-950/45 backdrop-blur-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-chrome">
+        <div className="relative z-20 max-w-6xl mx-auto w-full mb-4 rounded-2xl border border-orange-400/35 bg-[#161210]/90 p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-chrome">
           <div className="flex items-start sm:items-center gap-3 text-center sm:text-left min-w-0">
-            <BellAlertIcon className="w-6 h-6 text-orange-300 shrink-0 mt-0.5 sm:mt-0" />
+            <span className="inline-grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-orange-400/30 bg-orange-500/15 text-orange-300">
+              <BellAlertIcon className="w-5 h-5" />
+            </span>
             <div className="min-w-0">
               <p className="text-xs font-bold text-orange-200 uppercase tracking-wide">Never miss a notification</p>
               <p className="text-[11px] text-slate-300">
@@ -1208,9 +1257,11 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
       )}
 
       {needsRollNo && (
-        <div className="relative z-20 max-w-6xl mx-auto w-full mb-4 rounded-2xl border border-rose-500/45 bg-rose-950/55 backdrop-blur-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-chrome">
+        <div className="relative z-20 max-w-6xl mx-auto w-full mb-4 rounded-2xl border border-rose-400/35 bg-[#1b0e14]/90 p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-chrome">
           <div className="flex items-start sm:items-center gap-3 text-center sm:text-left min-w-0">
-            <AcademicCapIcon className="w-6 h-6 text-rose-300 shrink-0 mt-0.5 sm:mt-0" />
+            <span className="inline-grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-rose-400/30 bg-rose-500/15 text-rose-300">
+              <AcademicCapIcon className="w-5 h-5" />
+            </span>
             <div className="min-w-0">
               <p className="text-xs font-bold text-rose-200 uppercase tracking-wide">Official Roll Number Required</p>
               <p className="text-[11px] text-slate-300">You currently have a temporary prefix assigned. Claim your official roll number (e.g. <span className="font-mono text-rose-300">BITF26A001</span>) to complete your profile.</p>
@@ -1227,9 +1278,11 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
       )}
 
       {!needsRollNo && needsEmailLink && (
-        <div className="relative z-20 max-w-6xl mx-auto w-full mb-4 rounded-2xl border border-amber-500/45 bg-amber-950/55 backdrop-blur-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-chrome">
+        <div className="relative z-20 max-w-6xl mx-auto w-full mb-4 rounded-2xl border border-amber-400/35 bg-[#1a150c]/90 p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-chrome">
           <div className="flex items-start sm:items-center gap-3 text-center sm:text-left min-w-0">
-            <ExclamationTriangleIcon className="w-6 h-6 text-amber-300 shrink-0 mt-0.5 sm:mt-0" />
+            <span className="inline-grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-amber-400/30 bg-amber-500/15 text-amber-300">
+              <ExclamationTriangleIcon className="w-5 h-5" />
+            </span>
             <div className="min-w-0">
               <p className="text-xs font-bold text-amber-200 uppercase tracking-wide">Official PUCIT Email Not Verified</p>
               <p className="text-[11px] text-slate-300">Link and verify your official <span className="font-mono text-orange-300">@pucit.edu.pk</span> email address to unlock complete portal features.</p>
@@ -1352,6 +1405,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                     : 'border-emerald-500/30 bg-emerald-950/60 text-emerald-300'
                 }`}
               >
+                <WrenchScrewdriverIcon className="w-4 h-4" />
                 Maint: {maintenance?.isUnderMaintenance ? 'ON' : 'OFF'}
               </button>
 
@@ -1364,6 +1418,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                     : 'text-slate-400'
                 }`}
               >
+                <UserPlusIcon className="w-4 h-4" />
                 Fresher Reg: {fresherMode === null ? '…' : fresherMode ? 'ON' : 'OFF'}
               </button>
 
@@ -1382,6 +1437,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                 title={repairMessage || 'Dry-run preview, then confirm to fix student emails/roll numbers'}
                 className="lm-btn-ghost w-full border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 lg:w-auto"
               >
+                <SparklesIcon className="w-4 h-4" />
                 {repairingStudents ? 'Repairing…' : 'Fix Student Emails'}
               </button>
 
@@ -1442,41 +1498,53 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               <button
                 type="button"
                 onClick={() => { setSelectedAnalyticsTab('users'); setUserRoleFilter('ALL'); fetchAdminData({ force: true }); setIsAnalyticsModalOpen(true); }}
-                className="lm-inset w-full p-3.5 sm:p-4 text-center text-slate-100 space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/15 hover:brightness-125"
+                className="lm-metric lm-metric--violet cursor-pointer group"
               >
-                <span className="block text-[10px] sm:text-xs font-mono uppercase text-slate-400">Total Users</span>
-                <span className="block text-xl sm:text-2xl font-black text-slate-100 lm-num">{analytics?.totalUsers || detailedAnalyticsData.users.length || 0}</span>
-                <span className="text-[9px] sm:text-[10px] text-purple-300 font-bold uppercase inline-flex items-center gap-1">View Records <ArrowRightIcon className="lm-ico" /></span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="lm-metric-label">Total Users</span>
+                  <UsersIcon className="w-4 h-4 text-purple-300/80 group-hover:text-purple-200" />
+                </div>
+                <span className="lm-metric-value">{analytics?.totalUsers || detailedAnalyticsData.users.length || 0}</span>
+                <span className="lm-metric-sub text-purple-300/90 inline-flex items-center gap-1 font-semibold">View Records <ArrowRightIcon className="w-3 h-3 transition-transform group-hover:translate-x-0.5" /></span>
               </button>
 
               <button
                 type="button"
                 onClick={() => { setSelectedAnalyticsTab('classrooms'); setIsAnalyticsModalOpen(true); }}
-                className="lm-inset w-full p-3.5 sm:p-4 text-center text-slate-100 space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/15 hover:brightness-125"
+                className="lm-metric lm-metric--amber cursor-pointer group"
               >
-                <span className="block text-[10px] sm:text-xs font-mono uppercase text-slate-400">Classrooms</span>
-                <span className="block text-xl sm:text-2xl font-black text-orange-300 lm-num">{classroomsOnly.length}</span>
-                <span className="text-[9px] sm:text-[10px] text-orange-300 font-bold uppercase inline-flex items-center gap-1">View Classes <ArrowRightIcon className="lm-ico" /></span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="lm-metric-label">Classrooms</span>
+                  <BookOpenIcon className="w-4 h-4 text-amber-300/80 group-hover:text-amber-200" />
+                </div>
+                <span className="lm-metric-value">{classroomsOnly.length}</span>
+                <span className="lm-metric-sub text-amber-300/90 inline-flex items-center gap-1 font-semibold">View Classes <ArrowRightIcon className="w-3 h-3 transition-transform group-hover:translate-x-0.5" /></span>
               </button>
 
               <button
                 type="button"
                 onClick={() => { setSelectedAnalyticsTab('labrooms'); setIsAnalyticsModalOpen(true); }}
-                className="lm-inset w-full p-3.5 sm:p-4 text-center text-slate-100 space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/15 hover:brightness-125"
+                className="lm-metric lm-metric--blue cursor-pointer group"
               >
-                <span className="block text-[10px] sm:text-xs font-mono uppercase text-slate-400">Lab Rooms</span>
-                <span className="block text-xl sm:text-2xl font-black text-blue-300 lm-num">{labroomsOnly.length}</span>
-                <span className="text-[9px] sm:text-[10px] text-blue-300 font-bold uppercase inline-flex items-center gap-1">View Labs <ArrowRightIcon className="lm-ico" /></span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="lm-metric-label">Lab Rooms</span>
+                  <BeakerIcon className="w-4 h-4 text-sky-300/80 group-hover:text-sky-200" />
+                </div>
+                <span className="lm-metric-value">{labroomsOnly.length}</span>
+                <span className="lm-metric-sub text-sky-300/90 inline-flex items-center gap-1 font-semibold">View Labs <ArrowRightIcon className="w-3 h-3 transition-transform group-hover:translate-x-0.5" /></span>
               </button>
 
               <button
                 type="button"
                 onClick={() => { setSelectedAnalyticsTab('pending'); fetchAdminData({ force: true }); setIsAnalyticsModalOpen(true); }}
-                className="lm-inset w-full p-3.5 sm:p-4 text-center text-slate-100 space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/15 hover:brightness-125"
+                className="lm-metric lm-metric--emerald cursor-pointer group"
               >
-                <span className="block text-[10px] sm:text-xs font-mono uppercase text-slate-400">Pending Teachers</span>
-                <span className="block text-xl sm:text-2xl font-black text-emerald-300 lm-num">{pendingTeachers.length}</span>
-                <span className="text-[9px] sm:text-[10px] text-emerald-300 font-bold uppercase inline-flex items-center gap-1">Review List <ArrowRightIcon className="lm-ico" /></span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="lm-metric-label">Pending Teachers</span>
+                  <ShieldCheckIcon className="w-4 h-4 text-emerald-300/80 group-hover:text-emerald-200" />
+                </div>
+                <span className="lm-metric-value">{pendingTeachers.length}</span>
+                <span className="lm-metric-sub text-emerald-300/90 inline-flex items-center gap-1 font-semibold">Review List <ArrowRightIcon className="w-3 h-3 transition-transform group-hover:translate-x-0.5" /></span>
               </button>
             </div>
 
@@ -1625,7 +1693,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-              {classroomsList.map((cls) => {
+              {classroomsList.map((cls, idx) => {
                 const roleBadge = getParticipantRole(cls);
                 const isLab = cls.courseType === 'LAB';
                 const courseId = cls._id || cls.id || cls.labId;
@@ -1641,7 +1709,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                 return (
                   <article
                     key={courseId}
-                    className="lm-course-card p-4 sm:p-5 flex flex-col gap-3.5 min-w-0"
+                    className={`lm-course-card p-4 sm:p-5 flex flex-col gap-3.5 min-w-0 ${idx >= 6 ? 'lm-deferred-card' : ''}`}
                     style={roomAccentStyle(cls.colorKey)}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -2522,14 +2590,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
             </div>
 
             {loadingPending ? (
-              <div className="lm-inset text-center py-10 text-slate-400 font-mono text-xs space-y-4">
-                <div className="flex justify-center gap-2">
-                  <span className="lm-bar" />
-                  <span className="lm-bar" />
-                  <span className="lm-bar" />
-                </div>
-                <p>Loading requests...</p>
-              </div>
+              <ListModalSkeleton rows={3} status="Loading pending teacher requests…" />
             ) : pendingTeachers.length === 0 ? (
               <div className="lm-inset text-center py-10 px-4">
                 <CheckCircleIcon className="w-8 h-8 text-emerald-300 mx-auto mb-2" />

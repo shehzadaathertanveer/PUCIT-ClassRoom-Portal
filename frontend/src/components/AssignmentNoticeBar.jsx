@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ClockIcon } from '@heroicons/react/24/outline';
 import API from '../api/axios';
 
 const ASSIGNMENT_CACHE_TTL = 60_000;
@@ -128,7 +129,10 @@ const AssignmentNoticeBar = ({ assignments, roomType, roomId, className = '' }) 
   return (
     <div className={`lm-card border-amber-400/30 bg-amber-950/25 p-3.5 sm:p-4 lg:p-5 space-y-3 ${className}`}>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <span className="lm-badge text-amber-200 border-amber-300/30 bg-amber-300/10">Action Needed</span>
+        <span className="lm-badge text-amber-200 border-amber-300/35 bg-amber-400/12">
+          <ClockIcon className="w-3.5 h-3.5 text-amber-300" />
+          Action Needed
+        </span>
         <p className="text-[13px] sm:text-sm font-semibold text-amber-100">{pending.length} assignment{pending.length > 1 ? 's' : ''} pending</p>
       </div>
       <ul className="space-y-2">
@@ -143,7 +147,11 @@ const AssignmentNoticeBar = ({ assignments, roomType, roomId, className = '' }) 
           </li>
         ))}
       </ul>
-      {loading && <p className="text-[10px] text-slate-400">Loading assignments...</p>}
+      {loading && (
+        <div className="space-y-1.5 pt-1" aria-busy="true">
+          <span className="lm-skel block h-3 w-48 rounded-full" />
+        </div>
+      )}
     </div>
   );
 };

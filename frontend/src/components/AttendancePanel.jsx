@@ -10,6 +10,7 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import API from '../api/axios';
+import { AttendanceBodySkeleton, ListModalSkeleton } from './LoadingScreen';
 
 const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 
@@ -572,7 +573,7 @@ export default function AttendancePanel({
             <div className="space-y-3">
               <button type="button" onClick={()=>setMode('menu')} className="text-xs text-cyan-300 hover:underline">&larr; Back</button>
               <h4 className="font-bold text-slate-100">Attendance Dates</h4>
-              {loading ? <p className="text-sm text-slate-400">Loading...</p> : dates.length === 0 ? (
+              {loading ? <ListModalSkeleton rows={4} showActions={false} status="Loading attendance dates…" /> : dates.length === 0 ? (
                 <p className="text-sm text-slate-400">No attendance marked yet.</p>
               ) : (
                 <div className="space-y-2">
@@ -631,7 +632,7 @@ export default function AttendancePanel({
                 </div>
               </div>
               {sheet.isAutoLocked && <p className="text-[11px] text-amber-300">Auto attendance is read-only for TAs. Teacher/Admin can enable editing.</p>}
-              {loading ? <p className="text-sm text-slate-400">Loading...</p> : (
+              {loading ? <AttendanceBodySkeleton rows={6} status="Loading attendance sheet…" /> : (
                 <div className="lm-scroll-x rounded-2xl border border-white/[0.06] shadow-chrome">
                   <table className="lm-table keep-roll att-tight">
                     <thead>
@@ -711,7 +712,7 @@ export default function AttendancePanel({
                   <button type="button" onClick={exportFull} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
                 </div>
               </div>
-              {loading ? <p className="text-sm text-slate-400">Loading...</p> : full.dates.length === 0 ? (
+              {loading ? <AttendanceBodySkeleton rows={6} status="Loading attendance summary…" /> : full.dates.length === 0 ? (
                 <p className="text-sm text-slate-400">No attendance marked yet.</p>
               ) : (
                 <div className="lm-scroll-x rounded-2xl border border-white/[0.06] shadow-chrome">

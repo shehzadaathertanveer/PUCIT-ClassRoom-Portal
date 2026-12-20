@@ -8,6 +8,7 @@ import {
   TrashIcon,
 } from '@heroicons/react/24/outline';
 import API from '../api/axios';
+import { CompactPanelSkeleton } from './LoadingScreen';
 
 /**
  * Connect a classroom to its labroom (or vice versa) and map which categories
@@ -133,12 +134,7 @@ const LinkingPanel = ({ roomType, roomId, canEdit = true, showToast, accent = 'o
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-slate-400 py-6 justify-center">
-        <ArrowPathIcon className="w-4 h-4 animate-spin" />
-        Loading linking settings…
-      </div>
-    );
+    return <CompactPanelSkeleton rows={3} status="Loading linking settings…" />;
   }
 
   return (
