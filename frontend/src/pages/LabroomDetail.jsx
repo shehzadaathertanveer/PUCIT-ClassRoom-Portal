@@ -44,12 +44,13 @@ import GradeBadge from '../components/GradeBadge';
 import RefGradingPanel from '../components/RefGradingPanel';
 import RoomColorPicker from '../components/RoomColorPicker';
 import ExportMenu from '../components/ExportMenu';
+import LoadingScreen from '../components/LoadingScreen';
 import ScrollStrip from '../components/ScrollStrip';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 import { effectiveMarks } from '../utils/viva';
 import { withActorRole } from '../utils/actorRole';
-import { sortActivitiesAscending } from '../utils/activitySort';
+import { sortActivitiesDescending } from '../utils/activitySort';
 import {
   getItemMarkStats,
   getCategoryMarkStats,
@@ -1268,16 +1269,7 @@ const LabroomDetail = () => {
   };
 
   if (loading) {
-    return (
-      <div className="relative min-h-dvh overflow-x-hidden lm-canvas lm-acc-lab flex flex-col items-center justify-center p-6 text-slate-100">
-        <div className="lm-topline" />
-        <div className="lm-ambient" />
-        <div className="lm-card rounded-2xl p-8 w-full max-w-xs flex flex-col items-center gap-4 text-center">
-          <div className="lm-bar mx-auto"></div>
-          <p className="lm-eyebrow font-mono">Syncing lab environment...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen tone="lab" status="Syncing lab workspace…" />;
   }
 
   if (error || !labroom) {
@@ -1615,11 +1607,22 @@ const LabroomDetail = () => {
   const studentRankInfo = getStudentRankInfo();
   const studentAnalyticsData = getStudentAnalyticsData();
   const totalPendingCount = getTotalPendingGradingCount();
-  const themeColorClass = 'border-blue-500/30';
-  const badgeColorClass = 'bg-blue-500/10 border-blue-500/30 text-blue-400';
+  const isStudentViewer = user?.role === 'STUDENT' && !isAssignedTa;
+  const classAverageOverall = Number(
+    labAnalytics?.classAverages?.overallLabPercentage
+      ?? labAnalytics?.classAverages?.overallPercentage
+      ?? labAnalytics?.averageOverallPercentage
+      ?? 0
+  ) || 0;
+  const classAverageMarks = Number(labAnalytics?.classAverages?.overallMarks ?? 0) || 0;
+  const classAverageGpa = Number(labAnalytics?.classAverages?.averageGradePoint ?? 0) || 0;
+  const evaluatedStudentsCount = labAnalytics?.rankings?.length || 0;
+  const evaluatedPercent = totalStudentsCount > 0
+    ? Math.min(100, Math.round((evaluatedStudentsCount / totalStudentsCount) * 100))
+    : 0;
 
   return (
-    <div className="relative min-h-dvh overflow-x-hidden lm-canvas lm-acc-lab flex flex-col justify-between px-4 sm:px-6 lg:px-8 py-4 sm:py-5 text-slate-100 selection:bg-orange-300 selection:text-slate-950">
+    <div className="lm-room-page lm-room-theme-lab relative min-h-dvh overflow-x-hidden lm-canvas lm-acc-lab flex flex-col justify-between px-4 sm:px-6 lg:px-8 py-4 sm:py-5 text-slate-100 selection:bg-orange-300 selection:text-slate-950">
 
       <div className="lm-topline" />
       <div className="lm-ambient" />
@@ -1638,32 +1641,33 @@ const LabroomDetail = () => {
       )}
 
       {/* TOP COMMAND BAR */}
-      <header className={`lm-card sticky top-2 z-30 w-full max-w-6xl mx-auto flex flex-col gap-2.5 p-3 sm:p-4 ${themeColorClass}`}>
+      <header className="lm-room-header sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2.5">
+        <div className="w-full max-w-6xl mx-auto flex flex-col gap-2.5">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button type="button" onClick={() => goBack('/')} className="lm-btn-ghost shrink-0 !px-3 !py-2" aria-label="Back" title="Back">
             <ArrowLeftIcon className="w-4 h-4" />
             <span className="hidden sm:inline">Back</span>
           </button>
-          <span className="hidden sm:inline-grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-blue-300/25 bg-blue-400/10 text-blue-200 shadow-[inset_0_1px_0_rgb(255_255_255/0.12)]">
+          <span className="lm-room-icon hidden sm:inline-grid">
             <BeakerIcon className="w-5 h-5" />
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-              <h1 className="lm-title text-[1.05rem] sm:text-xl font-black leading-tight break-words min-w-0">{labroom.labName}</h1>
-              <span className={`lm-badge ${badgeColorClass} shrink-0 uppercase !py-0.5 !px-2 text-[10px]`}>
+              <h1 className="lm-room-title lm-title text-[1.05rem] sm:text-xl leading-tight break-words min-w-0">{labroom.labName}</h1>
+              <span className="lm-room-pill lm-room-pill-accent shrink-0">
                 <BeakerIcon className="w-3 h-3" />
                 Lab
               </span>
             </div>
-            <p className="lm-eyebrow font-mono text-blue-300 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words">
+            <p className="lm-room-meta mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words">
               <span>{labroom.sectionPrefix}</span>
-              <span className="text-slate-600">•</span>
+              <span className="sep">•</span>
               <span>{labroom.students?.length || 0} students</span>
             </p>
           </div>
         </div>
 
-        <ScrollStrip label="Lab controls" className="border-t border-white/[0.07] pt-2.5">
+        <ScrollStrip label="Lab controls" className="px-0.5">
           {user?.role === 'STUDENT' && !isAssignedTa && (
             <button onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300 border border-blue-500/30">
               <ExclamationTriangleIcon className="w-4 h-4" />
@@ -1751,17 +1755,21 @@ const LabroomDetail = () => {
           {isTeacherOrAdmin && <button type="button" onClick={() => { setSettingsTab('general'); setSettingsError(''); setIsSettingsModalOpen(true); }} className="lm-btn-ghost uppercase text-slate-200"><Cog6ToothIcon className="w-4 h-4" />Settings</button>}
           {isAssignedTa && !isTeacherOrAdmin && <button type="button" onClick={() => setIsBypassModalOpen(true)} className="lm-btn-ghost uppercase text-slate-200"><ShieldCheckIcon className="w-4 h-4" />Bypass Limits</button>}
         </ScrollStrip>
+        </div>
       </header>
 
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 space-y-4 sm:space-y-6 flex-grow min-w-0">
         {user?.role === 'STUDENT' && <AssignmentNoticeBar assignments={myAssignments} roomType="LABROOM" roomId={labroomId} />}
 
         {/* NOTICE BOARD SECTION */}
-        <section className={`lm-card min-w-0 p-4 sm:p-5 lg:p-6 space-y-4 sm:space-y-5 ${themeColorClass}`}>
+        <section className="lm-panel min-w-0 p-4 sm:p-5 lg:p-6 space-y-4 sm:space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/[0.08] pb-2.5 sm:pb-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <MegaphoneIcon className="h-3.5 w-3.5 shrink-0 text-orange-300" />
-              <h2 className="text-[13px] sm:text-sm font-bold text-slate-100 tracking-tight">Notice Board</h2>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="lm-panel-icon"><MegaphoneIcon className="h-4 w-4" /></span>
+              <div className="min-w-0">
+                <p className="lm-panel-eyebrow">Announcements</p>
+                <h2 className="lm-panel-title text-sm sm:text-base leading-tight break-words">Notice Board</h2>
+              </div>
             </div>
             {labroom?.notices?.length > 0 && (
               <button type="button" onClick={() => setShowAllNotices(!showAllNotices)} className="lm-chip ml-auto px-2.5 py-1.5">
@@ -1771,7 +1779,7 @@ const LabroomDetail = () => {
           </div>
 
           {isStaffOrAdmin && (
-            <form onSubmit={handlePostNotice} className="lm-inset min-w-0 p-3.5 sm:p-4 lg:p-5 space-y-3 sm:space-y-4">
+            <form onSubmit={handlePostNotice} className="lm-composer min-w-0 p-3.5 sm:p-4 space-y-3 sm:space-y-4">
               <input type="text" placeholder="Notice Title" value={noticeTitle} onChange={(e) => setNoticeTitle(e.target.value)} required className="lm-field text-sm" />
               <textarea placeholder="Write announcement details..." value={noticeContent} onChange={(e) => setNoticeContent(e.target.value)} required rows="2" className="lm-field min-h-28 resize-y text-sm leading-relaxed" />
               <div className="space-y-2 min-w-0">
@@ -1922,7 +1930,7 @@ const LabroomDetail = () => {
         </section>
 
         {/* NAVIGATION TABS WITH ACTIVITY COUNTS */}
-        <div className="lm-card-flat p-2 min-w-0">
+        <div className="lm-tab-dock min-w-0">
           <ScrollStrip label="Lab sections" className="px-0.5">
             <button onClick={() => setActiveTab('overview')} aria-pressed={resolvedTab === 'overview'} className={`lm-chip ${resolvedTab === 'overview' ? 'lm-chip-active' : ''}`}>
               <ChartBarIcon className="w-3.5 h-3.5" />
@@ -1954,205 +1962,308 @@ const LabroomDetail = () => {
         </div>
 
         {resolvedTab === 'overview' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-            <div className="lg:col-span-2 lm-card p-4 sm:p-6 space-y-5">
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-100 uppercase tracking-wider">
-                {user?.role === 'STUDENT' && !isAssignedTa ? 'Your Lab Progress & Detailed Breakdown' : 'Lab Performance Summary & Deep Metrics'}
-              </h3>
-              {user?.role === 'STUDENT' && !isAssignedTa ? (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 items-start">
+            <section className="lg:col-span-2 lm-panel min-w-0 p-4 sm:p-6 space-y-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex items-start gap-3 min-w-0">
+                  <span className="lm-panel-icon shrink-0">
+                    <ChartBarIcon className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="lm-panel-eyebrow">{isStudentViewer ? 'Student Analytics' : 'Lab Intelligence'}</p>
+                    <h2 className="lm-panel-title text-base sm:text-lg leading-tight break-words">
+                      {isStudentViewer ? 'Your Lab Progress & Detailed Breakdown' : 'Lab Performance Summary & Deep Metrics'}
+                    </h2>
+                    <p className="mt-1 text-[11px] sm:text-xs leading-relaxed text-slate-400">
+                      {isStudentViewer
+                        ? 'Weighted standing across every configured lab activity.'
+                        : `Cohort averages across ${sessionalActivitiesList.length} configured ${sessionalActivitiesList.length === 1 ? 'activity' : 'activities'} · ${labTotalMarks} total marks`}
+                    </p>
+                  </div>
+                </div>
+                <span className="lm-room-pill lm-room-pill-accent self-start shrink-0">
+                  <ChartBarIcon className="h-3 w-3" />
+                  {labWeightTotal}% weight
+                </span>
+              </div>
+
+              <div className="lm-subcard p-3.5 sm:p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="lm-field-label">Assessment weightage</span>
+                  <span className="font-mono text-[10px] text-slate-500">{sessionalActivitiesList.length} activities · {labTotalMarks} marks</span>
+                </div>
+                <div className="lm-weight-bar" aria-hidden="true">
+                  {sessionalActivitiesList.map((act, i) => (
+                    <span
+                      key={`${act.category}-${i}`}
+                      className={`lm-weight-seg ${i % 3 === 0 ? 'lm-weight-seg-s' : i % 3 === 1 ? 'lm-weight-seg-m' : 'lm-weight-seg-f'}`}
+                      style={{ width: `${labWeightTotal > 0 ? ((Number(act.allocatedMarks) || 0) / labWeightTotal) * 100 : 0}%` }}
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {sessionalActivitiesList.map((act, i) => (
+                    <span key={`${act.category}-legend-${i}`} className="lm-profile-legend">
+                      <span className={`lm-dot ${i % 3 === 0 ? 'lm-dot-s' : i % 3 === 1 ? 'lm-dot-m' : 'lm-dot-f'}`} />
+                      <span className="text-slate-300">{act.category}</span>
+                      <strong className="font-mono text-slate-100">{Number(act.allocatedMarks) || 0}%</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {isStudentViewer ? (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="lm-card p-4 sm:p-5 space-y-2 rounded-2xl border-blue-500/30">
-                      <p className="text-xs text-blue-400 uppercase font-extrabold tracking-widest">Overall Lab Percentage</p>
-                      <p className="text-3xl sm:text-4xl lg:text-5xl font-black font-mono text-blue-300 tracking-tight">{studentAnalyticsData.overall}%</p>
-                      <p className="text-[10px] sm:text-xs text-slate-400 font-mono">
-                        Final marks: {studentLabMarks}/{labTotalMarks}
-                      </p>
-                      <div className="pt-1 space-y-1">
-                        <span className="block text-[9px] sm:text-[10px] text-slate-400 uppercase font-bold tracking-wider">Class % Min / Avg / Max</span>
-                        <StatRangeBubbles stats={getComponentStatsFor('percentage')} mode="pct" accent="blue" />
-                      </div>
-                      <div className="pt-1">
-                        <GradeBadge grade={studentAnalyticsData.letterGrade} gradePoint={studentAnalyticsData.gradePoint} />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                    <div className="lm-metric lm-metric--blue">
+                      <span className="lm-metric-label">Overall Lab Percentage</span>
+                      <span className="lm-metric-value">{studentAnalyticsData.overall}<small>%</small></span>
+                      <div className="lm-metric-extra space-y-1.5">
+                        <div className="lm-progress">
+                          <span style={{ width: `${Math.max(0, Math.min(100, Number(studentAnalyticsData.overall) || 0))}%` }} />
+                        </div>
+                        <span className="lm-metric-sub">Final marks {studentLabMarks} / {labTotalMarks}</span>
+                        <div className="pt-0.5 flex flex-wrap items-center gap-2">
+                          <GradeBadge grade={studentAnalyticsData.letterGrade} gradePoint={studentAnalyticsData.gradePoint} />
+                          <span className="lm-profile-legend">Weighted total</span>
+                        </div>
                       </div>
                     </div>
-                    <div className="lm-card p-4 sm:p-5 space-y-2 rounded-2xl border-cyan-500/30">
-                      <p className="text-xs text-cyan-400 uppercase font-extrabold tracking-widest">Lab Standing & Rank</p>
-                      <p className="text-3xl sm:text-4xl lg:text-5xl font-black font-mono text-cyan-300 tracking-tight">{studentRankInfo.rank} <span className="text-sm text-slate-400 font-normal">/ {studentRankInfo.total}</span></p>
+                    <div className="lm-metric lm-metric--cyan">
+                      <span className="lm-metric-label">Lab Standing & Rank</span>
+                      <span className="lm-metric-value">{studentRankInfo.rank}<small> / {studentRankInfo.total}</small></span>
+                      <span className="lm-metric-sub">Ranked by weighted lab percentage</span>
                     </div>
                   </div>
 
-                  <div className="lm-inset p-4 space-y-3">
-                    <p className="text-xs font-bold uppercase text-slate-300">Activity Category Breakdown</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div className="lm-subcard p-3.5 sm:p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="lm-field-label">Cohort spread · overall percentage</span>
+                      <span className="lm-room-pill">{getComponentStatsFor('percentage').count || 0} graded</span>
+                    </div>
+                    <div className="lm-inset p-3">
+                      <StatRangeBubbles stats={getComponentStatsFor('percentage')} mode="pct" accent="blue" />
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-end justify-between gap-2">
+                      <div>
+                        <p className="lm-panel-eyebrow">Category Analytics</p>
+                        <h3 className="lm-panel-title text-sm sm:text-base">Activity Category Breakdown</h3>
+                      </div>
+                      <span className="lm-room-pill">{sessionalActivitiesList.length} categories</span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {sessionalActivitiesList.map((act, i) => {
                         const catPct = Number(studentAnalyticsData.categories?.[act.category] || 0);
                         const classStats = getCategoryStats(getCategoryTargetKey(act.category));
                         const marker = getCategoryMarker(act.category);
                         const weight = Number(act.allocatedMarks) || 0;
-                        // The activity's own percentage resolved against its share
-                        // of the lab total, i.e. how many of the lab's marks it
-                        // actually contributed.
                         const contrib = (labTotalMarks * (catPct / 100) * (weight / labWeightTotal));
+                        const maxContrib = labTotalMarks * weight / labWeightTotal;
                         return (
-                          <div key={i} className="lm-card-flat p-3.5 flex flex-col justify-between space-y-2">
-                            <span className="text-[10px] sm:text-xs text-slate-400 uppercase font-bold truncate">{act.category}</span>
-                            <span className="font-mono font-black text-emerald-400 text-xl sm:text-2xl">{catPct.toFixed(2)}%</span>
-                            <span className="text-[9px] sm:text-[10px] text-slate-500 font-mono">
-                              weight {weight}% of {labTotalMarks} marks
-                            </span>
-                            <span className="text-[9px] sm:text-[10px] text-slate-300 font-mono">
-                              contributes {contrib.toFixed(2)}/{(labTotalMarks * weight / labWeightTotal).toFixed(2)} marks
-                            </span>
-                            <div className="pt-1 border-t border-white/[0.06] space-y-1">
-                              <span className="block text-[9px] sm:text-[10px] text-slate-500 uppercase font-bold">Class Min / Avg / Max{classStats.total > 0 ? ` (of ${classStats.total})` : ''}</span>
+                          <article key={`${act.category}-${i}`} className="lm-subcard p-3.5 sm:p-4 min-w-0 flex flex-col gap-3">
+                            <div className="flex items-start justify-between gap-2.5 min-w-0">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="lm-activity-index">{String(i + 1).padStart(2, '0')}</span>
+                                <div className="min-w-0">
+                                  <h4 className="text-xs sm:text-sm font-extrabold text-slate-100 uppercase tracking-wide break-words">{act.category}</h4>
+                                  <p className="lm-metric-sub !mt-0">Weight {weight}% of {labTotalMarks} marks</p>
+                                </div>
+                              </div>
+                              <span className="lm-room-pill lm-room-pill-accent shrink-0">{catPct.toFixed(2)}%</span>
+                            </div>
+                            <div className="space-y-1.5">
+                              <div className="lm-progress">
+                                <span style={{ width: `${Math.max(0, Math.min(100, catPct))}%` }} />
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[10px] text-slate-400">
+                                <span>Contributes <strong className="text-slate-100">{contrib.toFixed(2)}</strong> / {maxContrib.toFixed(2)} marks</span>
+                                {marker && <span className="break-words">Marked by <strong className="text-slate-300">{marker}</strong></span>}
+                              </div>
+                            </div>
+                            <div className="lm-inset p-2.5 space-y-2 mt-auto">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="lm-field-label">Class min / avg / max</span>
+                                <span className="font-mono text-[10px] text-slate-500">{classStats.count > 0 ? `${classStats.count} graded` : 'No grades yet'}</span>
+                              </div>
                               <StatRangeBubbles stats={classStats} mode="marks" total={classStats.total} accent="blue" />
                             </div>
-                            {marker && (
-                              <span className="block text-[9px] sm:text-[10px] text-slate-500 break-words">
-                                Marked by <span className="text-slate-300 font-semibold">{marker}</span>
-                              </span>
-                            )}
-                          </div>
+                          </article>
                         );
                       })}
                     </div>
                   </div>
                 </div>
               ) : (
-<div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className="lm-inset p-4 space-y-1">
-                      <p className="text-[10px] sm:text-xs text-blue-400 uppercase font-extrabold tracking-wider">Overall Lab Average %</p>
-                      <p className="text-xl sm:text-2xl lg:text-3xl font-black font-mono text-blue-300 break-words">{labAnalytics?.classAverages?.overallLabPercentage ?? labAnalytics?.classAverages?.overallPercentage ?? labAnalytics?.averageOverallPercentage ?? '0.00'}%</p>
-                      <p className="text-[10px] sm:text-xs text-slate-400 font-mono">
-                        Class average marks: {Number(labAnalytics?.classAverages?.overallMarks ?? 0).toFixed(2)}/{Number(labroom?.totalMarks) || 100}
-                      </p>
-                      <div className="pt-1 space-y-1">
-                        <span className="block text-[9px] sm:text-[10px] text-slate-500 uppercase font-bold">% Min / Avg / Max</span>
-                        <StatRangeBubbles stats={getComponentStatsFor('percentage')} mode="pct" accent="blue" showStudents />
-                      </div>
-                      <div className="space-y-1">
-                        <span className="block text-[9px] sm:text-[10px] text-slate-500 uppercase font-bold">Marks Min / Avg / Max</span>
-                        <StatRangeBubbles stats={getComponentStatsFor('finalMarks')} mode="marks" total={Number(labroom?.totalMarks) || 100} accent="blue" showStudents />
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                    <div className="lm-metric lm-metric--blue sm:col-span-2 xl:col-span-1">
+                      <span className="lm-metric-label">Overall Lab Average</span>
+                      <span className="lm-metric-value">{classAverageOverall.toFixed(2)}<small>%</small></span>
+                      <div className="lm-metric-extra space-y-1.5">
+                        <div className="lm-progress">
+                          <span style={{ width: `${Math.max(0, Math.min(100, classAverageOverall))}%` }} />
+                        </div>
+                        <span className="lm-metric-sub">Class avg marks {classAverageMarks.toFixed(2)} / {labTotalMarks}</span>
                       </div>
                     </div>
-                    {/* Cohort GPA on the same 4.00 scale as the classroom, so a
-                        student's practical and theory grade points can be compared
-                        or averaged directly. */}
-                    <div className="lm-inset p-4 space-y-1">
-                      <p className="text-[10px] sm:text-xs text-slate-400 uppercase font-bold">Class Average GPA</p>
-                      <p className="text-xl sm:text-2xl lg:text-3xl font-black font-mono text-slate-100">
-                        {Number(labAnalytics?.classAverages?.averageGradePoint ?? 0).toFixed(2)}
-                        <span className="text-[10px] sm:text-xs text-slate-500 font-bold"> / 4.00</span>
-                      </p>
-                      <p className="text-[10px] sm:text-xs text-slate-500 font-mono">Mean of student grade points</p>
+                    <div className="lm-metric lm-metric--cyan">
+                      <span className="lm-metric-label">Class Average GPA</span>
+                      <span className="lm-metric-value">{classAverageGpa.toFixed(2)}<small> / 4.00</small></span>
+                      <span className="lm-metric-sub">Mean of student grade points</span>
                     </div>
-                    <div className="lm-inset p-4 space-y-1">
-                      <p className="text-[10px] sm:text-xs text-slate-400 uppercase font-bold">Evaluated Students</p>
-                      <p className="text-xl sm:text-2xl lg:text-3xl font-black text-emerald-400 font-mono">{labAnalytics?.rankings?.length || 0} / {totalStudentsCount}</p>
+                    <div className="lm-metric lm-metric--emerald">
+                      <span className="lm-metric-label">Evaluated Students</span>
+                      <span className="lm-metric-value">{evaluatedStudentsCount}<small> / {totalStudentsCount}</small></span>
+                      <div className="lm-metric-extra space-y-1.5">
+                        <div className="lm-progress">
+                          <span style={{ width: `${evaluatedPercent}%` }} />
+                        </div>
+                        <span className="lm-metric-sub">{evaluatedPercent}% of cohort evaluated</span>
+                      </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => { if (totalPendingCount > 0) openPendingGrades(); }}
                       disabled={totalPendingCount <= 0}
-                      className={`lm-inset p-4 space-y-1 text-left w-full ${totalPendingCount > 0 ? 'hover:-translate-y-px hover:border-amber-400/40 cursor-pointer' : 'cursor-default'}`}
+                      className={`lm-metric lm-metric--amber w-full text-left sm:col-span-2 xl:col-span-1 ${totalPendingCount > 0 ? 'cursor-pointer' : 'cursor-default'}`}
                     >
-                      <p className="text-[10px] sm:text-xs text-slate-400 uppercase font-bold">Pending Grades</p>
-                      <p className="text-xl sm:text-2xl lg:text-3xl font-black text-amber-400 font-mono">{totalPendingCount}</p>
-                      {totalPendingCount > 0 && <p className="text-[10px] text-slate-500">Click to view pending activities</p>}
+                      <span className="lm-metric-label">Pending Grades</span>
+                      <span className="lm-metric-value">{totalPendingCount}</span>
+                      <span className="lm-metric-sub">
+                        {totalPendingCount > 0 ? 'Open pending activities →' : 'All grading up to date'}
+                      </span>
                     </button>
                   </div>
-                  <div className="lm-inset p-4 space-y-3">
-                    <p className="text-xs font-bold uppercase text-slate-300">Deep Category Breakdown (Lab Averages)</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5 text-xs">
+
+                  <div className="lm-subcard p-3.5 sm:p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="lm-field-label">Cohort spread · percentage & marks</span>
+                      <span className="lm-room-pill">{evaluatedStudentsCount} evaluated</span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="lm-inset p-3 space-y-2">
+                        <span className="lm-field-label">Percentage min / avg / max</span>
+                        <StatRangeBubbles stats={getComponentStatsFor('percentage')} mode="pct" accent="blue" showStudents />
+                      </div>
+                      <div className="lm-inset p-3 space-y-2">
+                        <span className="lm-field-label">Marks min / avg / max</span>
+                        <StatRangeBubbles stats={getComponentStatsFor('finalMarks')} mode="marks" total={labTotalMarks} accent="blue" showStudents />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-end justify-between gap-2">
+                      <div>
+                        <p className="lm-panel-eyebrow">Category Analytics</p>
+                        <h3 className="lm-panel-title text-sm sm:text-base">Deep Category Breakdown (Lab Averages)</h3>
+                      </div>
+                      <span className="lm-room-pill">{sessionalActivitiesList.length} categories</span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {sessionalActivitiesList.map((act, i) => {
                         const targetKey = getCategoryTargetKey(act.category);
                         const stats = getCategoryStats(targetKey);
-                        // Keep the headline average in step with the range below:
-                        // students marked absent contributed no score, so they are
-                        // left out of all three figures for this category.
-                        const avgVal = stats.average.pct;
+                        // Absent students contribute no score, so the range and
+                        // headline average describe only students who were graded.
+                        const avgVal = Number(stats.average.pct) || 0;
                         const weight = Number(act.allocatedMarks) || 0;
                         const contrib = (labTotalMarks * (avgVal / 100) * (weight / labWeightTotal));
+                        const maxContrib = labTotalMarks * weight / labWeightTotal;
+                        const catItems = labroom[targetKey] || [];
+                        const catGraded = catItems.reduce((sum, item) => sum + getItemGradedCount(targetKey, item.title), 0);
+                        const catExpected = catItems.length * totalStudentsCount;
+                        const catProgress = catExpected > 0 ? Math.min(100, Math.round((catGraded / catExpected) * 100)) : 0;
                         return (
-                          <div key={i} className="lm-card-flat p-2.5 min-w-0 space-y-0.5">
-                            <span className="text-[10px] sm:text-xs text-slate-400 block uppercase truncate">{act.category} Avg</span>
-                            <span className="font-mono font-bold text-blue-400 text-sm">{avgVal.toFixed(2)}%</span>
-                            <span className="block text-[9px] sm:text-[10px] text-slate-500 font-mono">
-                              weight {weight}% of {labTotalMarks}
-                            </span>
-                            <span className="block text-[9px] sm:text-[10px] text-slate-300 font-mono">
-                              class avg {contrib.toFixed(2)}/{(labTotalMarks * weight / labWeightTotal).toFixed(2)} marks
-                            </span>
-                            <div className="pt-1 space-y-1">
-                              <span className="block text-[9px] sm:text-[10px] text-slate-500 font-mono">Min / Avg / Max{stats.total > 0 ? ` (of ${stats.total})` : ''}</span>
+                          <article key={`${act.category}-${i}`} className="lm-subcard p-3.5 sm:p-4 min-w-0 flex flex-col gap-3">
+                            <div className="flex items-start justify-between gap-2.5 min-w-0">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="lm-activity-index">{String(i + 1).padStart(2, '0')}</span>
+                                <div className="min-w-0">
+                                  <h4 className="text-xs sm:text-sm font-extrabold text-slate-100 uppercase tracking-wide break-words">{act.category}</h4>
+                                  <p className="lm-metric-sub !mt-0">Weight {weight}% · {catItems.length} {catItems.length === 1 ? 'activity' : 'activities'}</p>
+                                </div>
+                              </div>
+                              <span className="lm-room-pill lm-room-pill-accent shrink-0">{avgVal.toFixed(2)}%</span>
+                            </div>
+                            <div className="space-y-1.5">
+                              <div className="lm-progress">
+                                <span style={{ width: `${Math.max(0, Math.min(100, avgVal))}%` }} />
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[10px] text-slate-400">
+                                <span>Class avg <strong className="text-slate-100">{contrib.toFixed(2)}</strong> / {maxContrib.toFixed(2)} marks</span>
+                                <span>{catItems.length > 0 ? `${catProgress}% graded` : 'Not configured'}</span>
+                              </div>
+                            </div>
+                            <div className="lm-inset p-2.5 space-y-2 mt-auto">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="lm-field-label">Class min / avg / max</span>
+                                <span className="font-mono text-[10px] text-slate-500">{stats.count > 0 ? `${stats.count} graded` : 'No grades yet'}</span>
+                              </div>
                               <StatRangeBubbles stats={stats} mode="marks" total={stats.total} accent="blue" showStudents />
                             </div>
-                          </div>
+                          </article>
                         );
                       })}
                     </div>
                   </div>
                 </div>
               )}
-            </div>
+            </section>
 
             {/* LAB PROFILE BOX */}
-            <div className="relative lm-card p-4 sm:p-6 flex flex-col justify-between overflow-hidden">
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-3">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="p-2 lm-card-flat text-blue-300 flex items-center justify-center shrink-0">
-                      <BeakerIcon className="w-4 h-4" />
-                    </span>
-                    <h3 className="text-sm font-black text-slate-100 uppercase tracking-wider">Lab Profile</h3>
-                  </div>
-                  <span className="lm-badge text-[10px] font-mono text-blue-300 bg-blue-500/10 border-blue-500/30 uppercase break-all">
-                    {labroom.sectionPrefix}
+            <aside className="lm-profile-card p-4 sm:p-5">
+              <div className="lm-profile-banner">
+                <span className="lm-profile-avatar">
+                  <BeakerIcon className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="lm-panel-eyebrow">Lab Snapshot</p>
+                  <h3 className="lm-panel-title text-sm sm:text-base leading-tight">Lab Profile</h3>
+                </div>
+                <span className="lm-room-pill lm-room-pill-accent shrink-0">
+                  {labroom.sectionPrefix}
+                </span>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div className="lm-profile-row">
+                  <span className="lm-profile-label">Lab Code</span>
+                  <span className="lm-profile-value font-mono font-bold text-cyan-300">{labroom.sectionPrefix}-{labroomId.slice(-4).toUpperCase()}</span>
+                </div>
+                <div className="lm-profile-row">
+                  <span className="lm-profile-label">Instructor</span>
+                  <span className="lm-profile-value">{labroom.teacher?.name || labroom.placeholderTeacherName || 'TBA'}</span>
+                </div>
+                <div className="lm-profile-row">
+                  <span className="lm-profile-label">Section</span>
+                  <span className="lm-profile-value font-mono font-bold text-blue-300">{labroom.sectionPrefix}</span>
+                </div>
+                <div className="lm-profile-row">
+                  <span className="lm-profile-label">Enrollment</span>
+                  <span className="lm-profile-value font-mono">
+                    <strong className="text-emerald-300">{totalStudentsCount}</strong>
+                    <span className="text-slate-500"> / </span>
+                    {labroom.maxCapacity || 40} max
                   </span>
                 </div>
-
-                <div className="space-y-2.5 text-xs">
-                  <div className="lm-inset flex items-center justify-between gap-3 p-3">
-                    <span className="text-slate-400 uppercase font-extrabold text-[10px] tracking-wider shrink-0">Lab Code</span>
-                    <strong className="text-cyan-400 font-mono font-bold min-w-0 text-right break-all">{labroom.sectionPrefix}-{labroomId.slice(-4).toUpperCase()}</strong>
-                  </div>
-
-                  <div className="lm-inset flex items-center justify-between gap-3 p-3">
-                    <span className="text-slate-400 uppercase font-extrabold text-[10px] tracking-wider shrink-0">Instructor</span>
-                    <strong className="text-slate-100 font-bold min-w-0 text-right break-words">{labroom.teacher?.name || labroom.placeholderTeacherName || 'TBA'}</strong>
-                  </div>
-
-                  <div className="lm-inset flex items-center justify-between gap-3 p-3">
-                    <span className="text-slate-400 uppercase font-extrabold text-[10px] tracking-wider shrink-0">Section</span>
-                    <strong className="text-blue-300 font-mono font-bold min-w-0 text-right break-all">{labroom.sectionPrefix}</strong>
-                  </div>
-
-                  <div className="lm-inset flex items-center justify-between gap-3 p-3">
-                    <span className="text-slate-400 uppercase font-extrabold text-[10px] tracking-wider shrink-0">Enrollment</span>
-                    <div className="flex items-center gap-1.5 font-mono min-w-0 justify-end">
-                      <span className="text-emerald-400 font-black">{totalStudentsCount}</span>
-                      <span className="text-slate-500">/</span>
-                      <span className="text-slate-300">{labroom.maxCapacity || 40} Max</span>
-                    </div>
-                  </div>
-
-                  <div className="lm-inset flex items-center justify-between gap-3 p-3">
-                    <span className="text-slate-400 uppercase font-extrabold text-[10px] tracking-wider shrink-0">TAs Assigned</span>
-                    <strong className="text-cyan-400 font-mono font-bold min-w-0 text-right break-words">{(labroom.tas || []).length} Active TAs</strong>
-                  </div>
+                <div className="lm-profile-row">
+                  <span className="lm-profile-label">TAs Assigned</span>
+                  <span className="lm-profile-value font-mono font-bold text-cyan-300">{(labroom.tas || []).length} Active TAs</span>
                 </div>
               </div>
 
-              <div className="pt-4">
-                <button onClick={() => setIsMembersModalOpen(true)} className="lm-btn w-full">
+              <div className="pt-2 mt-auto">
+                <button type="button" onClick={() => setIsMembersModalOpen(true)} className="lm-btn w-full">
                   <UserGroupIcon className="w-4 h-4" />
                   <span>View Full Lab Roster</span>
                   <ArrowRightIcon className="w-4 h-4" />
                 </button>
               </div>
-            </div>
+            </aside>
           </div>
         )}
 
@@ -2260,7 +2371,7 @@ const LabroomDetail = () => {
           const cat = act.category;
           if (resolvedTab !== cat.toLowerCase()) return null;
           const targetKey = getCategoryTargetKey(cat);
-          const itemsList = sortActivitiesAscending(labroom[targetKey] || []);
+          const itemsList = sortActivitiesDescending(labroom[targetKey] || []);
 
           return (
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4 min-w-0">
@@ -2649,7 +2760,7 @@ const LabroomDetail = () => {
               <div className="space-y-3 max-h-[32vh] overflow-y-auto pr-1">
                 {sessionalActivitiesList.map((act) => {
                   const targetKey = getCategoryTargetKey(act.category);
-                  const itemsList = labroom[targetKey] || [];
+                  const itemsList = sortActivitiesDescending(labroom[targetKey] || []);
                   if (itemsList.length === 0) return null;
                   const mdoc = profileStudent.marksDoc || {};
                   const catScores = mdoc[targetKey] || [];

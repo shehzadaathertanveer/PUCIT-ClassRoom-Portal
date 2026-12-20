@@ -13,3 +13,7 @@ export const compareActivityTitles = (a, b) => {
 
 export const sortActivitiesAscending = (items = []) =>
   [...items].sort(compareActivityTitles);
+
+/** Orders activities from higher to lower (e.g. Quiz 10 ... Quiz 2, Quiz 1). */
+export const sortActivitiesDescending = (items = []) =>
+  [...items].sort((a, b) => compareActivityTitles(b, a));

@@ -14,6 +14,7 @@ import {
 import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { getAttachmentDownloadUrl, uploadToCloudinary } from '../utils/cloudinary';
+import LoadingScreen from '../components/LoadingScreen';
 import { invalidateAssignments, useTick } from '../components/AssignmentNoticeBar';
 import { useSmartBack } from '../utils/navigation';
 
@@ -216,14 +217,7 @@ const AssignmentPage = () => {
   };
 
   if (loading) {
-    return (
-      <div className="lm-canvas flex min-h-[60vh] items-center justify-center px-4 py-6">
-        <div className="lm-card w-full max-w-md p-8 text-center">
-          <div className="lm-bar mx-auto" />
-          <p className="lm-eyebrow mt-4">Loading assignment...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen tone="portal" status="Loading assignment workspace…" compact />;
   }
 
   if (!assignment) {

@@ -13,8 +13,9 @@ import {
 import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { applyVivaMultiplier, effectiveMarks } from '../utils/viva';
+import LoadingScreen from '../components/LoadingScreen';
 import { withActorRole } from '../utils/actorRole';
-import { sortActivitiesAscending } from '../utils/activitySort';
+import { sortActivitiesDescending } from '../utils/activitySort';
 import { useSmartBack } from '../utils/navigation';
 
 const UNGRADED_MARK = '-99';
@@ -169,7 +170,7 @@ const CompleteMarksSheet = () => {
       });
     });
 
-    return sortActivitiesAscending(map.values());
+    return sortActivitiesDescending(map.values());
   }, [room, existingMarks, categoryKey, isLab]);
 
   const rowsByStudent = useMemo(() => {
@@ -431,15 +432,7 @@ const CompleteMarksSheet = () => {
   };
 
   if (loading) {
-    return (
-      <div className="lm-canvas min-h-dvh overflow-x-hidden flex flex-col items-center justify-center p-6">
-        <div className="lm-ambient" />
-        <div className="lm-card relative z-10 w-full max-w-xs px-6 py-10 flex flex-col items-center gap-5 text-center">
-          <div className="lm-bar" />
-          <p className="lm-eyebrow">Loading complete marksheet...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen tone="classroom" status="Loading complete marksheet…" compact />;
   }
 
   if (error) {

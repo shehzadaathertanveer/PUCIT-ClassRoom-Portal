@@ -18,6 +18,7 @@ import { useUI } from '../context/UIContext';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { normalizeVivaScore, VIVA_MAX, rowFinalMarks } from '../utils/viva';
 import { computeRefPreview } from '../utils/refGrading';
+import LoadingScreen from '../components/LoadingScreen';
 import RefGradingPanel from '../components/RefGradingPanel';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { withActorRole } from '../utils/actorRole';
@@ -826,20 +827,7 @@ const MarksSheet = () => {
   }, [markInputs, classroom?.tas]);
 
   if (loading) {
-    return (
-      <div className="lm-canvas min-h-dvh overflow-x-hidden flex flex-col items-center justify-center p-6">
-        <div className="lm-ambient" />
-        <div className="lm-topline" />
-        <div
-          role="status"
-          aria-live="polite"
-          className="lm-card relative z-10 w-full max-w-xs px-6 py-10 flex flex-col items-center gap-5 text-center"
-        >
-          <div className="lm-bar" />
-          <p className="lm-eyebrow">Loading classroom spreadsheet roster...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen tone="classroom" status="Loading spreadsheet roster…" compact />;
   }
 
   if (error) {
