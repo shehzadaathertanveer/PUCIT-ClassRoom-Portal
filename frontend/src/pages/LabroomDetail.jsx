@@ -24,6 +24,7 @@ import {
   PaperClipIcon,
   PencilSquareIcon,
   PlusIcon,
+  RectangleStackIcon,
   StarIcon,
   TrashIcon,
   TrophyIcon,
@@ -43,6 +44,7 @@ import GradeBadge from '../components/GradeBadge';
 import RefGradingPanel from '../components/RefGradingPanel';
 import RoomColorPicker from '../components/RoomColorPicker';
 import ExportMenu from '../components/ExportMenu';
+import ScrollStrip from '../components/ScrollStrip';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 import { effectiveMarks } from '../utils/viva';
@@ -1635,115 +1637,120 @@ const LabroomDetail = () => {
         </div>
       )}
 
-      {/* TOP CONTROLLER BAR */}
-      <header className={`lm-card sticky top-2 z-30 w-full max-w-6xl mx-auto flex flex-col gap-3 p-3 sm:p-4 ${themeColorClass}`}>
-        <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button type="button" onClick={() => goBack('/')} className="lm-btn-ghost shrink-0">
-              <ArrowLeftIcon className="w-4 h-4" />
-              <span>Back</span>
-            </button>
-            <div className="min-w-0">
-              <h1 className="lm-title text-lg sm:text-2xl font-black leading-tight break-words">{labroom.labName}</h1>
-              <p className="lm-eyebrow font-mono text-blue-300 mt-0.5 break-words">{labroom.sectionPrefix}</p>
-            </div>
-          </div>
-          <span className={`lm-badge ${badgeColorClass} shrink-0 uppercase`}>
-            <BeakerIcon className="w-3.5 h-3.5" />
-            Lab
+      {/* TOP COMMAND BAR */}
+      <header className={`lm-card sticky top-2 z-30 w-full max-w-6xl mx-auto flex flex-col gap-2.5 p-3 sm:p-4 ${themeColorClass}`}>
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button type="button" onClick={() => goBack('/')} className="lm-btn-ghost shrink-0 !px-3 !py-2" aria-label="Back" title="Back">
+            <ArrowLeftIcon className="w-4 h-4" />
+            <span className="hidden sm:inline">Back</span>
+          </button>
+          <span className="hidden sm:inline-grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-blue-300/25 bg-blue-400/10 text-blue-200 shadow-[inset_0_1px_0_rgb(255_255_255/0.12)]">
+            <BeakerIcon className="w-5 h-5" />
           </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+              <h1 className="lm-title text-[1.05rem] sm:text-xl font-black leading-tight break-words min-w-0">{labroom.labName}</h1>
+              <span className={`lm-badge ${badgeColorClass} shrink-0 uppercase !py-0.5 !px-2 text-[10px]`}>
+                <BeakerIcon className="w-3 h-3" />
+                Lab
+              </span>
+            </div>
+            <p className="lm-eyebrow font-mono text-blue-300 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words">
+              <span>{labroom.sectionPrefix}</span>
+              <span className="text-slate-600">•</span>
+              <span>{labroom.students?.length || 0} students</span>
+            </p>
+          </div>
         </div>
 
-        <div className="-mx-3 px-3 sm:mx-0 sm:px-0 pt-2.5 border-t border-white/[0.06]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {user?.role === 'STUDENT' && !isAssignedTa && (
-              <button onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300 border border-blue-500/30">
-                <ExclamationTriangleIcon className="w-4 h-4" />
-                Complaints
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => navigate(`/labroom/${labroomId}/attendance`)}
-              className="lm-btn-ghost uppercase text-emerald-300 border border-emerald-500/30"
-            >
-              <CheckIcon className="w-4 h-4" />
-              Attendance
+        <ScrollStrip label="Lab controls" className="border-t border-white/[0.07] pt-2.5">
+          {user?.role === 'STUDENT' && !isAssignedTa && (
+            <button onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300 border border-blue-500/30">
+              <ExclamationTriangleIcon className="w-4 h-4" />
+              Complaints
             </button>
-            {isStaffOrAdmin && (
-              <>
-                <button
+          )}
+          <button
+            type="button"
+            onClick={() => navigate(`/labroom/${labroomId}/attendance`)}
+            className="lm-btn-ghost uppercase text-emerald-300 border border-emerald-500/30"
+          >
+            <CheckIcon className="w-4 h-4" />
+            Attendance
+          </button>
+          {isStaffOrAdmin && (
+            <>
+              <button
                 onClick={() => {
                   setIsViewComplaintsModalOpen(true);
                   fetchComplaints();
                 }}
                 className="lm-btn-ghost uppercase text-cyan-300 border border-cyan-500/30 relative"
               >
-                  <ArrowDownTrayIcon className="w-4 h-4" />
-                  Feedback
-                  {complaintUnreadCount > 0 && (
-                    <span className="lm-badge border-cyan-400/40 bg-cyan-500/20 text-cyan-200 font-mono">
-                      {complaintUnreadCount}
-                    </span>
-                  )}
-                </button>
+                <ArrowDownTrayIcon className="w-4 h-4" />
+                Feedback
+                {complaintUnreadCount > 0 && (
+                  <span className="lm-badge border-cyan-400/40 bg-cyan-500/20 text-cyan-200 font-mono">
+                    {complaintUnreadCount}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={openRecheckInbox}
+                className="lm-btn-ghost uppercase text-rose-300 border border-rose-500/30 relative"
+              >
+                <ExclamationTriangleIcon className="w-4 h-4" />
+                Recheck Requests
+                {recheckUnreadCount > 0 && (
+                  <span className="lm-badge border-rose-400/40 bg-rose-500/20 text-rose-200 font-mono">
+                    {recheckUnreadCount}
+                  </span>
+                )}
+              </button>
+              {isTeacherOrAdmin && (
                 <button
-                  onClick={openRecheckInbox}
-                  className="lm-btn-ghost uppercase text-rose-300 border border-rose-500/30 relative"
+                  onClick={() => {
+                    setAutoBypassCategory(sessionalActivitiesList[0]?.category || '');
+                    setAutoBypassCount(1);
+                    setIsAutoBypassModalOpen(true);
+                  }}
+                  className="lm-btn-ghost uppercase text-amber-300 border border-amber-500/30"
                 >
-                  <ExclamationTriangleIcon className="w-4 h-4" />
-                  Recheck Requests
-                  {recheckUnreadCount > 0 && (
-                    <span className="lm-badge border-rose-400/40 bg-rose-500/20 text-rose-200 font-mono">
-                      {recheckUnreadCount}
-                    </span>
-                  )}
+                  <ShieldCheckIcon className="w-4 h-4" />
+                  Auto-bypass
                 </button>
-                {isTeacherOrAdmin && (
-                  <button
-                    onClick={() => {
-                      setAutoBypassCategory(sessionalActivitiesList[0]?.category || '');
-                      setAutoBypassCount(1);
-                      setIsAutoBypassModalOpen(true);
-                    }}
-                    className="lm-btn-ghost uppercase text-amber-300 border border-amber-500/30"
-                  >
-                    <ShieldCheckIcon className="w-4 h-4" />
-                    Auto-bypass
-                  </button>
-                )}
-                <ExportMenu
-                  icon={ChartBarIcon}
-                  busy={isExportingSheet}
-                  buttonClassName="lm-btn-ghost uppercase text-emerald-300 border border-emerald-500/30"
-                  items={[
-                    { key: 'roster', label: 'Blank Roster', hint: 'Names and roll numbers only, no marks', onClick: () => handleExportExcelSheet('roster') },
-                    { key: 'current', label: 'Current Result', hint: 'Only activities that have marks entered', onClick: () => handleExportExcelSheet('current') },
-                    { key: 'final', label: 'Final Result', hint: 'Every activity and weighted breakdown', onClick: () => handleExportExcelSheet('final') }
-                  ]}
-                />
-              </>
-            )}
-            <button onClick={() => setIsMembersModalOpen(true)} className="lm-btn-ghost uppercase text-cyan-300 border border-cyan-500/30">
-              <UserGroupIcon className="w-4 h-4" />
-              Roster
-            </button>
-            {isAdmin && <button onClick={() => setIsAssignTeacherModalOpen(true)} className="lm-btn-ghost uppercase text-purple-300 border border-purple-500/30"><PlusIcon className="w-4 h-4" />Instructor</button>}
-            {isTeacherOrAdmin && <button onClick={() => setIsTaModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300"><PlusIcon className="w-4 h-4" />TA</button>}
-            {isStaffOrAdmin && (
-              <>
-                <button onClick={() => setIsAddStudentModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300"><PlusIcon className="w-4 h-4" />Student</button>
-                <button onClick={() => setIsExcelModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300"><ChartBarIcon className="w-4 h-4" />Upload Sync</button>
-                <button onClick={() => setIsItemModalOpen(true)} className="lm-btn uppercase"><PlusIcon className="w-4 h-4" />Evaluation</button>
-                {isStaffOrAdmin && (
-                  <button type="button" onClick={() => setIsAssignmentModalOpen(true)} className="lm-btn-ghost shrink-0">Assign Work</button>
-                )}
-              </>
-            )}
-            {isTeacherOrAdmin && <button type="button" onClick={() => { setSettingsTab('general'); setSettingsError(''); setIsSettingsModalOpen(true); }} className="lm-btn-ghost uppercase text-slate-200"><Cog6ToothIcon className="w-4 h-4" />Settings</button>}
+              )}
+              <ExportMenu
+                icon={ChartBarIcon}
+                busy={isExportingSheet}
+                buttonClassName="lm-btn-ghost uppercase text-emerald-300 border border-emerald-500/30"
+                items={[
+                  { key: 'roster', label: 'Blank Roster', hint: 'Names and roll numbers only, no marks', onClick: () => handleExportExcelSheet('roster') },
+                  { key: 'current', label: 'Current Result', hint: 'Only activities that have marks entered', onClick: () => handleExportExcelSheet('current') },
+                  { key: 'final', label: 'Final Result', hint: 'Every activity and weighted breakdown', onClick: () => handleExportExcelSheet('final') }
+                ]}
+              />
+            </>
+          )}
+          <button onClick={() => setIsMembersModalOpen(true)} className="lm-btn-ghost uppercase text-cyan-300 border border-cyan-500/30">
+            <UserGroupIcon className="w-4 h-4" />
+            Roster
+          </button>
+          {isAdmin && <button onClick={() => setIsAssignTeacherModalOpen(true)} className="lm-btn-ghost uppercase text-purple-300 border border-purple-500/30"><PlusIcon className="w-4 h-4" />Instructor</button>}
+          {isTeacherOrAdmin && <button onClick={() => setIsTaModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300"><PlusIcon className="w-4 h-4" />TA</button>}
+          {isStaffOrAdmin && (
+            <>
+              <button onClick={() => setIsAddStudentModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300"><PlusIcon className="w-4 h-4" />Student</button>
+              <button onClick={() => setIsExcelModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300"><ChartBarIcon className="w-4 h-4" />Upload Sync</button>
+              <button onClick={() => setIsItemModalOpen(true)} className="lm-btn uppercase"><PlusIcon className="w-4 h-4" />Evaluation</button>
+              {isStaffOrAdmin && (
+                <button type="button" onClick={() => setIsAssignmentModalOpen(true)} className="lm-btn-ghost shrink-0">Assign Work</button>
+              )}
+            </>
+          )}
+          {isTeacherOrAdmin && <button type="button" onClick={() => { setSettingsTab('general'); setSettingsError(''); setIsSettingsModalOpen(true); }} className="lm-btn-ghost uppercase text-slate-200"><Cog6ToothIcon className="w-4 h-4" />Settings</button>}
           {isAssignedTa && !isTeacherOrAdmin && <button type="button" onClick={() => setIsBypassModalOpen(true)} className="lm-btn-ghost uppercase text-slate-200"><ShieldCheckIcon className="w-4 h-4" />Bypass Limits</button>}
-          </div>
-        </div>
+        </ScrollStrip>
       </header>
 
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 space-y-4 sm:space-y-6 flex-grow min-w-0">
@@ -1915,36 +1922,35 @@ const LabroomDetail = () => {
         </section>
 
         {/* NAVIGATION TABS WITH ACTIVITY COUNTS */}
-        <div className="lm-card-flat p-2">
-          <div className="lm-scroll-x -mx-1 px-1">
-            <div className="flex items-center gap-1.5 min-w-max w-max py-0.5">
-              <button onClick={() => setActiveTab('overview')} className={`lm-chip ${resolvedTab === 'overview' ? 'lm-chip-active' : ''}`}>
-                <ChartBarIcon className="w-3.5 h-3.5" />
-                Overview
+        <div className="lm-card-flat p-2 min-w-0">
+          <ScrollStrip label="Lab sections" className="px-0.5">
+            <button onClick={() => setActiveTab('overview')} aria-pressed={resolvedTab === 'overview'} className={`lm-chip ${resolvedTab === 'overview' ? 'lm-chip-active' : ''}`}>
+              <ChartBarIcon className="w-3.5 h-3.5" />
+              Overview
+            </button>
+
+            {isStaffOrAdmin && (
+              <button onClick={() => setActiveTab('leaderboard')} aria-pressed={resolvedTab === 'leaderboard'} className={`lm-chip ${resolvedTab === 'leaderboard' ? 'lm-chip-active' : ''}`}>
+                <TrophyIcon className="w-3.5 h-3.5" />
+                Lab Leaderboard
               </button>
+            )}
 
-              {isStaffOrAdmin && (
-                <button onClick={() => setActiveTab('leaderboard')} className={`lm-chip ${resolvedTab === 'leaderboard' ? 'lm-chip-active' : ''}`}>
-                  <TrophyIcon className="w-3.5 h-3.5" />
-                  Lab Leaderboard
+            {sessionalActivitiesList.map((act) => {
+              const targetKey = getCategoryTargetKey(act.category);
+              const count = (labroom[targetKey] || []).length;
+              const isActive = resolvedTab === act.category.toLowerCase();
+              return (
+                <button key={act.category} onClick={() => setActiveTab(act.category.toLowerCase())} aria-pressed={isActive} className={`lm-chip ${isActive ? 'lm-chip-active' : ''}`}>
+                  <FolderIcon className="w-3.5 h-3.5" />
+                  <span>{act.category}</span>
+                  <span className={`lm-badge ${isActive ? 'bg-slate-900/15 text-slate-950 border-slate-950/30' : 'text-slate-300'}`}>
+                    {count}
+                  </span>
                 </button>
-              )}
-
-              {sessionalActivitiesList.map((act) => {
-                const targetKey = getCategoryTargetKey(act.category);
-                const count = (labroom[targetKey] || []).length;
-                return (
-                  <button key={act.category} onClick={() => setActiveTab(act.category.toLowerCase())} className={`lm-chip ${resolvedTab === act.category.toLowerCase() ? 'lm-chip-active' : ''}`}>
-                    <FolderIcon className="w-3.5 h-3.5" />
-                    <span>{act.category}</span>
-                    <span className={`lm-badge ${resolvedTab === act.category.toLowerCase() ? 'bg-slate-900/15 text-slate-950 border-slate-950/30' : 'text-slate-300'}`}>
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+              );
+            })}
+          </ScrollStrip>
         </div>
 
         {resolvedTab === 'overview' && (
@@ -2257,10 +2263,18 @@ const LabroomDetail = () => {
           const itemsList = sortActivitiesAscending(labroom[targetKey] || []);
 
           return (
-            <div key={cat} className="lm-card p-4 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-3">
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-100 uppercase tracking-wider min-w-0 break-words">{cat} Activity Portal</h3>
-                <div className="flex flex-wrap items-center justify-end gap-2">
+            <div key={cat} className="lm-card p-4 sm:p-6 space-y-4 min-w-0">
+              <div className="flex flex-col gap-3 border-b border-white/[0.07] pb-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="inline-grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-blue-300/20 bg-blue-400/10 text-blue-200">
+                      <FolderIcon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="lm-eyebrow text-[10px]">Lab Activity Portal</p>
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-100 uppercase tracking-wider min-w-0 break-words">{cat}</h3>
+                    </div>
+                  </div>
                   {isStaffOrAdmin && (
                     <button
                       type="button"
@@ -2270,13 +2284,18 @@ const LabroomDetail = () => {
                           allocatedMarks: labWeightTotal > 0 ? Number(((labTotalMarks * (Number(act.allocatedMarks) || 0)) / labWeightTotal).toFixed(2)) : 0
                         }
                       })}
-                      className="lm-btn-ghost !px-3 !py-2 text-[11px]"
+                      className="lm-btn-ghost shrink-0 !px-3.5 !py-2 text-[11px] border-blue-300/30 text-blue-100 hover:text-white"
                     >
+                      <RectangleStackIcon className="w-4 h-4" />
                       Complete Marksheet
                     </button>
                   )}
-                  <span className="text-xs font-mono text-slate-400">Allocated Weight: <strong className="text-blue-400">{Number(act.allocatedMarks) || 0}%</strong> of {labTotalMarks} marks</span>
                 </div>
+                <span className="lm-alloc-note [--alloc-accent:#8fc7ff]">
+                  <span className="lm-alloc-label">Allocated Weight</span>
+                  <strong>{Number(act.allocatedMarks) || 0}%</strong>
+                  <span>of {labTotalMarks} marks</span>
+                </span>
               </div>
               {itemsList.length === 0 ? (
                 <div className="lm-inset p-6 text-center">
@@ -3174,7 +3193,7 @@ const LabroomDetail = () => {
                                   className="lm-btn-ghost !px-2 !py-0.5 text-red-300 border border-red-500/40"
                                 >
                                   <XMarkIcon className="w-3.5 h-3.5" />
-                                  {rejectingRoll === st.rollNo ? 'â€¦' : 'Reject'}
+                                  {rejectingRoll === st.rollNo ? '…' : 'Reject'}
                                 </button>
                               )}
                             </div>
@@ -3188,7 +3207,7 @@ const LabroomDetail = () => {
                     <div className="lm-inset p-3 space-y-2 border-red-500/40 bg-red-950/40">
                       <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-red-300 flex items-start gap-1.5">
                         <ExclamationTriangleIcon className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                        <span>Hidden from Smart Add ({rejectedRolls.length}) â€” add these manually if needed</span>
+                        <span>Hidden from Smart Add ({rejectedRolls.length}) — add these manually if needed</span>
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {rejectedRolls.map((roll, i) => (
@@ -3202,7 +3221,7 @@ const LabroomDetail = () => {
                             className="lm-btn-ghost !px-2 !py-0.5 text-red-300 border border-red-500/30 font-mono !text-[10px]"
                           >
                             <ArrowPathIcon className="w-3.5 h-3.5" />
-                            {rejectingRoll === roll ? 'â€¦' : roll}
+                            {rejectingRoll === roll ? '…' : roll}
                           </button>
                         ))}
                       </div>
@@ -3934,7 +3953,7 @@ const LabroomDetail = () => {
           <div className="lm-modal max-w-md p-4 sm:p-5 space-y-4 text-center">
             <div className="flex items-start justify-between gap-3 text-left">
               <h3 className="text-xs font-bold text-blue-400 uppercase font-mono min-w-0 break-words">
-                {selectedActivityItem.item.title} â€” Attachment Inspection
+                {selectedActivityItem.item.title} — Attachment Inspection
               </h3>
               <button type="button" aria-label="Close" title="Close" onClick={() => setSelectedActivityItem(null)} className="lm-btn-ghost shrink-0 !px-2.5 !py-2">
                 <XMarkIcon className="w-4 h-4" />
@@ -3999,7 +4018,7 @@ const LabroomDetail = () => {
 
       {/* Footer */}
       <footer className="relative z-10 mt-8 text-center text-xs text-slate-500">
-        <p>Â© 2026 PUCIT Lab Portal â€¢ All Rights Reserved</p>
+        <p>© 2026 PUCIT Lab Portal • All Rights Reserved</p>
       </footer>
     </div>
   );

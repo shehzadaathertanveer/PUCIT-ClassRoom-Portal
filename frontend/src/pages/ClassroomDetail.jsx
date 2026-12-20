@@ -53,6 +53,7 @@ import {
   getComponentStats,
 } from '../utils/markStats';
 import ExportMenu from '../components/ExportMenu';
+import ScrollStrip from '../components/ScrollStrip';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 import { useUrlTab, useRoomBack } from '../utils/navigation';
@@ -1974,28 +1975,41 @@ const studentBreakdownItems = [
         </div>
       )}
 
-      {/* TOP CONTROLLER BAR */}
-      <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2.5 bg-[#05070b]/85 backdrop-blur-xl">
+      {/* TOP COMMAND BAR */}
+      <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2.5 bg-[#05070b]/88 backdrop-blur-xl">
         <div className="lm-topline" />
-        <div className="w-full max-w-6xl mx-auto flex flex-col gap-3">
-          <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <button type="button" onClick={() => goBack('/')} className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
-                <ArrowLeftIcon className="w-4 h-4" />
-                Back
-              </button>
-              <div className="min-w-0">
-                <h1 className="lm-title text-sm sm:text-lg font-black leading-tight break-words">{classroom.className}</h1>
-                <p className="lm-eyebrow font-mono">{classroom.sectionPrefix}</p>
-              </div>
-            </div>
-            <span className={`${badgeColorClass} shrink-0 font-mono`}>
-              <BookOpenIcon className="lm-ico" />
-              Class
+        <div className="w-full max-w-6xl mx-auto flex flex-col gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button type="button" onClick={() => goBack('/')} className="lm-btn-ghost shrink-0 !px-3 !py-2" aria-label="Back" title="Back">
+              <ArrowLeftIcon className="w-4 h-4" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+            <span className="hidden sm:inline-grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-orange-300/25 bg-orange-400/10 text-orange-200 shadow-[inset_0_1px_0_rgb(255_255_255/0.12)]">
+              <BookOpenIcon className="w-5 h-5" />
             </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+                <h1 className="lm-title text-[1.02rem] sm:text-xl font-black leading-tight break-words min-w-0">{classroom.className}</h1>
+                <span className={`${badgeColorClass} shrink-0 font-mono !py-0.5 !px-2 text-[10px]`}>
+                  <BookOpenIcon className="lm-ico" />
+                  Class
+                </span>
+              </div>
+              <p className="lm-eyebrow font-mono flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                <span>{classroom.sectionPrefix}</span>
+                <span className="text-slate-600">•</span>
+                <span>{classroom.students?.length || 0} students</span>
+                {(classroom.tas?.length || 0) > 0 && (
+                  <>
+                    <span className="text-slate-600">•</span>
+                    <span>{classroom.tas.length} TA{classroom.tas.length === 1 ? '' : 's'}</span>
+                  </>
+                )}
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 -mx-4 px-4 sm:mx-0 sm:px-0 pt-2.5 border-t border-white/[0.06]">
+          <ScrollStrip label="Classroom controls" className="-mx-1 px-1">
             {user?.role === 'STUDENT' && !isAssignedTa && (
               <button type="button" onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost shrink-0 border-amber-500/40 text-amber-300 hover:text-amber-200">
                 <ExclamationTriangleIcon className="w-4 h-4" />
@@ -2081,15 +2095,15 @@ const studentBreakdownItems = [
                 </button>
                 <button type="button" onClick={() => setIsItemModalOpen(true)} className="lm-btn shrink-0"><PlusIcon className="w-4 h-4" />Result</button>
                 {isStaffOrAdmin && (
-                  <button type="button" onClick={() => setIsAssignmentModalOpen(true)} className="lm-btn-ghost shrink-0">Assign Work</button>
+                  <button type="button" onClick={() => setIsAssignmentModalOpen(true)} className="lm-btn-ghost shrink-0 border-violet-500/40 text-violet-200 hover:text-violet-100">Assign Work</button>
                 )}
               </>
             )}
             {isTeacherOrAdmin && <button type="button" onClick={() => { setSettingsTab('general'); setSettingsError(''); setIsSettingsModalOpen(true); }} className="lm-btn-ghost shrink-0"><Cog6ToothIcon className="w-4 h-4" />Settings</button>}
             {isAssignedTa && !isTeacherOrAdmin && <button type="button" onClick={() => setIsBypassModalOpen(true)} className="lm-btn-ghost shrink-0"><ShieldCheckIcon className="w-4 h-4" />Bypass Limits</button>}
-          </div>
+          </ScrollStrip>
+          <hr className="lm-divider" />
         </div>
-        <hr className="lm-divider mt-1" />
       </header>
 
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 space-y-5 sm:space-y-6 flex-grow min-w-0">
@@ -2264,35 +2278,34 @@ const studentBreakdownItems = [
         </section>
 
         {/* NAVIGATION TABS */}
-        <div className="lm-card-flat p-2">
-          <div className="lm-scroll-x -mx-2 px-2">
-            <div className="flex items-center gap-1.5 min-w-max">
-              <button type="button" onClick={() => setActiveTab('overview')} className={`lm-chip ${resolvedTab === 'overview' ? 'lm-chip-active' : ''}`}>
-                <ChartBarIcon className="lm-ico" />
-                Overview
-              </button>
-              
-              {isStaffOrAdmin && (
-                <button type="button" onClick={() => setActiveTab('leaderboard')} className={`lm-chip ${resolvedTab === 'leaderboard' ? 'lm-chip-active' : ''}`}>
-                  <TrophyIcon className="lm-ico" />
-                  Class Leaderboard
-                </button>
-              )}
+        <div className="lm-card-flat p-2 min-w-0">
+          <ScrollStrip label="Classroom sections" className="px-0.5">
+            <button type="button" onClick={() => setActiveTab('overview')} aria-pressed={resolvedTab === 'overview'} className={`lm-chip ${resolvedTab === 'overview' ? 'lm-chip-active' : ''}`}>
+              <ChartBarIcon className="lm-ico" />
+              Overview
+            </button>
 
-              {sessionalActivitiesList.map((act) => {
-                const count = getItemsForCategory(act.category).length;
-                return (
-                  <button type="button" key={act.category} onClick={() => setActiveTab(act.category.toLowerCase())} className={`lm-chip ${resolvedTab === act.category.toLowerCase() ? 'lm-chip-active' : ''}`}>
-                    <FolderIcon className="lm-ico" />
-                    {act.category}
-                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${resolvedTab === act.category.toLowerCase() ? 'bg-black/20 text-black' : 'bg-slate-800 text-slate-300'}`}>
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+            {isStaffOrAdmin && (
+              <button type="button" onClick={() => setActiveTab('leaderboard')} aria-pressed={resolvedTab === 'leaderboard'} className={`lm-chip ${resolvedTab === 'leaderboard' ? 'lm-chip-active' : ''}`}>
+                <TrophyIcon className="lm-ico" />
+                Class Leaderboard
+              </button>
+            )}
+
+            {sessionalActivitiesList.map((act) => {
+              const count = getItemsForCategory(act.category).length;
+              const isActive = resolvedTab === act.category.toLowerCase();
+              return (
+                <button type="button" key={act.category} onClick={() => setActiveTab(act.category.toLowerCase())} aria-pressed={isActive} className={`lm-chip ${isActive ? 'lm-chip-active' : ''}`}>
+                  <FolderIcon className="lm-ico" />
+                  {act.category}
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${isActive ? 'bg-black/15 text-black' : 'bg-slate-800 text-slate-300'}`}>
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </ScrollStrip>
         </div>
 
         {resolvedTab === 'overview' && (
@@ -2710,22 +2723,35 @@ const studentBreakdownItems = [
 
           return (
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4 min-w-0">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3">
-                <h3 className="text-sm font-extrabold text-slate-100 uppercase tracking-wider break-words min-w-0">{cat} Activity Portal</h3>
-                <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+              <div className="flex flex-col gap-3 border-b border-white/[0.07] pb-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="inline-grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-orange-300/20 bg-orange-400/10 text-orange-200">
+                      <FolderIcon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="lm-eyebrow text-[10px]">Activity Portal</p>
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-100 uppercase tracking-wider break-words min-w-0">{cat}</h3>
+                    </div>
+                  </div>
                   {isStaffOrAdmin && (
                     <button
                       type="button"
                       onClick={() => navigate(`/classroom/${classroomId}/complete/${targetKey}`, {
                         state: { categoryLabel: cat, allocatedMarks: Number(act.allocatedMarks) || 0 }
                       })}
-                      className="lm-btn-ghost !px-3 !py-2 text-[11px]"
+                      className="lm-btn-ghost shrink-0 !px-3.5 !py-2 text-[11px] border-orange-300/30 text-orange-100 hover:text-white"
                     >
+                      <RectangleStackIcon className="w-4 h-4" />
                       Complete Marksheet
                     </button>
                   )}
-                  <span className="text-xs font-mono text-slate-400 shrink-0">Allocated Weight: <strong className="text-orange-200">{Number(act.allocatedMarks) || 0}</strong> of {sessionalWeightTotal} sessional marks</span>
                 </div>
+                <span className="lm-alloc-note">
+                  <span className="lm-alloc-label">Allocated Weight</span>
+                  <strong>{Number(act.allocatedMarks) || 0}</strong>
+                  <span>of {sessionalWeightTotal} sessional marks</span>
+                </span>
               </div>
               {itemsList.length === 0 ? (
                 <div className="lm-inset p-6 text-center">

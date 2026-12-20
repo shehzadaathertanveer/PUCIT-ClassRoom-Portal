@@ -69,8 +69,9 @@ export function useRoomBack(roomKey, fallback = '/') {
 }
 
 /**
- * Store the active workspace tab in the URL (`?tab=...`) and push a history
- * entry for each switch. `notice` and other query params are preserved.
+ * Store the active workspace tab in the URL (`?tab=...`). `notice` and other
+ * query params are preserved and the entry is replaced by default so browser
+ * Back moves straight to the previous page/view.
  */
 export function useUrlTab(defaultTab = 'overview') {
   const [searchParams] = useSearchParams();
@@ -80,7 +81,7 @@ export function useUrlTab(defaultTab = 'overview') {
   const activeTab = searchParams.get('tab') || defaultTab;
 
   const setActiveTab = useCallback(
-    (nextTab, { replace = false } = {}) => {
+    (nextTab, { replace = true } = {}) => {
       const normalized = String(nextTab || defaultTab);
       const nextParams = new URLSearchParams(searchParams);
       if (normalized === defaultTab) nextParams.delete('tab');
@@ -89,6 +90,9 @@ export function useUrlTab(defaultTab = 'overview') {
       const nextSearch = nextParams.toString();
       if (nextSearch === searchParams.toString()) return;
 
+      // Tab switches replace the current history entry instead of pushing a
+      // new one. That keeps Back leaving the room in a single press rather
+      // than replaying every tab the user clicked through.
       navigate(
         {
           pathname: location.pathname,

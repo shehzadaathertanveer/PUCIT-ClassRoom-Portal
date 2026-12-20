@@ -4,6 +4,7 @@ import {
   AcademicCapIcon,
   ArrowPathIcon,
   ArrowRightIcon,
+  ArrowRightOnRectangleIcon,
   BeakerIcon,
   BellAlertIcon,
   BookOpenIcon,
@@ -28,7 +29,7 @@ import { useUI } from '../context/UIContext';
 import API from '../api/axios';
 import RoomColorPicker from '../components/RoomColorPicker';
 import AssignmentNoticeBar, { useMyAssignments, remainingTime, useTick } from '../components/AssignmentNoticeBar';
-import { DEFAULT_ROOM_COLOR, roomCardStyle, roomRowStyle } from '../utils/roomColors';
+import { DEFAULT_ROOM_COLOR, roomAccentStyle, roomRowStyle } from '../utils/roomColors';
 import { readCache, writeCache, mutateCache } from '../utils/dataCache';
 import {
   fetchVapidConfig,
@@ -1104,6 +1105,66 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     return true;
   });
 
+  const quickTiles = isStudent
+    ? [
+        {
+          key: 'classes',
+          label: 'Classes',
+          count: enrolledClassrooms.length,
+          icon: BookOpenIcon,
+          tone: 'border-orange-400/25 bg-orange-500/10 text-orange-200',
+          numTone: 'text-orange-100',
+          onClick: () => { setNavModalConfig({ title: 'Enrolled Classrooms', items: enrolledClassrooms, type: 'CLASSROOM' }); setIsNavDetailModalOpen(true); },
+        },
+        {
+          key: 'labs',
+          label: 'Labs',
+          count: enrolledLabs.length,
+          icon: BeakerIcon,
+          tone: 'border-blue-400/25 bg-blue-500/10 text-blue-200',
+          numTone: 'text-blue-100',
+          onClick: () => { setNavModalConfig({ title: 'Enrolled Labs', items: enrolledLabs, type: 'LAB' }); setIsNavDetailModalOpen(true); },
+        },
+        {
+          key: 'ta',
+          label: 'TA Courses',
+          count: assignedTAsCourses.length,
+          icon: ShieldCheckIcon,
+          tone: 'border-purple-400/25 bg-purple-500/10 text-purple-200',
+          numTone: 'text-purple-100',
+          onClick: () => { setNavModalConfig({ title: 'Assigned TA Courses', items: assignedTAsCourses, type: 'CLASSROOM' }); setIsNavDetailModalOpen(true); },
+        },
+      ]
+    : [
+        {
+          key: 'classes',
+          label: 'Classes',
+          count: createdClassrooms.length,
+          icon: BookOpenIcon,
+          tone: 'border-orange-400/25 bg-orange-500/10 text-orange-200',
+          numTone: 'text-orange-100',
+          onClick: () => { setNavModalConfig({ title: 'Created Classrooms', items: createdClassrooms, type: 'CLASSROOM' }); setIsNavDetailModalOpen(true); },
+        },
+        {
+          key: 'labs',
+          label: 'Labs',
+          count: createdLabrooms.length,
+          icon: BeakerIcon,
+          tone: 'border-blue-400/25 bg-blue-500/10 text-blue-200',
+          numTone: 'text-blue-100',
+          onClick: () => { setNavModalConfig({ title: 'Created Labs', items: createdLabrooms, type: 'LAB' }); setIsNavDetailModalOpen(true); },
+        },
+        {
+          key: 'assigned',
+          label: 'Assigned Courses',
+          count: assignedTeacherCourses.length,
+          icon: UserGroupIcon,
+          tone: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200',
+          numTone: 'text-emerald-100',
+          onClick: () => { setNavModalConfig({ title: 'Assigned/Instructed Courses', items: assignedTeacherCourses, type: 'CLASSROOM' }); setIsNavDetailModalOpen(true); },
+        },
+      ];
+
   return (
     <div className="lm-canvas relative min-h-dvh flex flex-col justify-between overflow-x-hidden px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
       <div className="lm-ambient" />
@@ -1187,167 +1248,146 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
         <AssignmentNoticeBar assignments={myAssignments} className="mb-4" />
       </div>
 
-      {/* HEADER */}
-      <header className="relative z-10 w-full max-w-6xl mx-auto lm-card px-4 sm:px-6 py-4 sm:py-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3 sm:gap-4 text-center sm:text-left min-w-0">
-            <img
-              src="/icons/icon-192x192.png"
-              alt="The Classroom logo"
-              className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-2xl border border-white/10 object-cover shadow-chrome"
-            />
-            <div className="space-y-1 min-w-0">
-              <p className="lm-eyebrow">Portal Console</p>
-              <h1 className="lm-title text-2xl sm:text-3xl xl:text-4xl font-black tracking-tight break-words">
-                PUCIT Classroom &amp; Lab Portal
-              </h1>
-              <p className="text-xs sm:text-sm font-medium text-slate-300 leading-snug break-words">
-                Welcome, <span className="text-orange-300 font-bold">{user?.name || 'User'}</span>
-                <span className="block sm:inline"> <span className="text-slate-500">•</span> <span className="break-all">{user?.rollNo || user?.email}</span></span>
-                <span className="block sm:inline"> <span className="text-slate-500">•</span> <span className="uppercase text-slate-200 font-mono font-semibold">{user?.role}</span></span>
-              </p>
+      {/* HERO COMMAND DECK */}
+      <header className="lm-card lm-hero relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+        <div className="relative z-10 flex flex-col gap-5">
+          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5">
+            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3.5 sm:gap-4 text-center sm:text-left min-w-0">
+              <div className="lm-hero-logo-ring shadow-chrome">
+                <img
+                  src="/icons/icon-192x192.png"
+                  alt="The Classroom logo"
+                  className="h-14 w-14 sm:h-16 sm:w-16"
+                />
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <p className="lm-eyebrow inline-flex items-center gap-2 text-sky-200/90">
+                  <span className="relative flex h-1.5 w-1.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-300 opacity-70" />
+                    <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-sky-300" />
+                  </span>
+                  Portal Console
+                </p>
+                <h1 className="lm-title text-2xl sm:text-3xl xl:text-[2.6rem] font-black tracking-tight leading-[1.08] break-words">
+                  PUCIT Classroom &amp; Lab Portal
+                </h1>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 pt-1">
+                  <span className="lm-badge border-white/10 bg-white/[0.055] text-slate-100 font-semibold">
+                    <UserIcon className="lm-ico text-orange-300" />
+                    {user?.name || 'User'}
+                  </span>
+                  <span className={`lm-badge uppercase font-mono ${isAdmin ? 'border-purple-400/30 bg-purple-500/10 text-purple-200' : isTeacherOrAdmin ? 'border-orange-400/30 bg-orange-500/10 text-orange-200' : 'border-sky-400/30 bg-sky-500/10 text-sky-200'}`}>
+                    {user?.role}
+                  </span>
+                  <span className="lm-badge border-white/10 bg-white/[0.035] text-slate-400 font-mono break-all max-w-full">
+                    {user?.rollNo || user?.email}
+                  </span>
+                </div>
+              </div>
             </div>
-          </div>
 
-          <div className="grid w-full grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center md:justify-end md:w-auto shrink-0">
-            {isTeacherOrAdmin && (
+            <div className={`grid w-full gap-2 lg:flex lg:flex-wrap lg:items-center lg:justify-end lg:w-auto shrink-0 ${isAdmin ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2 sm:flex'}`}>
+              {isTeacherOrAdmin && (
+                <button
+                  onClick={() => setIsModalOpen(true)}
+                  className={`lm-btn w-full ${isAdmin ? 'col-span-2 sm:col-span-3 lg:w-auto' : 'col-span-2 sm:w-auto'} !py-2.5`}
+                >
+                  <PlusIcon className="w-4 h-4" />
+                  Create Course
+                </button>
+              )}
+
               <button
-                onClick={() => setIsModalOpen(true)}
-                className="lm-btn col-span-2 w-full md:w-auto"
+                onClick={openProfileModal}
+                className="lm-btn-ghost w-full sm:w-auto"
               >
-                <PlusIcon className="w-4 h-4" />
-                Create Course
+                <Cog6ToothIcon className="w-4 h-4" />
+                Profile
               </button>
+
+            {user?.role === 'ADMIN' && (
+              <>
+                <button
+                  onClick={() => { setIsApproveModalOpen(true); fetchAdminData({ force: true }); }}
+                  className="lm-btn-ghost w-full lg:w-auto text-purple-200 hover:text-purple-100"
+                >
+                  <ShieldCheckIcon className="w-4 h-4" />
+                  Teachers {pendingTeachers.length > 0 && `(${pendingTeachers.length})`}
+                </button>
+                <button
+                  onClick={() => setIsMaintenanceModalOpen(true)}
+                  className={`lm-btn-ghost w-full lg:w-auto ${
+                    maintenance?.isUnderMaintenance
+                      ? 'border-red-500/40 bg-red-950/60 text-red-300 animate-pulse'
+                      : 'border-emerald-500/30 bg-emerald-950/60 text-emerald-300'
+                  }`}
+                >
+                  Maint: {maintenance?.isUnderMaintenance ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={handleToggleFresherMode}
+                  disabled={togglingFresherMode || fresherMode === null}
+                  className={`lm-btn-ghost w-full lg:w-auto disabled:opacity-50 disabled:cursor-not-allowed ${
+                    fresherMode
+                      ? 'border-sky-500/30 bg-sky-950/60 text-sky-300'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  Fresher Reg: {fresherMode === null ? '…' : fresherMode ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() => { setIsOtpLookupOpen(true); setOtpLookupResult(null); setOtpLookupError(''); setOtpLookupQuery(''); }}
+                  title="Trace where a registration OTP was delivered"
+                  className="lm-btn-ghost w-full lg:w-auto text-teal-200 hover:text-teal-100"
+                >
+                  <MagnifyingGlassIcon className="w-4 h-4" />
+                  OTP Lookup
+                </button>
+                <button
+                  onClick={handleRepairStudents}
+                  disabled={repairingStudents}
+                  title={repairMessage || 'Dry-run preview, then confirm to fix student emails/roll numbers'}
+                  className="lm-btn-ghost w-full lg:w-auto border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {repairingStudents ? 'Repairing…' : 'Fix Student Emails'}
+                </button>
+              </>
             )}
 
-            <button
-              onClick={openProfileModal}
-              className="lm-btn-ghost w-full md:w-auto"
-            >
-              <Cog6ToothIcon className="w-4 h-4" />
-              Profile
-            </button>
-
-          {user?.role === 'ADMIN' && (
-            <>
               <button
-                onClick={() => { setIsApproveModalOpen(true); fetchAdminData({ force: true }); }}
-                className="lm-btn-ghost w-full md:w-auto text-purple-200 hover:text-purple-100"
+                onClick={logout}
+                className={`lm-btn-ghost w-full sm:w-auto border-red-500/35 bg-red-950/55 text-red-200 hover:text-red-50 ${isAdmin ? 'col-span-2 sm:col-span-1 lg:col-span-1' : ''}`}
               >
-                <ShieldCheckIcon className="w-4 h-4" />
-                Teachers {pendingTeachers.length > 0 && `(${pendingTeachers.length})`}
+                <ArrowRightOnRectangleIcon className="w-4 h-4" />
+                Logout
               </button>
-              <button
-                onClick={() => setIsMaintenanceModalOpen(true)}
-                className={`lm-btn-ghost w-full md:w-auto ${
-                  maintenance?.isUnderMaintenance
-                    ? 'border-red-500/40 bg-red-950/60 text-red-300 animate-pulse'
-                    : 'border-emerald-500/30 bg-emerald-950/60 text-emerald-300'
-                }`}
-              >
-                Maint: {maintenance?.isUnderMaintenance ? 'ON' : 'OFF'}
-              </button>
-              <button
-                onClick={handleToggleFresherMode}
-                disabled={togglingFresherMode || fresherMode === null}
-                className={`lm-btn-ghost w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed ${
-                  fresherMode
-                    ? 'border-sky-500/30 bg-sky-950/60 text-sky-300'
-                    : 'text-slate-400'
-                }`}
-              >
-                Fresher Reg: {fresherMode === null ? '…' : fresherMode ? 'ON' : 'OFF'}
-              </button>
-              <button
-                onClick={() => { setIsOtpLookupOpen(true); setOtpLookupResult(null); setOtpLookupError(''); setOtpLookupQuery(''); }}
-                title="Trace where a registration OTP was delivered"
-                className="lm-btn-ghost w-full md:w-auto text-teal-200 hover:text-teal-100"
-              >
-                <MagnifyingGlassIcon className="w-4 h-4" />
-                OTP Lookup
-              </button>
-              <button
-                onClick={handleRepairStudents}
-                disabled={repairingStudents}
-                title={repairMessage || 'Dry-run preview, then confirm to fix student emails/roll numbers'}
-                className="lm-btn-ghost w-full md:w-auto border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {repairingStudents ? 'Repairing…' : 'Fix Student Emails'}
-              </button>
-            </>
-          )}
-
-            <button
-              onClick={logout}
-              className={`lm-btn-ghost w-full md:w-auto border-red-500/30 bg-red-950/50 text-red-200 hover:text-red-100 ${isAdmin ? 'col-span-2 md:col-span-1' : ''}`}
-            >
-              Logout
-            </button>
-          </div>
-        </div>
-
-        {!isAdmin && (
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 border-t border-white/[0.06] pt-3">
-            <span className="lm-eyebrow px-1 shrink-0 text-center sm:text-left">Quick Overview</span>
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 min-w-0">
-              {isStudent ? (
-                <>
-                  <button
-                    onClick={() => { setNavModalConfig({ title: 'Enrolled Classrooms', items: enrolledClassrooms, type: 'CLASSROOM' }); setIsNavDetailModalOpen(true); }}
-                    className="lm-btn-ghost px-3 py-2 normal-case tracking-normal"
-                  >
-                    <BookOpenIcon className="lm-ico text-orange-300" />
-                    <span className="text-slate-300">Classes:</span>
-                    <span className="font-mono text-orange-300 font-black px-1.5 py-0.5 lm-badge">{enrolledClassrooms.length}</span>
-                  </button>
-                  <button
-                    onClick={() => { setNavModalConfig({ title: 'Enrolled Labs', items: enrolledLabs, type: 'LAB' }); setIsNavDetailModalOpen(true); }}
-                    className="lm-btn-ghost px-3 py-2 normal-case tracking-normal"
-                  >
-                    <BeakerIcon className="lm-ico text-blue-300" />
-                    <span className="text-slate-300">Labs:</span>
-                    <span className="font-mono text-blue-300 font-black px-1.5 py-0.5 lm-badge">{enrolledLabs.length}</span>
-                  </button>
-                  <button
-                    onClick={() => { setNavModalConfig({ title: 'Assigned TA Courses', items: assignedTAsCourses, type: 'CLASSROOM' }); setIsNavDetailModalOpen(true); }}
-                    className="lm-btn-ghost px-3 py-2 normal-case tracking-normal"
-                  >
-                    <ShieldCheckIcon className="lm-ico text-purple-300" />
-                    <span className="text-slate-300">TA:</span>
-                    <span className="font-mono text-purple-300 font-black px-1.5 py-0.5 lm-badge">{assignedTAsCourses.length}</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    onClick={() => { setNavModalConfig({ title: 'Created Classrooms', items: createdClassrooms, type: 'CLASSROOM' }); setIsNavDetailModalOpen(true); }}
-                    className="lm-btn-ghost px-3 py-2 normal-case tracking-normal"
-                  >
-                    <BookOpenIcon className="lm-ico text-orange-300" />
-                    <span className="text-slate-300">Classes:</span>
-                    <span className="font-mono text-orange-300 font-black px-1.5 py-0.5 lm-badge">{createdClassrooms.length}</span>
-                  </button>
-                  <button
-                    onClick={() => { setNavModalConfig({ title: 'Created Labs', items: createdLabrooms, type: 'LAB' }); setIsNavDetailModalOpen(true); }}
-                    className="lm-btn-ghost px-3 py-2 normal-case tracking-normal"
-                  >
-                    <BeakerIcon className="lm-ico text-blue-300" />
-                    <span className="text-slate-300">Labs:</span>
-                    <span className="font-mono text-blue-300 font-black px-1.5 py-0.5 lm-badge">{createdLabrooms.length}</span>
-                  </button>
-                  <button
-                    onClick={() => { setNavModalConfig({ title: 'Assigned/Instructed Courses', items: assignedTeacherCourses, type: 'CLASSROOM' }); setIsNavDetailModalOpen(true); }}
-                    className="lm-btn-ghost px-3 py-2 normal-case tracking-normal"
-                  >
-                    <UserGroupIcon className="lm-ico text-emerald-300" />
-                    <span className="text-slate-300">Assigned:</span>
-                    <span className="font-mono text-emerald-300 font-black px-1.5 py-0.5 lm-badge">{assignedTeacherCourses.length}</span>
-                  </button>
-                </>
-              )}
             </div>
           </div>
-        )}
+
+          {!isAdmin && (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-4 border-t border-white/[0.08] pt-4">
+              <span className="lm-eyebrow px-1 shrink-0 text-center sm:text-left">Quick Overview</span>
+              <div className="grid w-full grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-2">
+                {quickTiles.map((tile, index) => {
+                  const TileIcon = tile.icon;
+                  const isOddLast = index === quickTiles.length - 1 && quickTiles.length % 2 === 1;
+                  return (
+                    <button key={tile.key} type="button" onClick={tile.onClick} className={`lm-stat-tile group ${isOddLast ? 'min-[380px]:col-span-2 sm:col-span-1' : ''}`}>
+                      <span className={`lm-stat-icon ${tile.tone}`}>
+                        <TileIcon className="w-4 h-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[10px] font-bold uppercase tracking-wider text-slate-400">{tile.label}</span>
+                        <span className={`block text-lg font-black lm-num leading-tight ${tile.numTone}`}>{tile.count}</span>
+                      </span>
+                      <ArrowRightIcon className="w-3.5 h-3.5 shrink-0 text-slate-500 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-slate-200" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       </header>
 
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 space-y-6 flex-grow flex flex-col justify-center">
@@ -1488,24 +1528,28 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
           </div>
         )}
 
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base sm:text-xl font-extrabold text-slate-100 tracking-wide uppercase">
-              {user?.role === 'ADMIN' ? 'All Active Classrooms & Labs' : 'Your Classrooms & Labs'}
-            </h2>
+        <div className="space-y-4 sm:space-y-5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0">
+              <p className="lm-eyebrow">{user?.role === 'ADMIN' ? 'Portal Directory' : 'Your Workspace'}</p>
+              <h2 className="mt-1 text-lg sm:text-2xl font-extrabold text-slate-100 tracking-tight break-words">
+                {user?.role === 'ADMIN' ? 'All Active Classrooms & Labs' : 'Your Classrooms & Labs'}
+              </h2>
+            </div>
             <div className="flex items-center gap-2">
-              <span className="lm-badge font-mono text-orange-300 px-3 py-1.5">
+              <span className="lm-badge font-mono text-orange-200 border-orange-300/25 bg-orange-500/10 px-3 py-1.5">
                 {classroomsList.length} {classroomsList.length === 1 ? 'Course' : 'Courses'}
               </span>
               <button
                 type="button"
                 onClick={() => fetchDashboardData({ force: true })}
                 disabled={isRefreshing}
-                className="lm-btn-icon"
+                className="lm-btn-ghost !px-3 !py-1.5 text-[10px] uppercase tracking-wider gap-1.5"
                 aria-label="Refresh dashboard"
                 title="Refresh dashboard"
               >
-                <ArrowPathIcon className={`lm-ico ${isRefreshing ? 'animate-spin' : ''}`} />
+                <ArrowPathIcon className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Refresh</span>
               </button>
             </div>
           </div>
@@ -1576,7 +1620,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
               {classroomsList.map((cls) => {
                 const roleBadge = getParticipantRole(cls);
                 const isLab = cls.courseType === 'LAB';
@@ -1584,91 +1628,98 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                 const detailRoute = isLab ? `/labrooms/${courseId}` : `/classroom/${courseId}`;
                 const creatorName = cls.teacher?.name || cls.placeholderTeacherName || 'System Admin / TBA';
                 const creatorEmail = cls.teacher?.email || '';
+                const RoomTypeIcon = isLab ? BeakerIcon : BookOpenIcon;
+                const enrolledCount = cls.students?.length || 0;
+                const maxCapacity = Number(cls.maxCapacity) || 50;
+                const capacityPct = Math.max(0, Math.min(100, Math.round((enrolledCount / maxCapacity) * 100)));
+                const creatorInitial = String(creatorName || '?').trim().charAt(0).toUpperCase() || '?';
 
                 return (
-                  <div 
+                  <article
                     key={courseId}
-                    className={`lm-card ${isLab ? 'lm-acc-lab' : 'lm-acc-classroom'} lm-room-card p-4 sm:p-6 space-y-4 transition-all duration-200 flex flex-col justify-between hover:-translate-y-px hover:brightness-110`}
-                    style={roomCardStyle(cls.colorKey, isLab ? 'labroom' : 'classroom')}
+                    className="lm-course-card p-4 sm:p-5 flex flex-col gap-3.5 min-w-0"
+                    style={roomAccentStyle(cls.colorKey)}
                   >
-                    <div
-                      aria-hidden="true"
-                      className={`absolute inset-x-6 top-0 h-px ${
-                        isLab
-                          ? 'bg-gradient-to-r from-transparent via-blue-300/60 to-transparent'
-                          : 'bg-gradient-to-r from-transparent via-orange-300/60 to-transparent'
-                      }`}
-                    />
-                    <div className="space-y-3 min-w-0">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span className={`text-[10px] sm:text-[11px] font-mono px-2.5 py-1 rounded-lg uppercase tracking-wider border font-bold ${
-                            isLab 
-                              ? 'bg-blue-500/15 border-blue-500/40 text-blue-300' 
-                              : 'bg-orange-500/15 border-orange-500/40 text-orange-300'
-                          }`}>
-                            {cls.sectionPrefix || 'Section'}
-                          </span>
-                          <span className={`text-[10px] sm:text-[11px] font-bold px-2 py-1 rounded-lg border uppercase tracking-wider inline-flex items-center gap-1.5 ${isLab ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-300' : 'bg-rose-500/15 border-rose-500/40 text-rose-300'}`}>
-                            {isLab ? <BeakerIcon className="lm-ico" /> : <BookOpenIcon className="lm-ico" />}
-                            {isLab ? 'Lab' : 'Class'} ({cls.creditHours || (isLab ? 1 : 3)} Cr)
-                          </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="lm-badge font-mono uppercase tracking-wider text-slate-100 border-white/10 bg-black/25">
+                          {cls.sectionPrefix || 'Section'}
+                        </span>
+                        <span
+                          className="lm-badge uppercase tracking-wider font-mono text-[10px]"
+                          style={{
+                            color: 'var(--room-text)',
+                            borderColor: 'color-mix(in srgb, var(--room-hex) 42%, transparent)',
+                            backgroundColor: 'color-mix(in srgb, var(--room-hex) 15%, transparent)'
+                          }}
+                        >
+                          <RoomTypeIcon className="lm-ico" />
+                          {isLab ? 'Lab' : 'Class'} · {cls.creditHours || (isLab ? 1 : 3)} Cr
+                        </span>
+                      </div>
+                      <span className="lm-badge shrink-0 border-emerald-400/25 bg-emerald-500/10 text-emerald-300">
+                        <span className="relative flex h-1.5 w-1.5">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-70" />
+                          <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
+                        </span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider">Active</span>
+                      </span>
+                    </div>
+
+                    <div className="space-y-2 min-w-0">
+                      <h3 className="text-[1.05rem] sm:text-xl font-extrabold text-slate-50 leading-snug tracking-tight break-words">
+                        {cls.className || cls.labName || cls.name || 'Untitled Course'}
+                      </h3>
+                      <span className={`inline-flex text-[10px] font-bold px-2.5 py-1 rounded-full border uppercase tracking-wider ${roleBadge.color}`}>
+                        {roleBadge.label}
+                      </span>
+                    </div>
+
+                    <RoomPendingWork assignments={myAssignments} roomType={isLab ? 'LABROOM' : 'CLASSROOM'} courseId={courseId} />
+
+                    <div className="lm-inset p-3 space-y-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[0.06] text-xs font-black text-slate-200">
+                          {creatorInitial}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[10px] uppercase tracking-wider text-slate-500 font-bold">Created / Instructed By</p>
+                          <p className="text-xs font-semibold text-slate-100 truncate">{creatorName}</p>
+                          {creatorEmail && (
+                            <p className="text-[10px] font-mono text-slate-500 truncate">{creatorEmail}</p>
+                          )}
                         </div>
-                        
-                        <span className="lm-badge border-emerald-500/30 bg-emerald-950/60 text-emerald-300">
-                          <span className="relative flex h-1.5 w-1.5">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400"></span>
-                          </span>
-                          <span className="text-[10px] font-bold uppercase tracking-wider">Active</span>
-                        </span>
                       </div>
 
-                      <RoomPendingWork assignments={myAssignments} roomType={isLab ? 'LABROOM' : 'CLASSROOM'} courseId={courseId} />
-
-                      <div className="flex flex-col gap-1.5">
-                        <h3 className="text-slate-100 font-bold text-base sm:text-lg tracking-tight break-words">
-                          {cls.className || cls.labName || cls.name || 'Untitled Course'}
-                        </h3>
-                        <span className={`self-start text-[10px] font-bold px-2 py-0.5 rounded-lg border uppercase tracking-wider ${roleBadge.color}`}>
-                          {roleBadge.label}
-                        </span>
-                      </div>
-                      
-                      <div className="space-y-1.5 text-xs text-slate-300 lm-inset p-3">
-                        <p className="text-slate-400">Created / Instructed By:</p>
-                        <p className="text-slate-100 font-semibold flex items-center gap-1.5 break-words">
-                          <UserIcon className="lm-ico text-slate-400 shrink-0" /> {creatorName}
-                        </p>
-                        {creatorEmail && (
-                          <p className="text-[11px] font-mono text-slate-400 pl-4 break-all">{creatorEmail}</p>
-                        )}
-                        <p className="pt-1.5 border-t border-white/5 flex justify-between gap-2">
-                          <span>Students Enrolled:</span>
-                          <span className="text-slate-100 font-mono font-bold">{cls.students?.length || 0} / {cls.maxCapacity || 50}</span>
-                        </p>
+                      <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-400">Students Enrolled</span>
+                          <span className="font-mono font-bold text-slate-100">{enrolledCount} / {maxCapacity}</span>
+                        </div>
+                        <div className="lm-progress" aria-hidden="true">
+                          <span style={{ width: `${capacityPct}%` }} />
+                        </div>
                       </div>
                     </div>
 
-                    <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-2">
+                    <div className="mt-auto pt-3 border-t border-white/[0.08] flex items-center justify-between gap-3">
                       <span className="text-[11px] text-slate-400 font-mono">
                         TAs: {cls.tas?.length || 0}
                       </span>
-                      <button 
+                      <button
                         type="button"
                         onClick={(e) => {
                           e.preventDefault();
                           navigate(detailRoute);
                         }}
-                        className="lm-btn"
+                        className="lm-btn flex-1 sm:flex-none !py-2 !px-4 text-[11px]"
                       >
                         Open Course
                         <ArrowRightIcon className="w-4 h-4" />
                       </button>
                     </div>
-                  </div>
+                  </article>
                 );
-
               })}
             </div>
           )}

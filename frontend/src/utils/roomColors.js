@@ -96,6 +96,17 @@ export const roomCardStyle = (key, variant = 'classroom') => {
   };
 };
 
+/** CSS custom properties for the redesigned accent-driven course cards. */
+export const roomAccentStyle = (key) => {
+  const c = getRoomColor(key);
+  return {
+    '--room-hex': c.hex,
+    '--room-wash': c.wash,
+    '--room-tint': c.tint,
+    '--room-text': c.text
+  };
+};
+
 /**
  * Lighter-weight variant for compact room rows (admin analytics lists). Keeps the
  * same dashed/solid hinge distinction but tints less of the surface.
