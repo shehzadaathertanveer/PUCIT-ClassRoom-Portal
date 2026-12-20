@@ -13,6 +13,7 @@ const { normaliseNoticeAttachment, normaliseNoticeAttachments } = require('../ut
 const { normalizeVivaScore, withVivaAdjusted, VIVA_MAX } = require('../utils/viva');
 const { deleteAssignmentsForRoom } = require('./assignmentController');
 const { isRoomMember, redactRoomForViewer } = require('../middleware/securityMiddleware');
+const { computeClassroomSolidMarks } = require('../utils/classroomSolidMarks');
 
 const escapeEmailHtml = (value) => String(value || '')
   .replace(/&/g, '&amp;')
@@ -380,10 +381,50 @@ exports.getAllClassrooms = catchAsync(async (req, res, next) => {
     .populate('students', 'name rollNo registrationNo email personalNotificationEmail')
     .populate('createdBy', 'name email role');
 
+  // Students get a compact current-solid-marks summary on their dashboard
+  // cards. Computed from the same helper as the room analytics so every view
+  // reports the same marks out of 100.
+  let payload = classrooms;
+  if (req.user.role === 'STUDENT') {
+    const userId = String(req.user._id);
+    const enrolledClassrooms = classrooms.filter((c) =>
+      (c.students || []).some((s) => String(s?._id || s) === userId)
+    );
+    const markDocs = enrolledClassrooms.length > 0
+      ? await Mark.find({
+          classroom: { $in: enrolledClassrooms.map((c) => c._id) },
+          student: req.user._id,
+        }).lean()
+      : [];
+    const markMap = new Map(markDocs.map((m) => [String(m.classroom), m]));
+
+    payload = classrooms.map((c) => {
+      const obj = redactRoomForViewer(c, req.user);
+      const isEnrolled = (c.students || []).some((s) => String(s?._id || s) === userId);
+      if (isEnrolled) {
+        const solid = computeClassroomSolidMarks(markMap.get(String(c._id)) || {}, c);
+        obj.currentMarks = {
+          obtained: solid.obtained,
+          total: solid.total,
+          percentage: solid.percentage,
+          letterGrade: solid.letterGrade,
+          gradePoint: solid.gradePoint,
+          gradedObtained: solid.gradedObtained,
+          gradedTotal: solid.gradedTotal,
+          gradedPercentage: solid.gradedPercentage,
+          components: solid.components,
+        };
+      }
+      return obj;
+    });
+  } else {
+    payload = classrooms.map((c) => redactRoomForViewer(c, req.user));
+  }
+
   res.status(200).json({
     status: 'success',
     results: classrooms.length,
-    data: { classrooms },
+    data: { classrooms: payload },
   });
 });
 

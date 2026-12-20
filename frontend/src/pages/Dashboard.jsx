@@ -32,6 +32,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import API from '../api/axios';
+import GradeBadge from '../components/GradeBadge';
 import RoomColorPicker from '../components/RoomColorPicker';
 import { AdminAnalyticsSkeleton, CourseCardsSkeleton, ListModalSkeleton } from '../components/LoadingScreen';
 import AssignmentNoticeBar, { useMyAssignments, remainingTime, useTick } from '../components/AssignmentNoticeBar';
@@ -158,6 +159,7 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(() => !Array.isArray(initialCoursesCache?.data));
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [fetchError, setFetchError] = useState('');
+  const [partialError, setPartialError] = useState('');
   
   // Modal state for Create Classroom / Lab popup
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -289,6 +291,7 @@ const Dashboard = () => {
         setLoading(true);
       }
       setFetchError('');
+      setPartialError('');
 
       const [classRes, labRes] = await Promise.all([
         API.get('/classrooms').catch((e) => ({ __failed: true, error: e })),
@@ -325,16 +328,24 @@ const Dashboard = () => {
 
       if (mergedCourses.length > 0 || !anyFailed) {
         setClassroomsList(mergedCourses);
-        if (!anyFailed || hasCached) {
+        // Only cache a complete fetch so a transient partial failure never locks
+        // a student into seeing only 1 lab or 0 classes for the cache TTL.
+        if (!anyFailed) {
           writeCache(coursesCacheKey, mergedCourses, { ttl: COURSES_CACHE_TTL });
         }
       }
 
-      if (failedReq && !hasCached && mergedCourses.length === 0) {
-        const resp = failedReq.response;
+      if (anyFailed) {
+        const resp = failedReq?.response;
         const isMaint = resp?.status === 503 || resp?.data?.isUnderMaintenance;
         if (!isMaint) {
-          setFetchError('Could not load your courses from the server right now. Please try again.');
+          if (classFailed && labFailed && !hasCached) {
+            setFetchError('Could not load your courses from the server right now. Please try again.');
+          } else if (classFailed && cachedClasses.length === 0) {
+            setPartialError('Some classrooms could not be loaded right now. Click Retry to load all courses.');
+          } else if (labFailed && cachedLabs.length === 0) {
+            setPartialError('Some labs could not be loaded right now. Click Retry to load all courses.');
+          }
         }
       }
 
@@ -428,6 +439,13 @@ const Dashboard = () => {
   };
 
   useEffect(() => {
+    const cached = coursesCacheKey ? readCache(coursesCacheKey) : null;
+    if (Array.isArray(cached?.data)) {
+      setClassroomsList(cached.data);
+      setLoading(false);
+    } else {
+      setClassroomsList([]);
+    }
     fetchDashboardData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coursesCacheKey]);
@@ -1045,9 +1063,10 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
   };
 
   const getParticipantRole = (cls) => {
+    const uid = user?._id ? String(user._id) : '';
     if (user?.role === 'ADMIN') return { label: 'Administrator', color: 'bg-purple-500/12 border-purple-400/35 text-purple-200' };
-    if (cls.teacher?._id === user?._id || cls.teacher === user?._id) return { label: 'Instructor', color: 'bg-amber-500/12 border-amber-400/35 text-amber-200' };
-    if (cls.tas?.some(ta => ta._id === user?._id || ta === user?._id)) return { label: 'Teaching Assistant (TA)', color: 'bg-sky-500/12 border-sky-400/35 text-sky-200' };
+    if (String(cls.teacher?._id || cls.teacher || '') === uid) return { label: 'Instructor', color: 'bg-amber-500/12 border-amber-400/35 text-amber-200' };
+    if (cls.tas?.some(ta => String(ta?._id || ta || '') === uid)) return { label: 'Teaching Assistant (TA)', color: 'bg-sky-500/12 border-sky-400/35 text-sky-200' };
     return { label: 'Student Enrolled', color: 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200' };
   };
 
@@ -1085,7 +1104,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     classEnrolledStudentIds,
     labEnrolledStudentIds,
   } = useMemo(() => {
-    const uid = user?._id;
+    const uid = user?._id ? String(user._id) : '';
     const classes = classroomsList.filter(c => c.courseType !== 'LAB');
     const labs = classroomsList.filter(c => c.courseType === 'LAB');
     const assignedIds = new Set();
@@ -1115,12 +1134,12 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     return {
       classroomsOnly: classes,
       labroomsOnly: labs,
-      enrolledClassrooms: classes.filter(c => c.students?.some(s => (s._id || s) === uid)),
-      enrolledLabs: labs.filter(l => l.students?.some(s => (s._id || s) === uid)),
-      assignedTAsCourses: classroomsList.filter(c => c.tas?.some(ta => (ta._id || ta) === uid)),
-      createdClassrooms: classes.filter(c => (c.teacher?._id || c.teacher) === uid),
-      createdLabrooms: labs.filter(l => (l.teacher?._id || l.teacher) === uid),
-      assignedTeacherCourses: classroomsList.filter(c => (c.teacher?._id || c.teacher) === uid || c.tas?.some(ta => (ta._id || ta) === uid)),
+      enrolledClassrooms: classes.filter(c => c.students?.some(s => String(s?._id || s) === uid)),
+      enrolledLabs: labs.filter(l => l.students?.some(s => String(s?._id || s) === uid)),
+      assignedTAsCourses: classroomsList.filter(c => c.tas?.some(ta => String(ta?._id || ta) === uid)),
+      createdClassrooms: classes.filter(c => String(c.teacher?._id || c.teacher) === uid),
+      createdLabrooms: labs.filter(l => String(l.teacher?._id || l.teacher) === uid),
+      assignedTeacherCourses: classroomsList.filter(c => String(c.teacher?._id || c.teacher) === uid || c.tas?.some(ta => String(ta?._id || ta) === uid)),
       assignedUserIds: assignedIds,
       classEnrolledStudentIds: classStudentIds,
       labEnrolledStudentIds: labStudentIds,
@@ -1655,6 +1674,24 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
             </div>
           </div>
 
+          {partialError && !loading && !fetchError && (
+            <div className="rounded-2xl border border-amber-400/35 bg-amber-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ExclamationTriangleIcon className="w-4 h-4 text-amber-300 shrink-0" />
+                <p className="text-xs text-amber-100 break-words">{partialError}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => fetchDashboardData({ force: true })}
+                disabled={isRefreshing}
+                className="lm-btn-ghost !py-1.5 !px-3 text-[11px] border-amber-300/30 text-amber-100 shrink-0"
+              >
+                <ArrowPathIcon className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                Retry
+              </button>
+            </div>
+          )}
+
           {loading ? (
             <CourseCardsSkeleton status="Syncing academic portal…" />
           ) : fetchError ? (
@@ -1767,6 +1804,69 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                     </div>
 
                     <RoomPendingWork assignments={myAssignments} roomType={isLab ? 'LABROOM' : 'CLASSROOM'} courseId={courseId} />
+
+                    {isStudent && cls.currentMarks && !cls.tas?.some(ta => String(ta?._id || ta || '') === String(user?._id || '')) && (() => {
+                      const cm = cls.currentMarks;
+                      const obtained = Number(cm.obtained ?? 0);
+                      const total = Number(cm.total ?? 100);
+                      const pct = Math.max(0, Math.min(100, Number(cm.percentage ?? (total > 0 ? (obtained / total) * 100 : 0))));
+                      const gradedTotal = Number(cm.gradedTotal ?? 0);
+                      const gradedObtained = Number(cm.gradedObtained ?? 0);
+                      const pendingCount = Array.isArray(cm.components) ? cm.components.filter((c) => !c.graded).length : 0;
+                      return (
+                        <div className={`rounded-xl border p-3 space-y-2 ${
+                          isLab
+                            ? 'border-sky-400/20 bg-sky-950/25'
+                            : 'border-amber-400/20 bg-amber-950/25'
+                        }`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-[10px] font-bold uppercase tracking-wider ${
+                              isLab ? 'text-sky-200' : 'text-amber-200'
+                            }`}>
+                              {isLab ? 'Current Lab Solid Marks' : 'Current Solid Marks'}
+                            </span>
+                            {cm.letterGrade ? (
+                              <GradeBadge grade={cm.letterGrade} gradePoint={cm.gradePoint} compact />
+                            ) : pendingCount > 0 ? (
+                              <span className="font-mono text-[10px] text-slate-400">{pendingCount} pending</span>
+                            ) : null}
+                          </div>
+
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div className="flex items-baseline gap-1 font-mono min-w-0">
+                              <span className={`text-xl font-black leading-none ${
+                                isLab ? 'text-sky-100' : 'text-amber-100'
+                              }`}>
+                                {obtained.toFixed(2)}
+                              </span>
+                              <span className="text-[11px] font-semibold text-slate-400">
+                                / {total.toFixed(2)}
+                              </span>
+                            </div>
+                            <span className={`font-mono text-xs font-extrabold ${
+                              isLab ? 'text-sky-300' : 'text-amber-300'
+                            }`}>
+                              {pct.toFixed(2)}%
+                            </span>
+                          </div>
+
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/40" aria-hidden="true">
+                            <div
+                              className={`h-full rounded-full bg-gradient-to-r transition-all duration-500 ${
+                                isLab ? 'from-sky-400 to-cyan-200' : 'from-amber-400 to-orange-200'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+
+                          <p className="font-mono text-[10px] text-slate-400 truncate">
+                            {gradedTotal > 0
+                              ? `${gradedObtained.toFixed(2)} / ${gradedTotal.toFixed(2)} from graded work${pendingCount > 0 ? ` · ${pendingCount} pending` : ''}`
+                              : 'No graded components yet'}
+                          </p>
+                        </div>
+                      );
+                    })()}
 
                     <div className="lm-inset p-3 space-y-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">

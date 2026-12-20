@@ -162,7 +162,7 @@ app.use((err, req, res, next) => {
 
   if (isDev) {
     console.error("ERROR:", err);
-  } else {
+  } else if (statusCode >= 500 || !err.isOperational) {
     console.error(`ERROR ${statusCode}: ${err.message}`);
   }
 

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-route
 import { useAuth } from "./context/AuthContext";
 import NotificationBanners from "./components/NotificationBanners";
 import ScrollManager from "./components/ScrollManager";
+import ErrorBoundary from "./components/ErrorBoundary";
 import { RouteLoading } from "./components/LoadingScreen";
 
 const Login = lazy(() => import("./pages/Login"));
@@ -54,8 +55,9 @@ function App() {
   return (
     <BrowserRouter>
       <ScrollManager />
-      <Suspense fallback={<PageFallback />}>
-        <Routes>
+      <ErrorBoundary>
+        <Suspense fallback={<PageFallback />}>
+          <Routes>
         {/* Public Auth & Password Recovery Routes */}
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
@@ -183,10 +185,11 @@ function App() {
           }
         />
 
-        {/* Catch-all redirect to home/login */}
-        <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Suspense>
+          {/* Catch-all redirect to home/login */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
       <NotificationBanners />
     </BrowserRouter>
   );

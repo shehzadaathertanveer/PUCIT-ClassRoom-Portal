@@ -95,6 +95,7 @@ const sumCategory = (entries) => {
 
   items.forEach((item) => {
     if (!item || item.isBypassed) return;
+    if (item.isGraded === false && !item.isAbsent) return;
     const itemPossible = Number(item.totalMarks) || 0;
     const itemObtained = item.isAbsent ? 0 : effectiveMarks(item);
     acc.obtained += itemObtained;
@@ -114,6 +115,7 @@ const sumCategory = (entries) => {
 const computeLabWeightedPercentage = (labroom, doc) => {
   const weightByKey = {};
   ((labroom && labroom.sessionalActivities) || []).forEach((act) => {
+    if (!act || !act.category) return;
     const key = resolveCategoryKey(act.category);
     const marks = Number(act.allocatedMarks || 0);
     if (key && marks > 0) weightByKey[key] = marks;
@@ -184,12 +186,93 @@ const computeLabWeightedPercentage = (labroom, doc) => {
     totalMarks,
     finalMarks,
     hasWeights,
+    weightTotal,
     categoryPercentages
+  };
+};
+
+const DEFAULT_LAB_ACTIVITIES = [
+  { category: 'Lab Tasks', allocatedMarks: 50 },
+  { category: 'Vivas', allocatedMarks: 30 },
+  { category: 'Lab Tests', allocatedMarks: 20 }
+];
+
+const hasLabEntries = (doc, targetKey) => {
+  const value = doc ? doc[targetKey] : null;
+  const items = Array.isArray(value) ? value : (value && value.title ? [value] : []);
+  return items.some((item) => item && !item.isBypassed && (item.isGraded !== false || item.isAbsent === true));
+};
+
+/**
+ * Current solid marks for a lab student, expressed out of the labroom's total
+ * marks and split into its configured activities. Uses the same weighted helper
+ * that produces the leaderboard percentage, so the headline marks and every
+ * component always reconcile.
+ */
+const computeLabSolidMarks = (labroom, doc) => {
+  const weighted = computeLabWeightedPercentage(labroom, doc);
+  const { getGradeAndGpa } = require('./gradeScale');
+  const graded = getGradeAndGpa(weighted.percentage);
+
+  const configured = (labroom && Array.isArray(labroom.sessionalActivities) && labroom.sessionalActivities.length > 0)
+    ? labroom.sessionalActivities
+    : DEFAULT_LAB_ACTIVITIES;
+
+  const allocatedSum = configured.reduce((acc, act) => acc + (Number(act.allocatedMarks) || 0), 0);
+  const weightDenominator = weighted.hasWeights && weighted.weightTotal > 0
+    ? weighted.weightTotal
+    : (allocatedSum > 0 ? allocatedSum : 100);
+
+  let gradedObtained = 0;
+  let gradedTotal = 0;
+  const components = configured
+    .filter((act) => act && act.category)
+    .map((act) => {
+    const key = resolveCategoryKey(act.category);
+    const weightPct = Number(act.allocatedMarks) || 0;
+    const maxMarks = Number(((weightPct / weightDenominator) * weighted.totalMarks).toFixed(2));
+    const pct = key ? Number(weighted.categoryPercentages[key] || 0) : 0;
+    const isGraded = key ? hasLabEntries(doc, key) : false;
+    const solidMarks = Number(((pct / 100) * maxMarks).toFixed(2));
+    if (isGraded) {
+      gradedObtained += solidMarks;
+      gradedTotal += maxMarks;
+    }
+    return {
+      label: act.category,
+      key: key || String(act.category || '').toLowerCase(),
+      weight: weightPct,
+      percentage: Number(pct.toFixed(2)),
+      solidMarks: isGraded ? solidMarks : 0,
+      maxMarks,
+      graded: isGraded
+    };
+  });
+
+  const gradedPercentage = gradedTotal > 0
+    ? Number(((gradedObtained / gradedTotal) * 100).toFixed(2))
+    : 0;
+
+  return {
+    obtained: weighted.finalMarks,
+    total: weighted.totalMarks,
+    percentage: weighted.percentage,
+    overallPercentage: weighted.percentage,
+    finalMarks: weighted.finalMarks,
+    totalMarks: weighted.totalMarks,
+    letterGrade: graded.grade,
+    gradePoint: graded.gradePoint,
+    isFailing: graded.isFailing,
+    gradedObtained: Number(gradedObtained.toFixed(2)),
+    gradedTotal: Number(gradedTotal.toFixed(2)),
+    gradedPercentage,
+    components
   };
 };
 
 module.exports = {
   computeLabWeightedPercentage,
+  computeLabSolidMarks,
   resolveCategoryKey,
   VALID_STANDARD_CATEGORIES
 };

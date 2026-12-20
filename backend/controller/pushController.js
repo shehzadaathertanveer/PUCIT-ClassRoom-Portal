@@ -66,7 +66,7 @@ exports.subscribe = catchAsync(async (req, res, next) => {
         userAgent: String(req.headers["user-agent"] || "").slice(0, 500),
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 
   res.status(201).json({

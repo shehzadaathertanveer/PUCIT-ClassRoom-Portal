@@ -82,20 +82,20 @@ const createJsonRateLimiter = ({ windowMs, max, message, skip }) =>
 
 const apiLimiter = createJsonRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 1200,
+  max: 5000,
   message: "Too many requests from this IP. Please wait a moment and try again.",
   skip: (req) => req.method === "OPTIONS" || req.path === "/health",
 });
 
 const authLimiter = createJsonRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 25,
+  max: 200,
   message: "Too many authentication attempts. Please wait 15 minutes and try again.",
 });
 
 const otpLimiter = createJsonRateLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 15,
+  max: 60,
   message: "Too many verification attempts. Please wait 15 minutes before retrying.",
 });
 

@@ -242,7 +242,7 @@ exports.saveManual = catchAsync(async (req, res, next) => {
       },
       $setOnInsert: { createdBy: req.user._id, createdByName: req.user.name }
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 
   res.status(200).json({ status: 'success', message: 'Attendance saved.', data: { date: doc.date, source: doc.source, count: doc.records.length } });
@@ -427,7 +427,7 @@ async function syncAutoAttendanceForRoom({ roomType, room, categoryKey, itemTitl
         $set: { roomModel: roomType === 'LABROOM' ? 'Labroom' : 'Classroom', records: finalRecords, source, lastUpdatedBy: actor?._id || null, lastUpdatedByName: actor?.name || 'Auto' },
         $setOnInsert: { createdBy: actor?._id || null, createdByName: actor?.name || 'Auto' }
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     return { date, count: finalRecords.length };
   } catch (err) {

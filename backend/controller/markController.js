@@ -8,7 +8,7 @@ const { publicIdsFromAttachment, publicIdsFromMarkDoc, publicIdsFromMarkRows, sa
 const sendStyledEmail = require('../utils/emailService'); // Centralized email utility with IPv4 Render fix & dark theme layout
 const { actorRoleLabel } = require('../utils/actorRole');
 const { createBypassRules, BYPASS_SENTINEL, UNGRADED_SENTINEL } = require('../utils/bypassRules');
-const { computeSessionalBreakdown } = require('../utils/sessionalWeights');
+const { computeClassroomSolidMarks } = require('../utils/classroomSolidMarks');
 const { getGradeAndGpa } = require('../utils/gradeScale');
 const { deleteAssignmentById } = require('./assignmentController');
 const { syncAutoAttendanceForRoom } = require('./attendanceController');
@@ -520,7 +520,6 @@ exports.getClassAnalytics = catchAsync(async (req, res, next) => {
 let sumGradePoints = 0, gradePointCount = 0;
 
   const tiers = { excellent: 0, good: 0, average: 0, needsImprovement: 0 };
-  const gradingScheme = classroom.gradingScheme || { sessionalWeight: 25, midsWeight: 35, finalsWeight: 40 };
 
   const rankings = activeStudents.map(st => {
     const studentIdStr = st._id.toString();
@@ -540,85 +539,26 @@ let sumGradePoints = 0, gradePointCount = 0;
       finalProject: { totalMarks: 0, obtainedMarks: 0 } 
     };
 
-    // The sessional percentage comes from the SAME helper the pre-save hook uses to
-    // store studentClassPercentage. This endpoint used to compute it as a pooled
-    // ratio (total obtained / total possible across every activity), which is a
-    // different number from the weighted blend the stored grade uses whenever
-    // activity weights are not proportional to raw marks. The result was a
-    // student's leaderboard percentage disagreeing with their own letter grade.
-    const sessionalBreakdown = computeSessionalBreakdown(doc, classroom);
-    const sessionalPercentage = sessionalBreakdown.sessionalPercentage;
-    if (sessionalBreakdown.hasSessionals) {
+    // One shared helper produces the sessional weightage, the overall standing
+    // out of 100 solid marks, the grade and the per-component solid-mark
+    // breakdown. The stored grade, leaderboard and dashboard all read this same
+    // calculation, so a student can never see two different totals.
+    const solid = computeClassroomSolidMarks(doc, classroom);
+    const sessionalPercentage = solid.sessionalPercentage;
+    const midsPercentage = solid.midsPercentage;
+    const finalsPercentage = solid.finalsPercentage;
+    const overallPercentage = solid.overallPercentage;
+    const overallMarks = solid.overallMarks;
+
+    if (solid.sessionalHasSessionals) {
       sumSessional += sessionalPercentage;
       sessionalCount++;
     }
-
-    let midsPercentage = 0;
-    // `midsEntered` tracks whether the exam has actually been keyed in. It is kept
-    // separate from the weighting decision below because the class average for a
-    // component should only average students who were assessed on it, while the
-    // overall percentage must still charge an ungraded exam as 0.
-    const midsEntered = !!(doc.mids && doc.mids.totalMarks > 0);
-    const hasMids = midsEntered && !doc.mids.isBypassed;
-    if (hasMids) {
-      // effectiveMarks, not obtainedMarks: a viva-gated exam contributes the
-      // multiplied score, matching what the pre-save hook stored as the grade.
-      midsPercentage = doc.mids.isAbsent ? 0 : (effectiveMarks(doc.mids) / doc.mids.totalMarks) * 100;
-    }
-    // Averaged over every non-bypassed student, with an ungraded exam contributing
-    // 0 - matching how the overall percentage now treats it. Averaging only the
-    // students who were assessed made the component average disagree with the class
-    // overall average.
     if (!doc.mids?.isBypassed) { sumMids += midsPercentage; midsCount++; }
-
-    let finalsPercentage = 0;
-    const finalsEntered = !!(doc.finals && doc.finals.totalMarks > 0);
-    const hasFinals = finalsEntered && !doc.finals.isBypassed;
-    if (hasFinals) {
-      finalsPercentage = doc.finals.isAbsent ? 0 : (effectiveMarks(doc.finals) / doc.finals.totalMarks) * 100;
-    }
     if (!doc.finals?.isBypassed) { sumFinals += finalsPercentage; finalsCount++; }
-
-    const sW = Number(gradingScheme.sessionalWeight) || 25;
-    const mW = Number(gradingScheme.midsWeight) || 35;
-    const fW = Number(gradingScheme.finalsWeight) || 40;
-
-    // The grading scheme is the fixed 100-mark split the teacher set up, so all
-    // three categories always stay in the denominator and an exam that has not
-    // been entered yet scores 0%. Normalising by "whatever this student happens
-    // to have entered" inflated anyone part-way through grading: perfect
-    // sessionals with no finals entered reported 100% overall instead of
-    // 25 (25 sessional marks out of 100). It also made a score DROP as more
-    // marks were added. The weights add up to 100 by construction, so dividing
-    // by activeWeightSum is just a guard against a malformed scheme.
-    //
-    // Bypassing is the one exception: a bypassed exam is dropped from BOTH sides so
-    // it neither helps nor hurts. Mids and finals are otherwise charged at 0% while
-    // ungraded, matching how configured sessional activities already behave. Gating
-    // them on hasMids/hasFinals made an ungraded exam vanish from the denominator,
-    // so a student with perfect sessionals and no finals entered showed 100% overall
-    // and then dropped the moment finals were keyed in.
-    let weightedSum = 0;
-    let activeWeightSum = 0;
-    if (sW > 0) { weightedSum += sessionalPercentage * sW; activeWeightSum += sW; }
-    if (mW > 0 && !doc.mids?.isBypassed) { weightedSum += midsPercentage * mW; activeWeightSum += mW; }
-    if (fW > 0 && !doc.finals?.isBypassed) { weightedSum += finalsPercentage * fW; activeWeightSum += fW; }
-
-    const overallPercentage = activeWeightSum > 0 ? weightedSum / activeWeightSum : 0;
     sumOverall += overallPercentage; overallCount++;
 
-    // A classroom is worth a fixed 100 solid marks, so the final marks achieved
-    // is the overall percentage resolved against 100. Carried explicitly so the
-    // UI and any export can show "72.25/100" rather than leaving the reader to
-    // work it out from the percentage.
-    const overallMarks = Number(overallPercentage.toFixed(2));
-
-    // Grade letter and grade point for this student, from the shared scale. Same
-    // rule the schema's pre-save hook applied, so the live leaderboard and the
-    // stored transcript always show the same grade.
-    const hasFinalsOrMids = (doc.finals?.totalMarks > 0) || (doc.mids?.totalMarks > 0);
-    const graded = getGradeAndGpa(overallPercentage, hasFinalsOrMids);
-    sumGradePoints += graded.gradePoint;
+    sumGradePoints += solid.gradePoint;
     gradePointCount++;
 
     // Tier boundaries aligned with the grade scale so a student's tier always
@@ -630,14 +570,25 @@ let sumGradePoints = 0, gradePointCount = 0;
 
     return {
       student: { _id: st._id, name: st.name, rollNo: st.rollNo },
-      sessionalPercentage: Number(sessionalPercentage.toFixed(2)),
-      midsPercentage: Number(midsPercentage.toFixed(2)),
-      finalsPercentage: Number(finalsPercentage.toFixed(2)),
-      overallPercentage: Number(overallPercentage.toFixed(2)),
+      sessionalPercentage,
+      midsPercentage,
+      finalsPercentage,
+      overallPercentage,
       overallMarks,
-      letterGrade: graded.grade,
-      gradePoint: graded.gradePoint,
-      isFailing: graded.isFailing,
+      letterGrade: solid.letterGrade,
+      gradePoint: solid.gradePoint,
+      isFailing: solid.isFailing,
+      currentMarks: {
+        obtained: solid.obtained,
+        total: solid.total,
+        percentage: solid.percentage,
+        letterGrade: solid.letterGrade,
+        gradePoint: solid.gradePoint,
+        gradedObtained: solid.gradedObtained,
+        gradedTotal: solid.gradedTotal,
+        gradedPercentage: solid.gradedPercentage,
+        components: solid.components
+      },
       marksDoc: doc
     };
   });

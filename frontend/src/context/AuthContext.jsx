@@ -4,6 +4,23 @@ import { clearCacheByPrefix } from '../utils/dataCache';
 
 const AuthContext = createContext();
 
+const isTokenExpired = (token) => {
+  if (!token || typeof token !== 'string') return true;
+  const parts = token.split('.');
+  if (parts.length !== 3) return true;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded));
+    if (typeof payload?.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -17,8 +34,14 @@ export const AuthProvider = ({ children }) => {
     let alive = true;
 
     const initializeAuth = async () => {
-      const token = localStorage.getItem('token');
-      const storedUser = localStorage.getItem('user');
+      const rawToken = localStorage.getItem('token');
+      const token = rawToken && !isTokenExpired(rawToken) ? rawToken : null;
+      if (rawToken && !token) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        clearCacheByPrefix('dashboard:');
+      }
+      const storedUser = token ? localStorage.getItem('user') : null;
 
       // Optimistically hydrate from storage and unblock routing immediately so
       // cached dashboards/rooms paint at once while session & maintenance
@@ -64,6 +87,7 @@ export const AuthProvider = ({ children }) => {
               if (alive && err.response?.status === 401) {
                 localStorage.removeItem('token');
                 localStorage.removeItem('user');
+                clearCacheByPrefix('dashboard:');
                 setUser(null);
               }
             })
@@ -78,6 +102,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const login = (userData, token) => {
+    clearCacheByPrefix('dashboard:');
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(userData));
     setUser(userData);

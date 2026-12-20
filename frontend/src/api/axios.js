@@ -54,6 +54,23 @@ API.interceptors.request.use(
   }
 );
 
+let redirectingToLogin = false;
+
+const clearPortalAuthAndCache = () => {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
+        const k = window.sessionStorage.key(i);
+        if (k && k.startsWith('lm-cache:v1:')) window.sessionStorage.removeItem(k);
+      }
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+};
+
 // 2. Response Interceptor: Retry transient GET connectivity failures & handle auth/errors
 API.interceptors.response.use(
   (response) => response,
@@ -79,9 +96,11 @@ API.interceptors.response.use(
       const isAuthPage = ['/login', '/register', '/otp-verify', '/forgot-password', '/verify-recovery-otp', '/reset-password'].includes(window.location.pathname);
 
       if (error.response.status === 401 && !isAuthEndpoint && !isAuthPage) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        window.location.href = '/login';
+        clearPortalAuthAndCache();
+        if (!redirectingToLogin) {
+          redirectingToLogin = true;
+          window.location.href = '/login';
+        }
       }
 
       // Log or catch global maintenance mode trigger

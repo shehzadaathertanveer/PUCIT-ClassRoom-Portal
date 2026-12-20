@@ -44,6 +44,7 @@ import BypassLimitsPanel from '../components/BypassLimitsPanel';
 import LinkingPanel from '../components/LinkingPanel';
 import RoomColorPicker from '../components/RoomColorPicker';
 import GradeBadge from '../components/GradeBadge';
+import CurrentMarksCard from '../components/CurrentMarksCard';
 import RefGradingPanel from '../components/RefGradingPanel';
 import { getGradeAndGpa } from '../utils/gradeScale';
 import { withActorRole } from '../utils/actorRole';
@@ -1761,7 +1762,8 @@ const ClassroomDetail = () => {
         quizzes: '0.00',
         assignments: '0.00',
         mids: '0.00',
-        finals: '0.00'
+        finals: '0.00',
+        currentMarks: null
       };
     }
     
@@ -1780,42 +1782,58 @@ const ClassroomDetail = () => {
         quizzes: '0.00',
         assignments: '0.00',
         mids: '0.00',
-        finals: '0.00'
+        finals: '0.00',
+        currentMarks: null
       };
     }
 
     const marksDoc = found.marksDoc || found;
+    const overallNum = Number(found.overallPercentage || 0);
+    const overallMarksNum = Number(found.overallMarks ?? overallNum ?? 0);
+    const letterGrade = found.letterGrade || marksDoc?.letterGrade || '';
+    const gradePoint = Number(found.gradePoint ?? marksDoc?.gradePoint ?? 0) || 0;
 
     return {
-      overall: Number(found.overallPercentage || 0).toFixed(2),
+      overall: overallNum.toFixed(2),
       // A course is worth a fixed 100 solid marks, so the final marks achieved is
       // the overall percentage resolved against 100.
-      overallMarks: Number(found.overallMarks ?? found.overallPercentage ?? 0).toFixed(2),
+      overallMarks: overallMarksNum.toFixed(2),
       // Grade letter and grade point come from the server so the card matches the
       // stored transcript. Fall back to the cached doc for older records that were
       // saved before grade points were stored.
-      letterGrade: found.letterGrade || marksDoc?.letterGrade || '',
-      gradePoint: Number(found.gradePoint ?? marksDoc?.gradePoint ?? 0) || 0,
+      letterGrade,
+      gradePoint,
       sessional: Number(found.sessionalPercentage || 0).toFixed(2),
       quizzes: Number(computeCategoryPercentage(marksDoc, 'quizzes')).toFixed(2),
       assignments: Number(computeCategoryPercentage(marksDoc, 'assignments')).toFixed(2),
       mids: Number(computeCategoryPercentage(marksDoc, 'mids')).toFixed(2),
-      finals: Number(computeCategoryPercentage(marksDoc, 'finals')).toFixed(2)
+      finals: Number(computeCategoryPercentage(marksDoc, 'finals')).toFixed(2),
+      currentMarks: found.currentMarks || {
+        obtained: overallMarksNum,
+        total: 100,
+        percentage: overallNum,
+        letterGrade,
+        gradePoint,
+        gradedObtained: 0,
+        gradedTotal: 0,
+        gradedPercentage: 0,
+        components: []
+      }
     };
   };
 
   const openStudentProfile = (student) => {
     const rankings = classAnalytics?.rankings || [];
     const studentId = student?._id;
-    const foundIdx = [...rankings]
+    const sorted = [...rankings]
       .slice()
-      .sort((a, b) => (b.overallPercentage || 0) - (a.overallPercentage || 0))
-      .findIndex(r => {
-        const rid = r.student?._id || r.student;
-        return rid?.toString() === studentId?.toString();
-      });
+      .sort((a, b) => (b.overallPercentage || 0) - (a.overallPercentage || 0));
+    const foundIdx = sorted.findIndex(r => {
+      const rid = r.student?._id || r.student;
+      return rid?.toString() === studentId?.toString();
+    });
 
-    const found = foundIdx >= 0 ? rankings[foundIdx] : null;
+    const found = foundIdx >= 0 ? sorted[foundIdx] : null;
     const marksDoc = found?.marksDoc || found || {};
 
     const studentsInClass = activeStudents.find(s => (s._id || s)?.toString() === studentId?.toString());
@@ -2378,6 +2396,8 @@ const studentBreakdownItems = [
 
               {isStudentViewer ? (
                 <div className="space-y-4">
+                  <CurrentMarksCard roomType="classroom" marks={studentAnalyticsData.currentMarks} />
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="lm-metric lm-metric--amber">
                       <div className="flex items-center justify-between gap-2">
@@ -2389,7 +2409,7 @@ const studentBreakdownItems = [
                         <div className="lm-progress">
                           <span style={{ width: `${Math.max(0, Math.min(100, Number(studentAnalyticsData.overall) || 0))}%` }} />
                         </div>
-                        <span className="lm-metric-sub">Final marks {studentAnalyticsData.overallMarks} / 100</span>
+                        <span className="lm-metric-sub">Overall standing {studentAnalyticsData.overallMarks} / 100</span>
                         <div className="pt-0.5">
                           <GradeBadge grade={studentAnalyticsData.letterGrade} gradePoint={studentAnalyticsData.gradePoint} />
                         </div>
@@ -2879,8 +2899,20 @@ const studentBreakdownItems = [
                   {itemsList.map((item, idx) => {
                     let studentItemScore = null;
                     if (studentMark) {
-                      if (studentMark[targetKey]) {
-                        studentItemScore = studentMark[targetKey].find(e => e.title?.trim().toLowerCase() === item.title?.trim().toLowerCase());
+                      const rawCat = studentMark[targetKey];
+                      if (Array.isArray(rawCat)) {
+                        studentItemScore = rawCat.find(e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()) || null;
+                      } else if (rawCat && typeof rawCat === 'object' && rawCat.title) {
+                        if (rawCat.title.trim().toLowerCase() === item.title?.trim().toLowerCase()) {
+                          studentItemScore = rawCat;
+                        }
+                      } else if (Array.isArray(studentMark.customActivities)) {
+                        const customCat = studentMark.customActivities.find(
+                          c => c?.categoryName?.trim().toLowerCase() === cat?.trim().toLowerCase()
+                        );
+                        if (customCat && Array.isArray(customCat.items)) {
+                          studentItemScore = customCat.items.find(e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()) || null;
+                        }
                       }
                     }
 
@@ -2948,14 +2980,14 @@ const studentBreakdownItems = [
                                   </span>
                                   {/* Without this a viva-reduced mark looks like a
                                       marking error rather than a deliberate result. */}
-                                  {isVivaGated && !studentItemScore.isAbsent && (
+                                  {isVivaGated && !studentItemScore?.isAbsent && (
                                     <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug">
-                                      {rawObtained} raw × viva {studentItemScore.vivaMarks}/10
+                                      {rawObtained} raw × viva {studentItemScore?.vivaMarks}/10
                                     </span>
                                   )}
-                                  {!!studentItemScore?.refGradingEnabled && !studentItemScore.isAbsent && (
+                                  {!!studentItemScore?.refGradingEnabled && !studentItemScore?.isAbsent && (
                                     <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug">
-                                      own {studentItemScore.ownObtainedMarks ?? 0}/{total}
+                                      own {studentItemScore?.ownObtainedMarks ?? 0}/{total}
                                       {refBreakdown.map((b, bi) => (
                                         <span key={bi} className="block">
                                           from {b.itemTitle}: {b.missing ? 'not uploaded yet' : b.bypassed ? 'Bypassed' : b.absent ? 'Absent' : `${b.sourceObtained}/${b.sourceTotal}`} · {b.weightage}%
@@ -2963,7 +2995,7 @@ const studentBreakdownItems = [
                                       ))}
                                     </span>
                                   )}
-                                  {studentItemScore.isBypassed && (
+                                  {studentItemScore?.isBypassed && (
                                     <span className="block text-[9px] sm:text-[10px] text-amber-300/80 font-normal leading-snug">
                                       Not counted towards your final result. Your entered marks are preserved.
                                     </span>

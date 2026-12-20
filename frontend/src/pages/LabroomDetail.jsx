@@ -45,6 +45,7 @@ import AssignmentNoticeBar, { useMyAssignments } from '../components/AssignmentN
 import BypassLimitsPanel from '../components/BypassLimitsPanel';
 import LinkingPanel from '../components/LinkingPanel';
 import GradeBadge from '../components/GradeBadge';
+import CurrentMarksCard from '../components/CurrentMarksCard';
 import RefGradingPanel from '../components/RefGradingPanel';
 import RoomColorPicker from '../components/RoomColorPicker';
 import ExportMenu from '../components/ExportMenu';
@@ -1493,7 +1494,44 @@ const LabroomDetail = () => {
     }
 
     if (!found) {
-      return calculateStudentPercentages(studentMark);
+      const local = calculateStudentPercentages(studentMark);
+      const localOverall = Number(local.overall || 0);
+      const localObtained = Number(((localOverall / 100) * labTotalMarks).toFixed(2));
+      const fallbackComponents = sessionalActivitiesList.map((act) => {
+        const weight = Number(act.allocatedMarks) || 0;
+        const maxMarks = Number(((weight / labWeightTotal) * labTotalMarks).toFixed(2));
+        const pct = Number(local.categories?.[act.category] || 0);
+        const targetKey = getCategoryTargetKey(act.category);
+        const entries = studentMark?.[targetKey];
+        const items = Array.isArray(entries) ? entries : (entries && entries.title ? [entries] : []);
+        const isGraded = items.some((it) => it && !it.isBypassed && (it.isGraded !== false || it.isAbsent === true));
+        const solidMarks = Number(((pct / 100) * maxMarks).toFixed(2));
+        return {
+          label: act.category,
+          key: targetKey,
+          weight,
+          percentage: Number(pct.toFixed(2)),
+          solidMarks: isGraded ? solidMarks : 0,
+          maxMarks,
+          graded: isGraded
+        };
+      });
+      const gradedObtained = fallbackComponents.reduce((s, c) => s + (c.graded ? c.solidMarks : 0), 0);
+      const gradedTotal = fallbackComponents.reduce((s, c) => s + (c.graded ? c.maxMarks : 0), 0);
+      return {
+        ...local,
+        currentMarks: {
+          obtained: localObtained,
+          total: labTotalMarks,
+          percentage: Number(localOverall.toFixed(2)),
+          letterGrade: local.letterGrade,
+          gradePoint: local.gradePoint,
+          gradedObtained: Number(gradedObtained.toFixed(2)),
+          gradedTotal: Number(gradedTotal.toFixed(2)),
+          gradedPercentage: gradedTotal > 0 ? Number(((gradedObtained / gradedTotal) * 100).toFixed(2)) : 0,
+          components: fallbackComponents
+        }
+      };
     }
 
     const doc = found.marksDoc || found;
@@ -1516,13 +1554,29 @@ const LabroomDetail = () => {
       }
     }
 
+    const overallNum = Number(overallVal || 0);
+    const finalMarksNum = Number(found.finalMarks ?? ((overallNum / 100) * labTotalMarks));
+    const letterGrade = found.letterGrade || doc.letterGrade || '';
+    const gradePoint = Number(found.gradePoint ?? doc.gradePoint ?? 0) || 0;
+
     return {
-      overall: Number(overallVal).toFixed(2),
+      overall: overallNum.toFixed(2),
       // Server-authoritative, with the stored doc as a fallback for records saved
       // before lab grades were cached.
-      letterGrade: found.letterGrade || doc.letterGrade || '',
-      gradePoint: Number(found.gradePoint ?? doc.gradePoint ?? 0) || 0,
-      categories: catPercentages
+      letterGrade,
+      gradePoint,
+      categories: catPercentages,
+      currentMarks: found.currentMarks || {
+        obtained: Number(finalMarksNum.toFixed(2)),
+        total: Number(found.totalMarks) || labTotalMarks,
+        percentage: Number(overallNum.toFixed(2)),
+        letterGrade,
+        gradePoint,
+        gradedObtained: 0,
+        gradedTotal: 0,
+        gradedPercentage: 0,
+        components: []
+      }
     };
   };
 
@@ -2021,6 +2075,8 @@ const LabroomDetail = () => {
 
               {isStudentViewer ? (
                 <div className="space-y-4">
+                  <CurrentMarksCard roomType="lab" marks={studentAnalyticsData.currentMarks} />
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                     <div className="lm-metric lm-metric--blue">
                       <div className="flex items-center justify-between gap-2">
@@ -2032,7 +2088,7 @@ const LabroomDetail = () => {
                         <div className="lm-progress">
                           <span style={{ width: `${Math.max(0, Math.min(100, Number(studentAnalyticsData.overall) || 0))}%` }} />
                         </div>
-                        <span className="lm-metric-sub">Final marks {studentLabMarks} / {labTotalMarks}</span>
+                        <span className="lm-metric-sub">Overall standing {studentLabMarks} / {labTotalMarks}</span>
                         <div className="pt-0.5 flex flex-wrap items-center gap-2">
                           <GradeBadge grade={studentAnalyticsData.letterGrade} gradePoint={studentAnalyticsData.gradePoint} />
                           <span className="lm-profile-legend">Weighted total</span>
@@ -2448,7 +2504,10 @@ const LabroomDetail = () => {
               ) : (
                 <div className="space-y-4">
                   {itemsList.map((item, idx) => {
-                    const studentItemScore = (studentMark?.[targetKey] || []).find(e => e.title?.trim().toLowerCase() === item.title?.trim().toLowerCase());
+                    const rawCat = studentMark?.[targetKey];
+                    const studentItemScore = Array.isArray(rawCat)
+                      ? rawCat.find(e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()) || null
+                      : null;
                     const itemStats = getItemStats(targetKey, item.title);
                     const gradedCount = getItemGradedCount(targetKey, item.title);
                     const ungradedCount = Math.max(0, totalStudentsCount - gradedCount);
@@ -2521,14 +2580,14 @@ const LabroomDetail = () => {
                                   {/* Spelled out rather than just showing a smaller number:
                                       a viva-gated score that drops is otherwise invisible
                                       and looks like a marking error. */}
-                                  {isVivaGated && !studentItemScore.isAbsent && (
+                                  {isVivaGated && !studentItemScore?.isAbsent && (
                                     <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug">
                                       {rawObtained} raw × viva {vivaScore}/10
                                     </span>
                                   )}
-                                  {!!studentItemScore?.refGradingEnabled && !studentItemScore.isAbsent && (
+                                  {!!studentItemScore?.refGradingEnabled && !studentItemScore?.isAbsent && (
                                     <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug">
-                                      own {studentItemScore.ownObtainedMarks ?? 0}/{total}
+                                      own {studentItemScore?.ownObtainedMarks ?? 0}/{total}
                                       {refBreakdown.map((b, bi) => (
                                         <span key={bi} className="block">
                                           from {b.itemTitle}: {b.missing ? 'not uploaded yet' : b.bypassed ? 'Bypassed' : b.absent ? 'Absent' : `${b.sourceObtained}/${b.sourceTotal}`} · {b.weightage}%
@@ -2536,7 +2595,7 @@ const LabroomDetail = () => {
                                       ))}
                                     </span>
                                   )}
-                                  {studentItemScore.isBypassed && (
+                                  {studentItemScore?.isBypassed && (
                                     <span className="block text-[9px] sm:text-[10px] text-amber-300/80 font-normal leading-snug">
                                       Not counted towards your final result. Your entered marks are preserved.
                                     </span>
@@ -4093,9 +4152,10 @@ const LabroomDetail = () => {
             </div>
 
             {(() => {
-              const sScore = (studentMark?.[selectedActivityItem.targetKey] || []).find(
-                e => e.title?.trim().toLowerCase() === selectedActivityItem.item.title?.trim().toLowerCase()
-              );
+              const rawTarget = studentMark?.[selectedActivityItem.targetKey];
+              const sScore = Array.isArray(rawTarget)
+                ? rawTarget.find(e => e?.title?.trim().toLowerCase() === selectedActivityItem.item.title?.trim().toLowerCase())
+                : null;
               const fileObj = sScore?.file || selectedActivityItem.scoreData?.file;
 
               return fileObj?.url ? (

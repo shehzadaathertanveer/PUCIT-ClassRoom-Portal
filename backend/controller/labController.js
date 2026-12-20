@@ -13,6 +13,7 @@ const { normaliseNoticeAttachment, normaliseNoticeAttachments } = require('../ut
 const { normalizeVivaScore } = require('../utils/viva');
 const { deleteAssignmentsForRoom } = require('./assignmentController');
 const { isRoomMember, redactRoomForViewer } = require('../middleware/securityMiddleware');
+const { computeLabSolidMarks } = require('../utils/labWeights');
 
 const escapeEmailHtml = (value) => String(value || '')
   .replace(/&/g, '&amp;')
@@ -398,10 +399,49 @@ exports.getAllLabrooms = catchAsync(async (req, res, next) => {
     .populate('tas', 'name rollNo email personalNotificationEmail')
     .populate('students', 'name rollNo registrationNo email personalNotificationEmail');
 
+  // Students get their current solid marks out of the lab's total marks on the
+  // dashboard card, computed by the same helper the lab analytics use.
+  let payload = labrooms;
+  if (req.user.role === 'STUDENT') {
+    const userId = String(req.user._id);
+    const enrolledLabs = labrooms.filter((l) =>
+      (l.students || []).some((s) => String(s?._id || s) === userId)
+    );
+    const markDocs = enrolledLabs.length > 0
+      ? await LabMark.find({
+          labroom: { $in: enrolledLabs.map((l) => l._id) },
+          student: req.user._id,
+        }).lean()
+      : [];
+    const markMap = new Map(markDocs.map((m) => [String(m.labroom), m]));
+
+    payload = labrooms.map((l) => {
+      const obj = redactRoomForViewer(l, req.user);
+      const isEnrolled = (l.students || []).some((s) => String(s?._id || s) === userId);
+      if (isEnrolled) {
+        const solid = computeLabSolidMarks(l, markMap.get(String(l._id)) || {});
+        obj.currentMarks = {
+          obtained: solid.obtained,
+          total: solid.total,
+          percentage: solid.percentage,
+          letterGrade: solid.letterGrade,
+          gradePoint: solid.gradePoint,
+          gradedObtained: solid.gradedObtained,
+          gradedTotal: solid.gradedTotal,
+          gradedPercentage: solid.gradedPercentage,
+          components: solid.components,
+        };
+      }
+      return obj;
+    });
+  } else {
+    payload = labrooms.map((l) => redactRoomForViewer(l, req.user));
+  }
+
   res.status(200).json({
     status: 'success',
     results: labrooms.length,
-    data: { labrooms },
+    data: { labrooms: payload },
   });
 });
 

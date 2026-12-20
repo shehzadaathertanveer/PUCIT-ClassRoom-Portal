@@ -8,7 +8,7 @@ const { publicIdsFromAttachment, publicIdsFromMarkDoc, publicIdsFromMarkRows, sa
 const sendStyledEmail = require('../utils/emailService');
 const { formatActor } = require('../utils/actorRole');
 const { createBypassRules, BYPASS_SENTINEL } = require('../utils/bypassRules');
-const { computeLabWeightedPercentage, resolveCategoryKey } = require('../utils/labWeights');
+const { computeLabWeightedPercentage, computeLabSolidMarks, resolveCategoryKey } = require('../utils/labWeights');
 const { getGradeAndGpa } = require('../utils/gradeScale');
 const { deleteAssignmentById } = require('./assignmentController');
 const { syncAutoAttendanceForRoom } = require('./attendanceController');
@@ -401,6 +401,11 @@ exports.getLabroomAnalytics = catchAsync(async (req, res, next) => {
     const graded = getGradeAndGpa(percentage);
     sumGradePoints += graded.gradePoint;
 
+    // Current solid marks out of the lab's total, with a per-activity
+    // breakdown. Uses the same weighted helper above so the headline marks and
+    // the activity contributions always add up.
+    const solid = computeLabSolidMarks(labroom, doc);
+
     return {
       student: doc.student,
       marksDoc: doc,
@@ -416,6 +421,17 @@ exports.getLabroomAnalytics = catchAsync(async (req, res, next) => {
       isWeighted: hasWeights,
       totalObtained: marksObtained,
       totalPossible: marksPossible,
+      currentMarks: {
+        obtained: solid.obtained,
+        total: solid.total,
+        percentage: solid.percentage,
+        letterGrade: solid.letterGrade,
+        gradePoint: solid.gradePoint,
+        gradedObtained: solid.gradedObtained,
+        gradedTotal: solid.gradedTotal,
+        gradedPercentage: solid.gradedPercentage,
+        components: solid.components
+      },
       ...catStats
     };
   });

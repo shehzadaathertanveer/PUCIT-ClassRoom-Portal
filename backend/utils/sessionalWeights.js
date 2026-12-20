@@ -109,6 +109,7 @@ const computeSessionalBreakdown = (markDoc, classroom) => {
 
   const weightByKey = {};
   ((classroom && classroom.sessionalActivities) || []).forEach((act) => {
+    if (!act || !act.category) return;
     const marks = Number(act.allocatedMarks || 0);
     // A configured weight of 0 is treated as "not configured" rather than as a
     // real 0. The schema allows min: 0, so a teacher can easily leave an

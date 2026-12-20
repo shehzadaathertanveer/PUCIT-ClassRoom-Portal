@@ -35,7 +35,7 @@ exports.markNotificationRead = catchAsync(async (req, res, next) => {
   const notification = await Notification.findOneAndUpdate(
     { _id: id, user: req.user._id },
     { $set: { readAt: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   ).lean();
 
   if (!notification) {
