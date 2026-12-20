@@ -1711,21 +1711,26 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                 return (
                   <article
                     key={courseId}
-                    className={`lm-course-card p-4 sm:p-5 flex flex-col gap-3.5 min-w-0 ${idx >= 6 ? 'lm-deferred-card' : ''}`}
+                    className={`lm-course-card ${isLab ? 'lm-course-card--lab' : 'lm-course-card--class'} p-4 sm:p-5 flex flex-col gap-3.5 min-w-0 ${idx >= 6 ? 'lm-deferred-card' : ''}`}
                     style={roomAccentStyle(cls.colorKey)}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span className="lm-badge font-mono uppercase tracking-wider text-slate-100 border-white/10 bg-black/25">
+                        <span
+                          className={`lm-badge font-mono uppercase tracking-wider font-bold ${
+                            isLab
+                              ? 'border-sky-400/35 bg-sky-500/15 text-sky-200'
+                              : 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+                          }`}
+                        >
                           {cls.sectionPrefix || 'Section'}
                         </span>
                         <span
-                          className="lm-badge uppercase tracking-wider font-mono text-[10px]"
-                          style={{
-                            color: 'var(--room-text)',
-                            borderColor: 'color-mix(in srgb, var(--room-hex) 42%, transparent)',
-                            backgroundColor: 'color-mix(in srgb, var(--room-hex) 15%, transparent)'
-                          }}
+                          className={`lm-badge uppercase tracking-wider font-mono text-[10px] font-bold ${
+                            isLab
+                              ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+                              : 'border-orange-400/35 bg-orange-500/15 text-orange-200'
+                          }`}
                         >
                           <RoomTypeIcon className="lm-ico" />
                           {isLab ? 'Lab' : 'Class'} · {cls.creditHours || (isLab ? 1 : 3)} Cr
@@ -1740,12 +1745,24 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                       </span>
                     </div>
 
-                    <div className="space-y-2 min-w-0">
-                      <h3 className="text-[1.05rem] sm:text-xl font-extrabold text-slate-50 leading-snug tracking-tight break-words">
-                        {cls.className || cls.labName || cls.name || 'Untitled Course'}
-                      </h3>
-                      <span className={`inline-flex text-[10px] font-bold px-2.5 py-1 rounded-full border uppercase tracking-wider ${roleBadge.color}`}>
-                        {roleBadge.label}
+                    <div className="flex items-start justify-between gap-3 min-w-0">
+                      <div className="space-y-2 min-w-0 flex-1">
+                        <h3 className="text-[1.05rem] sm:text-xl font-extrabold text-slate-50 leading-snug tracking-tight break-words">
+                          {cls.className || cls.labName || cls.name || 'Untitled Course'}
+                        </h3>
+                        <span className={`inline-flex text-[10px] font-bold px-2.5 py-1 rounded-full border uppercase tracking-wider ${roleBadge.color}`}>
+                          {roleBadge.label}
+                        </span>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`shrink-0 h-10 w-10 rounded-xl border grid place-items-center ${
+                          isLab
+                            ? 'border-sky-400/30 bg-sky-500/12 text-sky-300'
+                            : 'border-amber-400/30 bg-amber-500/12 text-amber-300'
+                        }`}
+                      >
+                        <RoomTypeIcon className="w-5 h-5" />
                       </span>
                     </div>
 
@@ -1786,9 +1803,11 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                           e.preventDefault();
                           navigate(detailRoute);
                         }}
-                        className="lm-btn flex-1 sm:flex-none !py-2 !px-4 text-[11px]"
+                        className={`lm-btn flex-1 sm:flex-none !py-2 !px-4 text-[11px] ${
+                          isLab ? '!border-sky-400/40 !text-sky-100 hover:!border-sky-300/60' : ''
+                        }`}
                       >
-                        Open Course
+                        {isLab ? 'Open Lab' : 'Open Class'}
                         <ArrowRightIcon className="w-4 h-4" />
                       </button>
                     </div>
@@ -1833,12 +1852,28 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                   const creatorName = item.teacher?.name || item.placeholderTeacherName || 'System Admin';
 
                   return (
-                    <div key={idx} className="lm-inset p-4 space-y-2.5">
+                    <div
+                      key={idx}
+                      className="lm-inset p-4 space-y-2.5"
+                      style={roomRowStyle(item.colorKey, isLab ? 'labroom' : 'classroom')}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[10px] sm:text-[11px] font-mono uppercase px-2 py-0.5 rounded-lg lm-badge text-orange-300">
+                        <span
+                          className={`text-[10px] sm:text-[11px] font-mono uppercase px-2 py-0.5 rounded-lg lm-badge ${
+                            isLab
+                              ? 'border-sky-400/35 bg-sky-500/15 text-sky-200'
+                              : 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+                          }`}
+                        >
                           {item.sectionPrefix || 'Section'}
                         </span>
-                        <span className="text-[10px] sm:text-[11px] font-mono text-slate-400 inline-flex items-center gap-1.5">
+                        <span
+                          className={`text-[10px] sm:text-[11px] font-mono font-bold inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border ${
+                            isLab
+                              ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
+                              : 'border-orange-400/35 bg-orange-500/15 text-orange-200'
+                          }`}
+                        >
                           {isLab ? <BeakerIcon className="lm-ico" /> : <BookOpenIcon className="lm-ico" />}
                           {isLab ? 'Lab Room' : 'Classroom'}
                         </span>
