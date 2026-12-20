@@ -38,7 +38,7 @@ const VerifyRecoveryOtp = () => {
       await API.post('/auth/verify-recovery-otp', {
         email: email.trim().toLowerCase(),
         otp: trimmedOtp
-      }, { timeout: 10000 });
+      }, { timeout: 30000 });
 
       // If successful, navigate to reset-password passing email and validated otp
       navigate('/reset-password', { state: { email: email.trim().toLowerCase(), otp: trimmedOtp } });

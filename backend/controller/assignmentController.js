@@ -10,6 +10,7 @@ const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const sendStyledEmail = require('../utils/emailService');
 const { normaliseNoticeAttachment } = require('../utils/noticeAttachment');
+const { escapeHtml } = require('../middleware/securityMiddleware');
 const {
   cloudinaryConfigured,
   publicIdsFromAttachment,
@@ -103,12 +104,13 @@ const assertStaff = (user, room) => {
   if (!isStaff(user, room)) throw new AppError('You are not allowed to manage assignments in this room.', 403);
 };
 
-const assignmentUrl = (id) => `${process.env.CLIENT_URL || ''}/assignments/${id}`;
+const assignmentUrl = (id) => `${String(process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/+$/, '')}/assignments/${id}`;
 
 const notifyStudents = async (assignment, room, subject, bodyText, importance = 'important') => {
   const studentIds = (room.students || []).map((student) => student?._id || student);
   if (!studentIds.length) return;
   const students = await User.find({ _id: { $in: studentIds } }).select('name email personalNotificationEmail').lean();
+  const safeUrl = assignmentUrl(assignment._id);
   await Promise.all(students.map((student) => {
     const email = student.personalNotificationEmail || student.email;
     if (!email || email.includes('@temp.pucit.edu.pk')) return Promise.resolve();
@@ -121,8 +123,9 @@ const notifyStudents = async (assignment, room, subject, bodyText, importance = 
         { label: 'Task', value: assignment.title },
         { label: 'Course', value: roomLabel(assignment.roomType, room) },
         { label: 'Deadline', value: new Date(assignment.dueAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) },
-        { label: 'Open Task', value: `<a href="${assignmentUrl(assignment._id)}">View & Submit</a>` },
       ],
+      actionUrl: safeUrl,
+      actionLabel: 'View & Submit',
       importance,
     }).catch((err) => console.warn('Assignment email failed:', err?.message || err));
   }));
@@ -478,12 +481,13 @@ exports.runRemindersInternal = async () => {
           to: email,
           subject: `Due Soon: ${assignment.title}`,
           title: `Due Soon: ${assignment.title}`,
-          bodyText: `This is a reminder that <strong>${assignment.title}</strong> is due within 24 hours.<br><br>${assignment.description || ''}`,
+          bodyText: `This is a reminder that <strong>${escapeHtml(assignment.title)}</strong> is due within 24 hours.<br><br>${escapeHtml(assignment.description || '')}`,
           details: [
             { label: 'Task', value: assignment.title },
             { label: 'Deadline', value: new Date(assignment.dueAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) },
-            { label: 'Open Task', value: `<a href="${assignmentUrl(assignment._id)}">View & Submit</a>` },
           ],
+          actionUrl: assignmentUrl(assignment._id),
+          actionLabel: 'View & Submit',
           importance: 'important',
         });
         assignment.reminderSentTo.push((student._id || student).toString());

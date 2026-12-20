@@ -13,7 +13,7 @@ import {
 import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { applyVivaMultiplier, effectiveMarks } from '../utils/viva';
-import LoadingScreen from '../components/LoadingScreen';
+import { CompleteSheetSkeleton } from '../components/LoadingScreen';
 import { withActorRole } from '../utils/actorRole';
 import { sortActivitiesDescending } from '../utils/activitySort';
 import { useSmartBack } from '../utils/navigation';
@@ -432,7 +432,7 @@ const CompleteMarksSheet = () => {
   };
 
   if (loading) {
-    return <LoadingScreen tone="classroom" status="Loading complete marksheet…" compact />;
+    return <CompleteSheetSkeleton tone={isLab ? 'lab' : 'classroom'} status="Loading complete marksheet…" />;
   }
 
   if (error) {

@@ -1,5 +1,4 @@
 const express = require("express");
-const multer = require("multer");
 const labController = require("../controller/labController");
 const labMarkController = require("../controller/labMarkController");
 const recheckController = require("../controller/recheckController");
@@ -9,8 +8,7 @@ const {
   restrictTo,
   restrictToLabStaff,
 } = require("../middleware/authMiddleware");
-
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+const { spreadsheetUpload: upload } = require("../middleware/securityMiddleware");
 const router = express.Router();
 
 // All routes require authentication

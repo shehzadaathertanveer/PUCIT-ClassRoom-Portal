@@ -417,7 +417,7 @@ const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null, kin
             .map(
               (d) => `
             <div style="font-size: 13px; color: #a1a1aa; padding: 6px 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-              <strong style="color: #f4f4f5; font-weight: 600;">${d.label}:</strong> <span style="color: #e4e4e7; font-weight: 500;">${d.value}</span>
+              <strong style="color: #f4f4f5; font-weight: 600;">${escapeHtmlAttr(d.label)}:</strong> <span style="color: #e4e4e7; font-weight: 500;">${escapeHtmlAttr(d.value)}</span>
             </div>
           `,
             )
@@ -434,7 +434,7 @@ const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null, kin
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>${subject}</title>
+      <title>${escapeHtmlAttr(subject)}</title>
     </head>
     <body style="background-color: #09090b; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 40px 0; color: #f4f4f5;">
       <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout: fixed; background-color: #09090b;">
@@ -473,7 +473,7 @@ const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null, kin
                       </td>
                       <td style="padding-left: 14px; vertical-align: middle;">
                         <h2 style="margin: 0; font-size: 20px; font-weight: 700; color: #f4f4f5; letter-spacing: -0.025em;">
-                          ${title}
+                          ${escapeHtmlAttr(title)}
                         </h2>
                       </td>
                     </tr>
@@ -490,7 +490,7 @@ const buildHtml = ({ subject, title, bodyText, details = [], otpCode = null, kin
                     <tr>
                       <td style="border-radius: 10px; background-color: #f97316;">
                         <a href="${escapeHtmlAttr(actionUrl)}" style="display: inline-block; padding: 12px 22px; font-size: 14px; font-weight: 700; color: #0b0b0d; text-decoration: none; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-                          ${actionLabel}
+                          ${escapeHtmlAttr(actionLabel)}
                         </a>
                       </td>
                     </tr>

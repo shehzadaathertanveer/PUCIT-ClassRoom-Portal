@@ -16,6 +16,28 @@ const { publicIdsFromMarkDoc, safeDestroyPublicIds } = require("../utils/cloudin
 const sendStyledEmail = require("../utils/emailService");
 const { getEmailQuotaStatus, updateEmailQuotaConfig, resetEmailQuotaCounter, getEmailProviderStatus } = require("../utils/emailService");
 const { removeAllPushSubscriptionsForUser } = require("../utils/webPushService");
+const { escapeHtml } = require("../middleware/securityMiddleware");
+
+const MAX_OTP_ATTEMPTS = 5;
+const generateOtp = () => crypto.randomInt(100000, 1000000).toString();
+
+const assertUserOtpValid = async (user, rawOtp) => {
+  if (!user || !user.otpCode || !user.otpExpiresAt || user.otpExpiresAt < Date.now()) {
+    throw new AppError("Invalid or expired OTP code!", 400);
+  }
+  const hashed = hashOtp(String(rawOtp || "").trim());
+  if (user.otpCode !== hashed) {
+    user.otpAttempts = (user.otpAttempts || 0) + 1;
+    if (user.otpAttempts >= MAX_OTP_ATTEMPTS) {
+      user.otpCode = undefined;
+      user.otpExpiresAt = undefined;
+      await user.save({ validateBeforeSave: false });
+      throw new AppError("Too many failed OTP attempts. Please request a new OTP code.", 429);
+    }
+    await user.save({ validateBeforeSave: false });
+    throw new AppError("Invalid or expired OTP code!", 400);
+  }
+};
 
 // In-memory maintenance flag object
 let systemMaintenance = {
@@ -105,16 +127,14 @@ const syncStudentEnrollment = async (user) => {
 // =============================================================================
 // SYSTEM MAINTENANCE MODE MIDDLEWARE & CONTROLLERS
 // =============================================================================
+const MAINTENANCE_BYPASS_RE = /^\/api(?:\/v1)?\/auth\/(?:maintenance(?:\/status)?|login|me)\/?$/i;
+
 exports.checkMaintenanceMode = catchAsync(async (req, res, next) => {
   if (!systemMaintenance.isUnderMaintenance) {
     return next();
   }
 
-  if (
-    req.path.includes('/maintenance') ||
-    req.path.includes('/auth/login') ||
-    req.path.includes('/auth/me')
-  ) {
+  if (MAINTENANCE_BYPASS_RE.test(req.path)) {
     return next();
   }
 
@@ -336,7 +356,7 @@ exports.sendTestEmail = catchAsync(async (req, res, next) => {
     to,
     subject: "Email Delivery Test",
     title: "Email Delivery Test",
-    bodyText: `This is a test message confirming that the portal can deliver email. Sent to <strong>${to}</strong>.`,
+    bodyText: `This is a test message confirming that the portal can deliver email. Sent to <strong>${escapeHtml(to)}</strong>.`,
     importance: "important",
     critical: true,
     kind: "security",
@@ -518,7 +538,32 @@ exports.initiateRegistration = catchAsync(async (req, res, next) => {
     }
   }
 
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  // BLOCK verified duplicates BEFORE generating/sending any OTP email so an
+  // attacker cannot repeatedly spam existing verified student/staff inboxes.
+  const verifiedConflict = await User.findOne({
+    $or: [
+      { email: officialEmail, isEmailVerified: true },
+      ...(formattedRollNo && FULL_ROLL_NO_REGEX.test(formattedRollNo) ? [{ rollNo: formattedRollNo, isEmailVerified: true }] : [])
+    ]
+  }).select('_id role').lean();
+
+  if (verifiedConflict) {
+    if (verifiedConflict.role === "PENDING_TEACHER") {
+      return next(new AppError("Your teacher account is pending Admin approval. Contact the administrator.", 400));
+    }
+    const linkedRole = verifiedConflict.role === "STUDENT"
+      ? "a student"
+      : verifiedConflict.role === "ADMIN"
+      ? "an administrator"
+      : verifiedConflict.role === "TEACHER"
+      ? "a teacher"
+      : verifiedConflict.role === "TA"
+      ? "a teaching assistant"
+      : "an active";
+    return next(new AppError(`This email or roll number is already linked to ${linkedRole} account. Please log in, or use Forgot Password if you cannot remember your credentials.`, 400));
+  }
+
+  const otp = generateOtp();
   const hashedOtp = hashOtp(otp);
   const otpExpiry = Date.now() + 10 * 60 * 1000;
 
@@ -548,7 +593,7 @@ exports.initiateRegistration = catchAsync(async (req, res, next) => {
     to: destinationEmail,
     subject: "Account Registration OTP",
     title: "Complete Your Registration",
-    bodyText: `Hello <strong>${name}</strong>, welcome to the PUCIT Classroom Portal. Use the secure verification code boxes below to activate your account.`,
+    bodyText: `Hello <strong>${escapeHtml(name)}</strong>, welcome to the PUCIT Classroom Portal. Use the secure verification code boxes below to activate your account.`,
     otpCode: otp,
     importance: "important",
     critical: true,
@@ -567,37 +612,9 @@ exports.initiateRegistration = catchAsync(async (req, res, next) => {
     return next(new AppError("We could not send the verification code to your email right now. Please double-check your email address and try again in a moment.", 500));
   }
 
-  // BLOCK if an already-VERIFIED account claims the same primary identity
-  // (exact roll number or the same official email). Shared identifiers like a
-  // personal notification email or registration number are NOT enough to block
-  // a genuinely new student — matching ONLY those falls through to a fresh
-  // pending record below.
-  const verifiedConflict = await User.findOne({
-    $or: [
-      { email: officialEmail, isEmailVerified: true },
-      ...(formattedRollNo && FULL_ROLL_NO_REGEX.test(formattedRollNo) ? [{ rollNo: formattedRollNo, isEmailVerified: true }] : [])
-    ]
-  }).select('_id role').lean();
-
-  if (verifiedConflict) {
-    if (verifiedConflict.role === "PENDING_TEACHER") {
-      return next(new AppError("Your teacher account is pending Admin approval. Contact the administrator.", 400));
-    }
-    const linkedRole = verifiedConflict.role === "STUDENT"
-      ? "a student"
-      : verifiedConflict.role === "ADMIN"
-      ? "an administrator"
-      : verifiedConflict.role === "TEACHER"
-      ? "a teacher"
-      : verifiedConflict.role === "TA"
-      ? "a teaching assistant"
-      : "an active";
-    return next(new AppError(`This email or roll number is already linked to ${linkedRole} account. Please log in, or use Forgot Password if you cannot remember your credentials.`, 400));
-  }
-
   // Store the pending registration. Re-initiating overwrites the last attempt
   // (new OTP) so a stale record never blocks a fresh verification.
-  let pending = await PendingRegistration.findOne({ destinationEmail }).select("+otpCode +otpExpiresAt");
+  let pending = await PendingRegistration.findOne({ destinationEmail }).select("+otpCode +otpExpiresAt +otpAttempts");
   if (pending) {
     pending.name = name;
     pending.email = officialEmail;
@@ -608,6 +625,7 @@ exports.initiateRegistration = catchAsync(async (req, res, next) => {
     pending.password = password;
     pending.otpCode = hashedOtp;
     pending.otpExpiresAt = otpExpiry;
+    pending.otpAttempts = 0;
     await pending.save();
   } else {
     pending = await PendingRegistration.create({
@@ -682,18 +700,18 @@ exports.verifyRegistrationOTP = catchAsync(async (req, res, next) => {
   // the $or version could resolve to an OUTDATED record and reject a perfectly
   // correct code. Look up the exact delivery address first, then the official
   // email, then the remaining aliases — the newest record for that address wins.
-  let pending = await PendingRegistration.findOne({ destinationEmail: cleanEmail }).select("+otpCode +otpExpiresAt");
+  let pending = await PendingRegistration.findOne({ destinationEmail: cleanEmail }).select("+otpCode +otpExpiresAt +otpAttempts");
   if (!pending) {
-    pending = await PendingRegistration.findOne({ email: cleanEmail }).select("+otpCode +otpExpiresAt");
+    pending = await PendingRegistration.findOne({ email: cleanEmail }).select("+otpCode +otpExpiresAt +otpAttempts");
   }
   if (!pending) {
-    pending = await PendingRegistration.findOne({ personalNotificationEmail: cleanEmail }).select("+otpCode +otpExpiresAt");
+    pending = await PendingRegistration.findOne({ personalNotificationEmail: cleanEmail }).select("+otpCode +otpExpiresAt +otpAttempts");
   }
   if (!pending && FULL_ROLL_NO_REGEX.test(prefixFromEmail)) {
-    pending = await PendingRegistration.findOne({ rollNo: prefixFromEmail }).select("+otpCode +otpExpiresAt");
+    pending = await PendingRegistration.findOne({ rollNo: prefixFromEmail }).select("+otpCode +otpExpiresAt +otpAttempts");
   }
   if (!pending && REG_NO_REGEX.test(prefixFromEmail)) {
-    pending = await PendingRegistration.findOne({ registrationNo: prefixFromEmail }).select("+otpCode +otpExpiresAt");
+    pending = await PendingRegistration.findOne({ registrationNo: prefixFromEmail }).select("+otpCode +otpExpiresAt +otpAttempts");
   }
 
   if (!pending) {
@@ -701,13 +719,21 @@ exports.verifyRegistrationOTP = catchAsync(async (req, res, next) => {
     return next(new AppError("No pending registration found for this account. Please re-initiate registration.", 400));
   }
 
-  if (!pending.otpCode || pending.otpCode !== hashedInputOtp) {
-    console.warn(`[verifyRegistrationOTP] OTP mismatch. lookedUp="${cleanEmail}" pendingId="${pending._id}" pendingEmail="${pending.email}" pendingDest="${pending.destinationEmail}" pendingRoll="${pending.rollNo}"`);
-    return next(new AppError("Invalid OTP code!", 400));
-  }
-
   if (pending.otpExpiresAt && pending.otpExpiresAt < Date.now()) {
     return next(new AppError("OTP code has expired!", 400));
+  }
+
+  if (!pending.otpCode || pending.otpCode !== hashedInputOtp) {
+    pending.otpAttempts = (pending.otpAttempts || 0) + 1;
+    if (pending.otpAttempts >= MAX_OTP_ATTEMPTS) {
+      pending.otpCode = undefined;
+      pending.otpExpiresAt = undefined;
+      await pending.save();
+      return next(new AppError("Too many failed OTP attempts. Please request a new verification code.", 429));
+    }
+    await pending.save();
+    console.warn(`[verifyRegistrationOTP] OTP mismatch. lookedUp="${cleanEmail}" pendingId="${pending._id}"`);
+    return next(new AppError("Invalid OTP code!", 400));
   }
 
   // CRITICAL SECURITY: whether the official inbox was proven is decided by the
@@ -861,6 +887,7 @@ exports.login = catchAsync(async (req, res, next) => {
 
   if (user.role === "STUDENT") {
     const classrooms = await Classroom.find({ students: user._id, isActive: true })
+      .select("-complaints -recheckRequests")
       .populate("teacher", "name email")
       .populate("tas", "name rollNo email");
 
@@ -950,7 +977,7 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
     return next(new AppError("No account found with this identifier.", 404));
   }
 
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  const otp = generateOtp();
   const targetEmail = user.personalNotificationEmail || user.email;
 
   // Password-recovery OTP emails are CRITICAL and intentionally bypass the daily
@@ -960,7 +987,7 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
     to: targetEmail,
     subject: "Password Recovery OTP",
     title: "Password Reset Request",
-    bodyText: `Hello <strong>${user.name}</strong>, we received a request to reset your password. Use the secure verification boxes below. This code will expire in 10 minutes.`,
+    bodyText: `Hello <strong>${escapeHtml(user.name)}</strong>, we received a request to reset your password. Use the secure verification boxes below. This code will expire in 10 minutes.`,
     otpCode: otp,
     importance: "important",
     critical: true,
@@ -977,6 +1004,7 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
 
   user.otpCode = hashOtp(otp);
   user.otpExpiresAt = Date.now() + 10 * 60 * 1000;
+  user.otpAttempts = 0;
   await user.save({ validateBeforeSave: false });
 
   res.status(200).json({
@@ -1008,19 +1036,16 @@ exports.resetPasswordWithOTP = catchAsync(async (req, res, next) => {
       { registrationNo: email.trim().toUpperCase() },
       { personalNotificationEmail: identifier }
     ],
-    otpCode: hashOtp(otp),
-    otpExpiresAt: { $gt: Date.now() },
-  });
+  }).select("+otpCode +otpExpiresAt +otpAttempts");
 
-  if (!user) {
-    return next(new AppError("Invalid or expired OTP code!", 400));
-  }
+  await assertUserOtpValid(user, otp);
 
   user.password = newPassword;
   user.isEmailVerified = true;
   user.requiresEmail = false;
   user.otpCode = undefined;
   user.otpExpiresAt = undefined;
+  user.otpAttempts = 0;
   await user.save();
 
   res.status(200).json({
@@ -1091,8 +1116,8 @@ exports.updateProfile = catchAsync(async (req, res, next) => {
     }
   }
 
-  if (registrationNo && REG_NO_REGEX.test(registrationNo)) {
-    user.registrationNo = registrationNo.trim();
+  if (registrationNo && REG_NO_REGEX.test(registrationNo.trim())) {
+    user.registrationNo = registrationNo.trim().toUpperCase();
   }
   
   if (personalNotificationEmail !== undefined && !user.isUniversityEmailVerified) {
@@ -1148,13 +1173,13 @@ exports.requestOfficialEmailActivation = catchAsync(async (req, res, next) => {
 
   const targetEmail = officialEmail;
 
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  const otp = generateOtp();
 
   const emailSent = await sendStyledEmail({
     to: targetEmail,
     subject: "Official Inbox Activation OTP",
     title: "Activate Official University Inbox",
-    bodyText: `Hello <strong>${user.name}</strong>, your official university inbox is now accessible. Use the secure verification code boxes below to link and lock your account permanently.`,
+    bodyText: `Hello <strong>${escapeHtml(user.name)}</strong>, your official university inbox is now accessible. Use the secure verification code boxes below to link and lock your account permanently.`,
     otpCode: otp,
     importance: "important",
     critical: true,
@@ -1167,6 +1192,7 @@ exports.requestOfficialEmailActivation = catchAsync(async (req, res, next) => {
 
   user.otpCode = hashOtp(otp);
   user.otpExpiresAt = Date.now() + 10 * 60 * 1000;
+  user.otpAttempts = 0;
   await user.save({ validateBeforeSave: false });
 
   res.status(200).json({
@@ -1185,15 +1211,9 @@ exports.verifyOfficialEmailActivation = catchAsync(async (req, res, next) => {
     return next(new AppError("OTP code is required!", 400));
   }
 
-  const user = await User.findById(req.user._id).select("+otpCode +otpExpiresAt");
+  const user = await User.findById(req.user._id).select("+otpCode +otpExpiresAt +otpAttempts");
 
-  if (
-    !user.otpCode ||
-    user.otpCode !== hashOtp(otp.trim()) ||
-    user.otpExpiresAt < Date.now()
-  ) {
-    return next(new AppError("Invalid or expired OTP code!", 400));
-  }
+  await assertUserOtpValid(user, otp);
 
   // Official email is always derived from the roll number (never client-editable).
   if (FULL_ROLL_NO_REGEX.test(user.rollNo)) {
@@ -1204,6 +1224,7 @@ exports.verifyOfficialEmailActivation = catchAsync(async (req, res, next) => {
   user.personalNotificationEmail = null;
   user.otpCode = undefined;
   user.otpExpiresAt = undefined;
+  user.otpAttempts = 0;
   await user.save();
 
   user.password = undefined;
@@ -1233,6 +1254,16 @@ exports.resetStudentPasswordByStaff = catchAsync(async (req, res, next) => {
   const student = await User.findById(targetId);
   if (!student || student.role !== "STUDENT") {
     return next(new AppError("Student record not found!", 404));
+  }
+
+  if (req.user.role === "TA") {
+    const [hasClass, hasLab] = await Promise.all([
+      Classroom.exists({ tas: req.user._id, students: student._id, isActive: true }),
+      Labroom.exists({ tas: req.user._id, students: student._id, isActive: true }),
+    ]);
+    if (!hasClass && !hasLab) {
+      return next(new AppError("You can only reset passwords for students in classrooms or labs where you are an assigned TA.", 403));
+    }
   }
 
   student.password = newPassword;
@@ -1276,7 +1307,7 @@ exports.approvePendingTeacher = catchAsync(async (req, res, next) => {
       to: user.email,
       subject: "Teacher Account Approved",
       title: "Teacher Account Approved",
-      bodyText: `Hello <strong>${user.name}</strong>, your teacher account registration has been <span style="color: #10b981; font-weight: 600;">approved</span> by the Administrator. You can now log in and manage your classrooms and labs.`,
+      bodyText: `Hello <strong>${escapeHtml(user.name)}</strong>, your teacher account registration has been <span style="color: #10b981; font-weight: 600;">approved</span> by the Administrator. You can now log in and manage your classrooms and labs.`,
       importance: "important",
       details: [
         { label: "Account Name", value: user.name },
@@ -1317,10 +1348,10 @@ exports.rejectTeacher = catchAsync(async (req, res, next) => {
         to: teacherEmail,
         subject: "Teacher Account Request Status",
         title: "Registration Request Update",
-        bodyText: `Hello <strong>${teacherName}</strong>,<br><br>We regret to inform you that your teacher account registration request for the PUCIT Portal has been <span style="color: #e11d48; font-weight: 600;">declined</span> at this time.<br><br>If you believe this is an error or need further assistance with your credentials, please feel free to contact the administrator, <strong>Shehzada Ather (IT F25 - Old Campus)</strong>.<br><br>Your registration profile has been reset. You may re-register on the portal with updated credentials whenever you are ready.`,
+        bodyText: `Hello <strong>${escapeHtml(teacherName)}</strong>,<br><br>We regret to inform you that your teacher account registration request for the PUCIT Portal has been <span style="color: #e11d48; font-weight: 600;">declined</span> at this time.<br><br>If you believe this is an error or need further assistance with your credentials, please feel free to contact the administrator, <strong>Shehzada Ather (IT F25 - Old Campus)</strong>.<br><br>Your registration profile has been reset. You may re-register on the portal with updated credentials whenever you are ready.`,
         importance: "important",
         details: [
-          { label: "Status", value: '<span style="color: #e11d48; font-weight: 600;">Declined / Reset</span>' },
+          { label: "Status", value: "Declined / Reset" },
           { label: "Support Contact", value: "Shehzada Ather, IT F25 (Old Campus)" },
         ],
       });
@@ -1421,12 +1452,12 @@ exports.verifyRecoveryOtp = catchAsync(async (req, res, next) => {
       { registrationNo: email.trim().toUpperCase() },
       { personalNotificationEmail: identifier }
     ],
-    otpCode: hashOtp(cleanOtp),
-    otpExpiresAt: { $gt: Date.now() },
-  });
+  }).select("+otpCode +otpExpiresAt +otpAttempts");
 
-  if (!user) {
-    return next(new AppError("Invalid or expired OTP code!", 400));
+  await assertUserOtpValid(user, cleanOtp);
+  if (user.otpAttempts) {
+    user.otpAttempts = 0;
+    await user.save({ validateBeforeSave: false });
   }
 
   res.status(200).json({
@@ -1524,7 +1555,7 @@ exports.adminDeleteUser = catchAsync(async (req, res, next) => {
         to: recipientEmail,
         subject: "Account Termination Notice",
         title: "Account Removal Notification",
-        bodyText: `Hello <strong>${targetUser.name}</strong>,<br><br>We are writing to inform you that your account on the PUCIT Classroom Portal has been <span style="color: #e11d48; font-weight: 600;">terminated / deleted</span> by the platform administrator.<br><br>If you believe this action was taken in error or require any assistance regarding your data or credentials, please reach out directly to the administrator, <strong>Shehzada Ather (IT F25 - Old Campus)</strong>.`,
+        bodyText: `Hello <strong>${escapeHtml(targetUser.name)}</strong>,<br><br>We are writing to inform you that your account on the PUCIT Classroom Portal has been <span style="color: #e11d48; font-weight: 600;">terminated / deleted</span> by the platform administrator.<br><br>If you believe this action was taken in error or require any assistance regarding your data or credentials, please reach out directly to the administrator, <strong>Shehzada Ather (IT F25 - Old Campus)</strong>.`,
         importance: "important",
         details: [
           { label: "Account Name", value: targetUser.name },

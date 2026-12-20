@@ -1,8 +1,40 @@
 import axios from 'axios';
 
+const RAW_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+const BASE_URL = String(RAW_BASE_URL).trim().replace(/\/+$/, '');
+
+const MAX_GET_RETRIES = 2;
+const RETRYABLE_METHODS = new Set(['get', 'head', 'options']);
+const RETRYABLE_STATUSES = new Set([502, 504]);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const isRetryableError = (error) => {
+  const config = error?.config;
+  if (!config || config.skipRetry) return false;
+  if (axios.isCancel?.(error) || error.code === 'ERR_CANCELED') return false;
+
+  const method = String(config.method || 'get').toLowerCase();
+  if (!RETRYABLE_METHODS.has(method)) return false;
+
+  // Never retry explicit maintenance mode 503 responses
+  if (error.response?.status === 503 && error.response?.data?.isUnderMaintenance) {
+    return false;
+  }
+
+  if (!error.response) {
+    // If browser is definitely offline, retrying immediately won't help
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    return true;
+  }
+
+  return RETRYABLE_STATUSES.has(error.response.status) || error.response.status === 503;
+};
+
 const API = axios.create({
   // Pulls base URL from your frontend .env file, with a secure localhost fallback
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1',
+  baseURL: BASE_URL,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -22,10 +54,22 @@ API.interceptors.request.use(
   }
 );
 
-// 2. Response Interceptor: Handle global errors (e.g., auto-logout on expired tokens)
+// 2. Response Interceptor: Retry transient GET connectivity failures & handle auth/errors
 API.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
+    const config = error?.config;
+
+    if (isRetryableError(error)) {
+      config.__retryCount = config.__retryCount || 0;
+      if (config.__retryCount < MAX_GET_RETRIES) {
+        config.__retryCount += 1;
+        const delayMs = 700 * config.__retryCount;
+        await sleep(delayMs);
+        return API.request(config);
+      }
+    }
+
     if (error.response) {
       // Clear storage and redirect to login if unauthorized/token expired
       const isAuthEndpoint = error.config?.url?.includes('/auth/login') ||
@@ -41,8 +85,16 @@ API.interceptors.response.use(
       }
 
       // Log or catch global maintenance mode trigger
-      if (error.response.status === 503) {
+      if (error.response.status === 503 && error.response.data?.isUnderMaintenance) {
         console.warn("Portal is currently under maintenance mode.");
+      }
+    } else if (!axios.isCancel?.(error) && error.code !== 'ERR_CANCELED') {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        error.message = 'You appear to be offline. Please check your internet connection and try again.';
+      } else if (error.code === 'ECONNABORTED' || String(error.message || '').toLowerCase().includes('timeout')) {
+        error.message = 'Server took too long to respond (it may be waking up). Please try again.';
+      } else if (!error.message || error.message === 'Network Error') {
+        error.message = 'Unable to reach the server. Please check your connection and retry.';
       }
     }
     return Promise.reject(error);

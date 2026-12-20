@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownTrayIcon,
@@ -18,6 +18,55 @@ function todayKey() {
   const d = new Date();
   const p = (n) => String(n).padStart(2,'0');
   return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;
+}
+
+function formatDateDDMM(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+  return m ? `${m[3]}/${m[2]}` : String(iso || '');
+}
+
+function formatDateDDMMYYYY(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '').trim());
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || '');
+}
+
+function DateInputDDMMYYYY({ value, onChange, disabled = false, ariaLabel = 'Date', title = '' }) {
+  const inputRef = useRef(null);
+
+  const openPicker = () => {
+    if (disabled) return;
+    try {
+      inputRef.current?.showPicker?.();
+    } catch {
+      // Fallback: overlaid native input handles tap/click directly
+    }
+  };
+
+  return (
+    <div
+      title={title}
+      onClick={openPicker}
+      className={`relative inline-flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 font-mono text-sm font-bold transition-colors select-none ${
+        disabled
+          ? 'border-white/10 bg-[#080c12] text-slate-300 opacity-75 cursor-default'
+          : 'border-white/15 bg-[#080c12] text-slate-100 hover:border-cyan-400/50 focus-within:border-cyan-400/75 focus-within:ring-2 focus-within:ring-cyan-400/20 cursor-pointer'
+      }`}
+    >
+      <CalendarDaysIcon className="w-4 h-4 text-cyan-300 shrink-0 pointer-events-none" />
+      <span className="tabular-nums tracking-wide">{formatDateDDMMYYYY(value) || 'DD/MM/YYYY'}</span>
+      <input
+        ref={inputRef}
+        type="date"
+        aria-label={ariaLabel}
+        value={value || ''}
+        disabled={disabled}
+        onChange={(e) => {
+          if (e.target.value) onChange(e.target.value);
+        }}
+        className="absolute inset-0 h-full w-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+      />
+    </div>
+  );
 }
 
 function downloadCsv(filename, rows) {
@@ -64,6 +113,7 @@ export default function AttendancePanel({
   const [config, setConfig] = useState({ autoEnabled: false, dayOfWeek: 1, categoryKey: '', categoryLabel: '', defaultStatus: 'A' });
   // Baseline of the loaded sheet, used to warn before losing unsaved edits.
   const [sheetBaseline, setSheetBaseline] = useState(null);
+  const [pendingSheetDate, setPendingSheetDate] = useState('');
   const [dateChange, setDateChange] = useState(null); // { next }
   const [dateMove, setDateMove] = useState(null); // { from, to }
   const [movingDate, setMovingDate] = useState(false);
@@ -88,13 +138,16 @@ export default function AttendancePanel({
 
   useEffect(() => { loadConfig(); }, [roomId, roomType]); // eslint-disable-line
 
-  const loadDates = async () => {
-    setLoading(true);
+  const loadDates = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const res = await API.get(`${base}/dates`);
       setDates(res.data?.data?.dates || []);
-    } catch (e) { showToast(e.response?.data?.message || 'Failed to load dates', 'error'); }
-    finally { setLoading(false); }
+    } catch (e) {
+      if (!silent) showToast(e.response?.data?.message || 'Failed to load dates', 'error');
+    } finally {
+      if (!silent) setLoading(false);
+    }
   };
 
   const loadSheet = async (d, forEdit = false) => {
@@ -104,11 +157,9 @@ export default function AttendancePanel({
       const data = res.data?.data;
       setSheet(data);
       setSheetBaseline((data?.records || []).map((r) => ({ id: String(r.student?._id || r.student), status: r.status })));
+      setPendingSheetDate(data?.date || d);
       setDate(d);
-      setEditEnabled(forEdit && !!data?.canEdit && !data?.exists ? true : false);
-      // if opening for mark and it's a new sheet, enable editing by default for staff
-      if (forEdit && data && !data.exists && data.canEdit) setEditEnabled(true);
-      if (forEdit && data && data.exists && data.canEdit) setEditEnabled(false); // existing needs explicit enable
+      setEditEnabled(Boolean(forEdit && data?.canEdit && !data?.exists));
       setMode('viewDate');
     } catch (e) { showToast(e.response?.data?.message || 'Failed to load attendance', 'error'); }
     finally { setLoading(false); }
@@ -131,18 +182,27 @@ export default function AttendancePanel({
   const sheetDefault = sheet?.defaultStatus || config.defaultStatus || 'A';
   const fullDefault = full?.defaultStatus || config.defaultStatus || 'A';
 
-  const sheetDirty = useMemo(() => {
+  const marksDirty = useMemo(() => {
     if (!editEnabled || !sheet || !sheetBaseline) return false;
     const before = new Map(sheetBaseline.map((r) => [r.id, r.status]));
     return sheet.records.some((r) => (before.get(String(r.student?._id || r.student)) || sheetDefault) !== r.status);
   }, [editEnabled, sheet, sheetBaseline, sheetDefault]);
 
-  // Date is part of the sheet now: changing it re-opens that day, but never
-  // silently throws away unsaved toggles.
+  const dateDirty = Boolean(editEnabled && sheet?.exists && pendingSheetDate && pendingSheetDate !== sheet.date);
+  const sheetDirty = marksDirty || dateDirty;
+
+  // On an existing saved sheet in edit mode, changing the date prepares a
+  // date move (keeping all records intact) instead of switching to an empty sheet.
+  // On a brand-new sheet, changing the date opens that date.
   const requestDateChange = (next) => {
-    if (!next || next === sheet?.date) return;
-    if (sheetDirty) { setDateChange({ next }); return; }
-    loadSheet(next, false);
+    if (!next) return;
+    if (sheet?.exists && editEnabled) {
+      setPendingSheetDate(next);
+      return;
+    }
+    if (next === sheet?.date) return;
+    if (marksDirty) { setDateChange({ next }); return; }
+    loadSheet(next, !sheet?.exists);
   };
 
   const confirmDateChange = () => {
@@ -150,7 +210,24 @@ export default function AttendancePanel({
     const next = dateChange.next;
     setDateChange(null);
     setConfirmAbsentees(null);
-    loadSheet(next, false);
+    loadSheet(next, !sheet?.exists);
+  };
+
+  const cancelSheetEdit = () => {
+    if (!sheet) return;
+    if (sheetBaseline) {
+      const before = new Map(sheetBaseline.map((r) => [r.id, r.status]));
+      setSheet((prev) => prev ? {
+        ...prev,
+        records: prev.records.map((r) => ({
+          ...r,
+          status: before.get(String(r.student?._id || r.student)) || r.status,
+        })),
+      } : prev);
+    }
+    setPendingSheetDate(sheet.date);
+    setEditEnabled(false);
+    setConfirmAbsentees(null);
   };
 
   // --- Full sheet editing (teacher/admin) ---
@@ -254,8 +331,28 @@ export default function AttendancePanel({
     return sheet.records.filter((r) => ids.has(String(r.student?._id || r.student)));
   }, [confirmAbsentees, sheet]);
 
+  const saveDateOnlyMove = async () => {
+    if (!sheet || !pendingSheetDate || pendingSheetDate === sheet.date) return;
+    setSaving(true);
+    try {
+      const res = await API.post(`${base}/move-date`, { from: sheet.date, to: pendingSheetDate });
+      showToast(res.data?.message || 'Attendance date updated');
+      setEditEnabled(false);
+      await loadSheet(pendingSheetDate, false);
+      loadDates({ silent: true });
+    } catch (e) {
+      showToast(e.response?.data?.message || 'Failed to change attendance date', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveClick = () => {
     if (!sheet) return;
+    if (!marksDirty && dateDirty) {
+      saveDateOnlyMove();
+      return;
+    }
     setConfirmAbsentees(sheet.records.filter((r) => r.status !== 'P').map((r) => String(r.student?._id || r.student)));
   };
 
@@ -263,15 +360,21 @@ export default function AttendancePanel({
     if (!sheet) return;
     setSaving(true);
     try {
+      let targetDate = sheet.date;
+      if (dateDirty && pendingSheetDate && pendingSheetDate !== sheet.date) {
+        await API.post(`${base}/move-date`, { from: sheet.date, to: pendingSheetDate });
+        targetDate = pendingSheetDate;
+      }
       const payload = {
-        date: sheet.date,
+        date: targetDate,
         records: sheet.records.map((r) => ({ studentId: r.student?._id || r.student, status: r.status === 'P' ? 'P' : 'A' })),
       };
       const res = await API.post(`${base}/manual`, payload);
-      showToast(res.data?.message || 'Attendance saved');
+      showToast(dateDirty ? 'Attendance date and marks updated' : (res.data?.message || 'Attendance saved'));
       setConfirmAbsentees(null);
       setEditEnabled(false);
-      await loadSheet(sheet.date, false);
+      await loadSheet(targetDate, false);
+      loadDates({ silent: true });
     } catch (e) { showToast(e.response?.data?.message || 'Failed to save attendance', 'error'); }
     finally { setSaving(false); }
   };
@@ -323,7 +426,7 @@ export default function AttendancePanel({
   const exportDay = () => {
     if (!sheet) return;
     const rows = [
-      [`Attendance - ${roomName || ''}`, `Date: ${sheet.date}`, `Section: ${sectionPrefix || ''}`],
+      [`Attendance - ${roomName || ''}`, `Date: ${formatDateDDMMYYYY(sheet.date)}`, `Section: ${sectionPrefix || ''}`],
       [],
       ['#', 'Roll No', 'Name', 'Status'],
       ...sheet.records.map((r, i) => [i+1, r.student?.rollNo || r.student?.registrationNo || '', r.student?.name || '', r.status === 'P' ? 'Present' : 'Absent'])
@@ -331,12 +434,12 @@ export default function AttendancePanel({
     const present = sheet.records.filter(r=>r.status==='P').length;
     rows.push([]);
     rows.push(['Present', present, 'Absent', sheet.records.length - present, 'Total', sheet.records.length]);
-    downloadCsv(`attendance_${sectionPrefix || roomType}_${sheet.date}.csv`, rows);
+    downloadCsv(`attendance_${sectionPrefix || roomType}_${formatDateDDMMYYYY(sheet.date).replace(/\//g, '-')}.csv`, rows);
   };
 
   const exportFull = () => {
     if (!full) return;
-    const header = ['#','Roll No','Name', ...full.dates, 'Present','Total','Percentage'];
+    const header = ['#','Roll No','Name', ...full.dates.map(formatDateDDMMYYYY), 'Present','Total','Percentage'];
     const rows = [
       [`Full Attendance - ${roomName || ''}`, `Section: ${sectionPrefix || ''}`],
       [],
@@ -361,7 +464,7 @@ export default function AttendancePanel({
       [`My Attendance - ${roomName || ''}`],
       [],
       ['Date','Status'],
-      ... (my.records || []).map(r => [r.date, r.status === 'P' ? 'Present' : 'Absent']),
+      ... (my.records || []).map(r => [formatDateDDMMYYYY(r.date), r.status === 'P' ? 'Present' : 'Absent']),
       [],
       ['Present', my.present, 'Total', my.total, 'Percentage', `${my.percentage}%`]
     ];
@@ -531,11 +634,11 @@ export default function AttendancePanel({
             <div className="space-y-4">
               <button type="button" onClick={()=>setMode('menu')} className="text-xs text-cyan-300 hover:underline">&larr; Back</button>
               <div className="flex flex-wrap items-end gap-3">
-                <label className="text-xs text-slate-300 space-y-1">
-                  <span className="block font-bold uppercase tracking-wider">Attendance date</span>
-                  <input type="date" className="lm-input" value={date} onChange={(e)=>setDate(e.target.value)} />
-                </label>
-                <button type="button" onClick={startMark} className="lm-btn px-4 py-2 text-sm">Open Sheet</button>
+                <div className="text-xs text-slate-300 space-y-1">
+                  <span className="block font-bold uppercase tracking-wider">Attendance date (DD/MM/YYYY)</span>
+                  <DateInputDDMMYYYY value={date} onChange={setDate} ariaLabel="Attendance date" />
+                </div>
+                <button type="button" onClick={startMark} className="lm-btn px-4 py-2.5 text-sm">Open Sheet</button>
               </div>
               <div className="lm-inset rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -580,7 +683,7 @@ export default function AttendancePanel({
                   {dates.map((d) => (
                     <div key={d.date} className="lm-inset p-3 rounded-xl flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="font-mono text-sm text-slate-100">{d.date}</p>
+                        <p className="font-mono text-sm font-bold text-slate-100">{formatDateDDMMYYYY(d.date)}</p>
                         <p className="text-[10px] text-slate-400 uppercase tracking-wider">{d.source}{d.by ? ` · ${d.by}` : ''}</p>
                       </div>
                       <button type="button" onClick={() => loadSheet(d.date, false)} className="lm-btn-ghost px-3 py-1.5 text-xs border-cyan-400/30 text-cyan-200">View</button>
@@ -597,23 +700,24 @@ export default function AttendancePanel({
                 <div className="flex items-center gap-2">
                   <button type="button" onClick={()=>setMode(isStaff ? 'dates' : 'menu')} className="text-xs text-cyan-300 hover:underline">&larr; Back</button>
                   {isStaff ? (
-                    <label className="flex items-center gap-2" title={editEnabled ? 'Change the date of this sheet' : 'Enable Edit to change the date'}>
-                      <CalendarDaysIcon className="w-4 h-4 text-cyan-300 shrink-0" />
-                      <input
-                        type="date"
-                        aria-label="Attendance date"
-                        className="lm-input !w-auto font-mono text-sm font-bold"
-                        value={sheet.date}
-                        disabled={!editEnabled}
-                        onChange={(e) => requestDateChange(e.target.value)}
-                      />
-                    </label>
+                    <DateInputDDMMYYYY
+                      value={sheet.exists && editEnabled ? (pendingSheetDate || sheet.date) : sheet.date}
+                      disabled={!editEnabled}
+                      ariaLabel="Attendance date"
+                      title={editEnabled ? (sheet.exists ? 'Move this sheet to a corrected date' : 'Change attendance date') : 'Enable Edit to change the date'}
+                      onChange={requestDateChange}
+                    />
                   ) : (
-                    <span className="text-sm font-bold text-slate-100 font-mono">{sheet.date}</span>
+                    <span className="text-sm font-bold text-slate-100 font-mono">{formatDateDDMMYYYY(sheet.date)}</span>
                   )}
                   <span className="lm-badge border-white/10 text-slate-300">{sheet.source}</span>
+                  {dateDirty && (
+                    <span className="lm-badge border-cyan-400/40 bg-cyan-500/15 text-cyan-200 font-mono">
+                      {formatDateDDMMYYYY(sheet.date)} → {formatDateDDMMYYYY(pendingSheetDate)}
+                    </span>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {isStaff && (
                     <button type="button" onClick={exportDay} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
                   )}
@@ -621,12 +725,17 @@ export default function AttendancePanel({
                     <span className="lm-badge border-white/10 text-slate-400"><LockClosedIcon className="w-3.5 h-3.5" />Read-only</span>
                   )}
                   {sheet.canEdit && !editEnabled && (
-                    <button type="button" onClick={()=>setEditEnabled(true)} className="lm-btn-ghost px-3 py-1.5 text-xs border-amber-400/30 text-amber-200"><PencilSquareIcon className="w-4 h-4" />Enable Edit</button>
+                    <button type="button" onClick={() => { setPendingSheetDate(sheet.date); setEditEnabled(true); }} className="lm-btn-ghost px-3 py-1.5 text-xs border-amber-400/30 text-amber-200"><PencilSquareIcon className="w-4 h-4" />Enable Edit</button>
                   )}
                   {editEnabled && (
                     <>
                       {sheetDirty && <span className="lm-badge border-amber-400/40 bg-amber-500/10 text-amber-200">Unsaved changes</span>}
-                      <button type="button" onClick={handleSaveClick} className="lm-btn px-3 py-1.5 text-xs">Save Attendance</button>
+                      {sheet.exists && (
+                        <button type="button" onClick={cancelSheetEdit} disabled={saving} className="lm-btn-ghost px-3 py-1.5 text-xs">Cancel</button>
+                      )}
+                      <button type="button" onClick={handleSaveClick} disabled={saving} className="lm-btn px-3 py-1.5 text-xs">
+                        {saving ? 'Saving...' : 'Save Attendance'}
+                      </button>
                     </>
                   )}
                 </div>
@@ -724,16 +833,16 @@ export default function AttendancePanel({
                         <th>Roll No</th>
                         <th>Student Name</th>
                         {full.dates.map((d) => (
-                          <th key={d} className="text-center font-mono normal-case tracking-normal">
+                          <th key={d} className="text-center font-mono normal-case tracking-normal" title={formatDateDDMMYYYY(d)}>
                             <span className="inline-flex items-center gap-1">
-                              {d.slice(5)}
+                              {formatDateDDMM(d)}
                               {fullEditEnabled && (
                                 <button
                                   type="button"
                                   onClick={() => setDateMove({ from: d, to: d })}
                                   disabled={fullChangedDates.length > 0 || movingDate}
                                   title={fullChangedDates.length > 0 ? 'Save or cancel cell edits before changing a date' : 'Correct this attendance date'}
-                                  aria-label={`Change attendance date ${d}`}
+                                  aria-label={`Change attendance date ${formatDateDDMMYYYY(d)}`}
                                   className="inline-flex h-5 w-5 items-center justify-center rounded-md text-amber-300 hover:bg-amber-300/10 disabled:opacity-30 disabled:cursor-not-allowed"
                                 >
                                   <PencilSquareIcon className="w-3 h-3" />
@@ -815,7 +924,7 @@ export default function AttendancePanel({
                     <tbody>
                       {my.records.map((r) => (
                         <tr key={r.date}>
-                          <td className="font-mono text-slate-200 whitespace-nowrap">{r.date}</td>
+                          <td className="font-mono text-slate-200 whitespace-nowrap">{formatDateDDMMYYYY(r.date)}</td>
                           <td className={`text-center font-bold whitespace-nowrap ${r.status === 'P' ? 'text-emerald-300' : 'text-rose-300'}`}>{r.status === 'P' ? 'Present' : 'Absent'}</td>
                         </tr>
                       ))}
@@ -900,7 +1009,7 @@ export default function AttendancePanel({
         <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-5 space-y-4 shadow-2xl">
             <h4 className="text-base font-extrabold text-slate-100">Discard unsaved changes?</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">You have unsaved A/P changes on <span className="font-mono text-slate-200">{sheet?.date}</span>. Opening <span className="font-mono text-slate-200">{dateChange.next}</span> will discard them.</p>
+            <p className="text-xs text-slate-400 leading-relaxed">You have unsaved A/P changes on <span className="font-mono text-slate-200">{formatDateDDMMYYYY(sheet?.date)}</span>. Opening <span className="font-mono text-slate-200">{formatDateDDMMYYYY(dateChange.next)}</span> will discard them.</p>
             <div className="flex items-center justify-end gap-2 flex-wrap">
               <button type="button" onClick={()=>setDateChange(null)} className="lm-btn-ghost px-4 py-2 text-sm">Keep Editing</button>
               <button type="button" onClick={confirmDateChange} className="lm-btn px-4 py-2 text-sm">Discard &amp; Open Date</button>
@@ -917,14 +1026,14 @@ export default function AttendancePanel({
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h4 className="text-base font-extrabold text-slate-100">Correct attendance date</h4>
-                <p className="text-xs text-slate-400 mt-1">The saved sheet moves from <span className="font-mono text-slate-200">{dateMove.from}</span> to the new date. Existing attendance on the new date is never overwritten.</p>
+                <p className="text-xs text-slate-400 mt-1">The saved sheet moves from <span className="font-mono text-slate-200">{formatDateDDMMYYYY(dateMove.from)}</span> to the new date. Existing attendance on the new date is never overwritten.</p>
               </div>
               <button type="button" onClick={()=>setDateMove(null)} aria-label="Close" title="Close" className="shrink-0 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/5"><XMarkIcon className="w-5 h-5" /></button>
             </div>
-            <label className="block text-xs text-slate-300 space-y-1">
-              <span className="lm-eyebrow">New date</span>
-              <input type="date" className="lm-input w-full" value={dateMove.to} onChange={(e)=>setDateMove((m)=>({...m, to:e.target.value}))} />
-            </label>
+            <div className="block text-xs text-slate-300 space-y-1.5">
+              <span className="block lm-eyebrow">New date (DD/MM/YYYY)</span>
+              <DateInputDDMMYYYY value={dateMove.to} onChange={(next) => setDateMove((m) => ({ ...m, to: next }))} ariaLabel="New attendance date" />
+            </div>
             <div className="flex items-center justify-end gap-2 flex-wrap">
               <button type="button" onClick={()=>setDateMove(null)} className="lm-btn-ghost px-4 py-2 text-sm">Cancel</button>
               <button type="button" onClick={submitDateMove} disabled={movingDate || !dateMove.to || dateMove.to === dateMove.from} className="lm-btn px-4 py-2 text-sm disabled:opacity-50">{movingDate ? 'Saving...' : 'Move Sheet'}</button>

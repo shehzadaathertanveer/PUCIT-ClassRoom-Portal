@@ -1,10 +1,10 @@
 const express = require('express');
-const multer = require('multer');
+// Upload limits & file filtering are provided by securityMiddleware.spreadsheetUpload
 const classroomController = require('../controller/classroomController');
 const recheckController = require('../controller/recheckController');
 const { protect, restrictTo, restrictToClassStaff } = require('../middleware/authMiddleware');
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+const { spreadsheetUpload: upload } = require('../middleware/securityMiddleware');
 const router = express.Router();
 
 // =============================================================================
@@ -54,7 +54,7 @@ router.post('/:classroomId/bulk-approve-students', restrictToClassStaff, classro
 router.patch('/:classroomId/smart-reject', restrictToClassStaff, classroomController.toggleSmartSearchRejection);
 
 // Anonymous Complaints & Feedback Box
-router.post('/:classroomId/complaints', classroomController.submitComplaint);
+router.post('/:classroomId/complaints', restrictTo('STUDENT'), classroomController.submitComplaint);
 router.get('/:classroomId/complaints', restrictToClassStaff, classroomController.getClassroomComplaints);
 // Clearing a badge without opening the whole list.
 router.patch('/:classroomId/complaints/read', restrictToClassStaff, classroomController.markComplaintsRead);

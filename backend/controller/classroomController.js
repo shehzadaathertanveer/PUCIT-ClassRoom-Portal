@@ -12,6 +12,7 @@ const { planActivityMigrations } = require('../utils/activityRemap');
 const { normaliseNoticeAttachment, normaliseNoticeAttachments } = require('../utils/noticeAttachment');
 const { normalizeVivaScore, withVivaAdjusted, VIVA_MAX } = require('../utils/viva');
 const { deleteAssignmentsForRoom } = require('./assignmentController');
+const { isRoomMember, redactRoomForViewer } = require('../middleware/securityMiddleware');
 
 const escapeEmailHtml = (value) => String(value || '')
   .replace(/&/g, '&amp;')
@@ -48,7 +49,7 @@ const notifyEnrolledStudents = async (students, classroom, actor) => {
         to: studentEmail,
         subject: `Enrolled in ${classroom.className}`,
         title: `Course Enrollment: ${classroom.className}`,
-        bodyText: `You have been officially enrolled in <strong>${classroom.className} (${classroom.sectionPrefix})</strong>.`,
+        bodyText: `You have been officially enrolled in <strong>${escapeEmailHtml(classroom.className)} (${escapeEmailHtml(classroom.sectionPrefix)})</strong>.`,
         details,
       });
     })
@@ -329,7 +330,7 @@ exports.setClassroomRoster = catchAsync(async (req, res, next) => {
           to: studentEmail,
           subject: `Enrolled in ${classroom.className}`,
           title: `Course Enrollment: ${classroom.className}`,
-          bodyText: `You have been officially enrolled in <strong>${classroom.className} (${classroom.sectionPrefix})</strong>.`,
+          bodyText: `You have been officially enrolled in <strong>${escapeEmailHtml(classroom.className)} (${escapeEmailHtml(classroom.sectionPrefix)})</strong>.`,
           details: [
             { label: 'Credit Hours', value: classroom.creditHours },
             { label: 'Instructor', value: classroom.teacher?.name || classroom.placeholderTeacherName },
@@ -400,9 +401,13 @@ exports.getClassroomById = catchAsync(async (req, res, next) => {
     return next(new AppError('Active classroom not found!', 404));
   }
 
+  if (!isRoomMember(req.user, classroom)) {
+    return next(new AppError('You do not have access to this classroom!', 403));
+  }
+
   res.status(200).json({
     status: 'success',
-    data: { classroom },
+    data: { classroom: redactRoomForViewer(classroom, req.user) },
   });
 });
 
@@ -439,7 +444,7 @@ exports.assignTeacherToClassroom = catchAsync(async (req, res, next) => {
       to: teacherEmail,
       subject: `Assigned as Instructor for ${classroom.className}`,
       title: `Instructor Assignment: ${classroom.className}`,
-      bodyText: `You have been assigned as the primary instructor for <strong>${classroom.className} (${classroom.sectionPrefix})</strong>.`,
+      bodyText: `You have been assigned as the primary instructor for <strong>${escapeEmailHtml(classroom.className)} (${escapeEmailHtml(classroom.sectionPrefix)})</strong>.`,
       details: [
         { label: 'Credit Hours', value: classroom.creditHours },
         { label: 'Assigned By', value: formatActor(req.user) }
@@ -811,12 +816,20 @@ exports.submitComplaint = catchAsync(async (req, res, next) => {
   const { classroomId } = req.params;
   const { message } = req.body;
 
-  if (!message || !message.trim()) {
+  if (!message || !String(message).trim()) {
     return next(new AppError('Complaint message cannot be empty!', 400));
+  }
+  if (String(message).trim().length > 2000) {
+    return next(new AppError('Complaint message must be 2000 characters or fewer.', 400));
   }
 
   const classroom = await Classroom.findOne({ _id: classroomId, isActive: true });
   if (!classroom) return next(new AppError('Active classroom not found!', 404));
+
+  const isEnrolled = (classroom.students || []).some((id) => id.toString() === req.user._id.toString());
+  if (!isEnrolled) {
+    return next(new AppError('Only students enrolled in this classroom can submit complaints.', 403));
+  }
 
   classroom.complaints.push({ message: message.trim() });
   await classroom.save();

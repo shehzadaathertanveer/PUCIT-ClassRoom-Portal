@@ -12,6 +12,7 @@ const { planActivityMigrations } = require('../utils/activityRemap');
 const { normaliseNoticeAttachment, normaliseNoticeAttachments } = require('../utils/noticeAttachment');
 const { normalizeVivaScore } = require('../utils/viva');
 const { deleteAssignmentsForRoom } = require('./assignmentController');
+const { isRoomMember, redactRoomForViewer } = require('../middleware/securityMiddleware');
 
 const escapeEmailHtml = (value) => String(value || '')
   .replace(/&/g, '&amp;')
@@ -417,9 +418,13 @@ exports.getLabroomById = catchAsync(async (req, res, next) => {
     return next(new AppError('Labroom not found!', 404));
   }
 
+  if (!isRoomMember(req.user, labroom)) {
+    return next(new AppError('You do not have access to this labroom!', 403));
+  }
+
   res.status(200).json({
     status: 'success',
-    data: { labroom },
+    data: { labroom: redactRoomForViewer(labroom, req.user) },
   });
 });
 
@@ -456,7 +461,7 @@ exports.assignTeacherToLabroom = catchAsync(async (req, res, next) => {
       to: teacherEmail,
       subject: `Assigned as Instructor for ${labroom.labName}`,
       title: `Lab Instructor Assignment: ${labroom.labName}`,
-      bodyText: `You have been assigned as the primary instructor for lab <strong>${labroom.labName} (${labroom.sectionPrefix})</strong>.`,
+      bodyText: `You have been assigned as the primary instructor for lab <strong>${escapeEmailHtml(labroom.labName)} (${escapeEmailHtml(labroom.sectionPrefix)})</strong>.`,
       details: [
         { label: 'Credit Hours', value: labroom.creditHours },
         { label: 'Assigned By', value: formatActor(req.user) }
@@ -1364,12 +1369,20 @@ exports.submitLabComplaint = catchAsync(async (req, res, next) => {
   const { labroomId } = req.params;
   const { message } = req.body;
 
-  if (!message || !message.trim()) {
+  if (!message || !String(message).trim()) {
     return next(new AppError('Feedback message cannot be empty!', 400));
+  }
+  if (String(message).trim().length > 2000) {
+    return next(new AppError('Feedback message must be 2000 characters or fewer.', 400));
   }
 
   const labroom = await Labroom.findById(labroomId);
   if (!labroom) return next(new AppError('Labroom not found!', 404));
+
+  const isEnrolled = (labroom.students || []).some((id) => id.toString() === req.user._id.toString());
+  if (!isEnrolled) {
+    return next(new AppError('Only students enrolled in this labroom can submit feedback.', 403));
+  }
 
   labroom.complaints.push({ message: message.trim() });
   await labroom.save();

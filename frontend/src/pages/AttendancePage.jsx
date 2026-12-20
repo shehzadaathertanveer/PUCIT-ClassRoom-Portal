@@ -4,7 +4,7 @@ import { ArrowLeftIcon, CheckIcon, ClipboardDocumentCheckIcon } from '@heroicons
 import { useAuth } from '../context/AuthContext';
 import API from '../api/axios';
 import AttendancePanel from '../components/AttendancePanel';
-import { AttendanceBodySkeleton } from '../components/LoadingScreen';
+import { AttendancePageSkeleton } from '../components/LoadingScreen';
 import { useSmartBack } from '../utils/navigation';
 
 /**
@@ -133,6 +133,10 @@ const AttendancePage = () => {
     return configured.map((a) => ({ key: targetKeyOf(a.category), label: a.category }));
   }, [room, roomType, targetKeyOf]);
 
+  if (loading) {
+    return <AttendancePageSkeleton tone={roomType === 'LABROOM' ? 'lab' : 'classroom'} status="Loading attendance…" />;
+  }
+
   return (
     <div className="lm-canvas relative min-h-dvh flex flex-col px-4 sm:px-6 lg:px-8 py-4 sm:py-6 overflow-x-clip text-slate-100 selection:bg-orange-300 selection:text-slate-950">
       <div className="lm-ambient" />
@@ -173,9 +177,7 @@ const AttendancePage = () => {
 
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 flex-grow min-w-0">
         <section className="lm-card p-4 sm:p-6 space-y-5 min-w-0">
-          {loading ? (
-            <AttendanceBodySkeleton status="Loading attendance…" />
-          ) : error ? (
+          {error ? (
             <div role="alert" className="rounded-xl border border-red-500/40 bg-red-950/60 px-3 py-2.5">
               <p className="text-xs font-semibold text-red-200 break-words">{error}</p>
               <button type="button" onClick={() => goBack()} className="lm-btn-ghost mt-3 inline-flex text-xs">Back to room</button>

@@ -52,6 +52,16 @@ exports.protect = catchAsync(async (req, res, next) => {
     );
   }
 
+  // Block accounts that require email verification until OTP is completed
+  if (currentUser.requiresEmail && !currentUser.isEmailVerified) {
+    return next(
+      new AppError(
+        'Your email address is not verified! Please complete OTP verification.',
+        403
+      )
+    );
+  }
+
   // Restrict unapproved PENDING_TEACHER accounts
   if (
     currentUser.role === 'PENDING_TEACHER' &&

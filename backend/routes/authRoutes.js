@@ -1,18 +1,19 @@
 const express = require('express');
 const authController = require('../controller/authController');
 const { protect, restrictTo } = require('../middleware/authMiddleware');
+const { authLimiter, otpLimiter } = require('../middleware/securityMiddleware');
 
 const router = express.Router();
 
 // =============================================================================
 // PUBLIC AUTHENTICATION & MAINTENANCE STATUS (Unauthenticated Users)
 // =============================================================================
-router.post('/signup/initiate', authController.initiateRegistration);
-router.post('/verify-otp', authController.verifyRegistrationOTP);
-router.post('/login', authController.login);
-router.post('/forgot-password', authController.forgotPassword);
-router.post('/reset-password/verify-otp', authController.resetPasswordWithOTP);
-router.post('/verify-recovery-otp', authController.verifyRecoveryOtp);
+router.post('/signup/initiate', authLimiter, authController.initiateRegistration);
+router.post('/verify-otp', otpLimiter, authController.verifyRegistrationOTP);
+router.post('/login', authLimiter, authController.login);
+router.post('/forgot-password', authLimiter, authController.forgotPassword);
+router.post('/reset-password/verify-otp', otpLimiter, authController.resetPasswordWithOTP);
+router.post('/verify-recovery-otp', otpLimiter, authController.verifyRecoveryOtp);
 
 // Public maintenance status endpoint (so frontend login/banner can check if site is down)
 router.get('/maintenance/status', authController.getMaintenanceStatus);
@@ -30,8 +31,8 @@ router.patch('/update-profile', authController.updateProfile);
 router.patch('/update-my-password', authController.updatePasswordInProfile);
 
 // PUCIT Email Linking for Freshers
-router.post('/attach-email/initiate', authController.requestOfficialEmailActivation);
-router.post('/attach-email/verify-otp', authController.verifyOfficialEmailActivation);
+router.post('/attach-email/initiate', otpLimiter, authController.requestOfficialEmailActivation);
+router.post('/attach-email/verify-otp', otpLimiter, authController.verifyOfficialEmailActivation);
 router.patch('/update-rollno', authController.updateFresherRollNo);
 
 // =============================================================================

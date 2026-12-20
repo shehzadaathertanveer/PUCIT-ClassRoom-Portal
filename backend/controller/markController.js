@@ -2386,6 +2386,13 @@ exports.getStudentMarks = catchAsync(async (req, res, next) => {
     .populate('classroom', 'className sectionPrefix');
 
   if (!markDoc) {
+    const classroom = await Classroom.findById(classroomId).select('students').lean();
+    if (!classroom) return next(new AppError('Classroom not found!', 404));
+    const isEnrolled = (classroom.students || []).some((id) => id.toString() === studentId.toString());
+    if (!isEnrolled) {
+      return next(new AppError('Student is not enrolled in this classroom.', 404));
+    }
+
     markDoc = await Mark.create({
       classroom: classroomId,
       student: studentId,

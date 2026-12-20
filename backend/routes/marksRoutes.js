@@ -1,21 +1,73 @@
 const express = require('express');
+const mongoose = require('mongoose');
+const Classroom = require('../models/classRoomSchema');
 const markController = require('../controller/markController'); // Fixed typo from markContoller
 const { protect, restrictTo, restrictToClassStaff } = require('../middleware/authMiddleware');
+const { isRoomMember, isRoomStaff } = require('../middleware/securityMiddleware');
 
 const router = express.Router();
 
 // Protect all classroom marks routes (Requires valid JWT Token)
 router.use(protect);
 
+async function authMarkStaffOrStudent(req, res, next) {
+  try {
+    const { classroomId, studentId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(classroomId) || !mongoose.Types.ObjectId.isValid(studentId)) {
+      return res.status(400).json({ status: 'fail', message: 'Invalid classroom or student identifier.' });
+    }
+    if (['ADMIN', 'TEACHER'].includes(req.user.role)) {
+      return next();
+    }
+    const classroom = await Classroom.findById(classroomId).select('teacher createdBy tas students');
+    if (!classroom) {
+      return res.status(404).json({ status: 'fail', message: 'Classroom not found.' });
+    }
+    if (isRoomStaff(req.user, classroom)) {
+      return next();
+    }
+    const isSelf = studentId === req.user._id.toString();
+    const isEnrolled = (classroom.students || []).some((id) => id.toString() === req.user._id.toString());
+    if (isSelf && isEnrolled) {
+      return next();
+    }
+    return res.status(403).json({ status: 'fail', message: 'You are not authorized to access these marks.' });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function authClassAnalyticsAccess(req, res, next) {
+  try {
+    const { classroomId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(classroomId)) {
+      return res.status(400).json({ status: 'fail', message: 'Invalid classroom identifier.' });
+    }
+    if (['ADMIN', 'TEACHER'].includes(req.user.role)) {
+      return next();
+    }
+    const classroom = await Classroom.findById(classroomId).select('teacher createdBy tas students');
+    if (!classroom) {
+      return res.status(404).json({ status: 'fail', message: 'Classroom not found.' });
+    }
+    if (isRoomMember(req.user, classroom)) {
+      return next();
+    }
+    return res.status(403).json({ status: 'fail', message: 'You do not have access to this classroom analytics.' });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 // =============================================================================
 // STUDENT & GENERAL ACCESS ROUTES
 // =============================================================================
 
 // Get single student marks record (Accessible by Student for self, or Staff/Admin)
-router.get('/student/:classroomId/:studentId', markController.getStudentMarks);
+router.get('/student/:classroomId/:studentId', authMarkStaffOrStudent, markController.getStudentMarks);
 
 // Get class performance analytics, category percentages, & rankings summary (Accessible by Students & Staff)
-router.get('/analytics/:classroomId', markController.getClassAnalytics);
+router.get('/analytics/:classroomId', authClassAnalyticsAccess, markController.getClassAnalytics);
 
 // =============================================================================
 // STAFF & CLASSROOM TA ACCESS ROUTES (Teacher, Admin, or Class-Specific TA)

@@ -25,6 +25,7 @@ const pendingRegistrationSchema = new mongoose.Schema(
     destinationEmail: { type: String, required: true, lowercase: true, trim: true },
     otpCode: { type: String, select: false },
     otpExpiresAt: { type: Date },
+    otpAttempts: { type: Number, default: 0, select: false },
   },
   { timestamps: true }
 );

@@ -40,7 +40,7 @@ export const AuthProvider = ({ children }) => {
         setLoading(false);
       }
 
-      const maintPromise = API.get('/auth/maintenance/status', { timeout: 8000 })
+      const maintPromise = API.get('/auth/maintenance/status', { timeout: 20000 })
         .then((maintRes) => {
           if (alive && maintRes.data?.data) {
             setMaintenance(maintRes.data.data);
@@ -51,7 +51,7 @@ export const AuthProvider = ({ children }) => {
         });
 
       const mePromise = token
-        ? API.get('/auth/me', { timeout: 10000 })
+        ? API.get('/auth/me', { timeout: 25000 })
             .then((res) => {
               if (alive && res.data?.data?.user) {
                 const freshUser = res.data.data.user;

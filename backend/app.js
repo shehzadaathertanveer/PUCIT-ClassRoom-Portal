@@ -1,8 +1,13 @@
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
-const rateLimit = require("express-rate-limit");
+const mongoose = require("mongoose");
 const connectDB = require("./config/db");
+const {
+  sanitizeInput,
+  parseAllowedOrigins,
+  apiLimiter,
+} = require("./middleware/securityMiddleware");
 
 const AppError = require("./utils/appError");
 const authController = require("./controller/authController"); 
@@ -21,24 +26,37 @@ const app = express();
 
 app.set("trust proxy", 1);
 
+const allowedOrigins = parseAllowedOrigins(process.env.CLIENT_URL);
+const isDevEnvironment = process.env.NODE_ENV === "development";
+
 // Security & Parsing
 app.use(helmet());
 app.use(
   cors({
-    origin: process.env.CLIENT_URL ? process.env.CLIENT_URL.split(",").map((s) => s.trim()).filter(Boolean) : false,
+    origin: (requestOrigin, callback) => {
+      // Allow same-origin / native / health-probe requests without an Origin header
+      if (!requestOrigin) return callback(null, true);
+      const normalized = String(requestOrigin).trim().replace(/\/+$/, "");
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      if (!allowedOrigins.length && isDevEnvironment && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new AppError("Not allowed by CORS policy.", 403));
+    },
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    maxAge: 86400,
   }),
 );
 
-const limiter = rateLimit({
-  max: 300,
-  windowMs: 15 * 60 * 1000,
-  message: "Too many requests from this IP, please try again in 15 minutes!",
-});
-app.use("/api", limiter);
+app.use("/api", apiLimiter);
 
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10kb" }));
+app.use(sanitizeInput);
 
 // =============================================================================
 // RENDER PINGER HEALTH CHECK (Placed before maintenance mode so pinger stays green)
@@ -54,6 +72,18 @@ app.get("/", (req, res) => {
     message: "PUCIT ClassRoom & Lab Portal API",
     timestamp: new Date(),
   });
+});
+
+// dY>` ENSURE DATABASE CONNECTION BEFORE API ROUTES (Serverless / Reconnect Safe)
+app.use("/api", async (req, res, next) => {
+  if (req.path === "/health") return next();
+  if (mongoose.connection.readyState === 1) return next();
+  try {
+    await connectDB();
+    return next();
+  } catch (err) {
+    return next(new AppError("Database connection temporarily unavailable. Please retry in a moment.", 503));
+  }
 });
 
 // dY>` GLOBAL MAINTENANCE MODE INTERCEPTOR
@@ -126,42 +156,60 @@ app.all(/(.*)/, (req, res, next) => {
 // GLOBAL ERROR HANDLER (Consolidated to prevent request hanging)
 // =============================================================================
 app.use((err, req, res, next) => {
-  console.error("ERROR dY'?", err);
+  const statusCode = err.statusCode || 500;
+  const status = err.status || (statusCode >= 500 ? "error" : "fail");
+  const isDev = process.env.NODE_ENV === "development";
 
-  err.statusCode = err.statusCode || 500;
-  err.status = err.status || "error";
+  if (isDev) {
+    console.error("ERROR:", err);
+  } else {
+    console.error(`ERROR ${statusCode}: ${err.message}`);
+  }
+
+  let outStatusCode = statusCode;
+  let outStatus = status;
+  let outMessage = err.message;
 
   if (err.name === "ValidationError") {
-    const errors = Object.values(err.errors).map((el) => el.message);
-    err.statusCode = 400;
-    err.message = `Invalid input data: ${errors.join(". ")}`;
-  }
-
-  if (err.code === 11000) {
+    const errors = Object.values(err.errors || {}).map((el) => el.message);
+    outStatusCode = 400;
+    outStatus = "fail";
+    outMessage = `Invalid input data: ${errors.join(". ")}`;
+  } else if (err.code === 11000) {
     const field = Object.keys(err.keyValue || {})[0] || "field";
-    err.statusCode = 400;
-    err.message = `A record with that ${field} already exists!`;
+    outStatusCode = 400;
+    outStatus = "fail";
+    outMessage = `A record with that ${field} already exists!`;
+  } else if (err.name === "CastError") {
+    outStatusCode = 400;
+    outStatus = "fail";
+    outMessage = `Invalid ${err.path}: ${err.value}`;
+  } else if (err.name === "MulterError") {
+    outStatusCode = 400;
+    outStatus = "fail";
+    outMessage = err.code === "LIMIT_FILE_SIZE"
+      ? "Uploaded file exceeds the 5MB size limit."
+      : err.message;
+  } else if (err.type === "entity.too.large") {
+    outStatusCode = 413;
+    outStatus = "fail";
+    outMessage = "Request payload is too large.";
+  } else if (err.name === "JsonWebTokenError") {
+    outStatusCode = 401;
+    outStatus = "fail";
+    outMessage = "Invalid token. Please log in again!";
+  } else if (err.name === "TokenExpiredError") {
+    outStatusCode = 401;
+    outStatus = "fail";
+    outMessage = "Your token has expired! Please log in again.";
+  } else if (!err.isOperational && outStatusCode >= 500 && !isDev) {
+    outMessage = "Something went wrong on our end. Please try again in a moment.";
   }
 
-  if (err.name === "CastError") {
-    err.statusCode = 400;
-    err.message = `Invalid ${err.path}: ${err.value}`;
-  }
-
-  if (err.name === "JsonWebTokenError") {
-    err.statusCode = 401;
-    err.message = "Invalid token. Please log in again!";
-  }
-
-  if (err.name === "TokenExpiredError") {
-    err.statusCode = 401;
-    err.message = "Your token has expired! Please log in again.";
-  }
-
-  res.status(err.statusCode).json({
-    status: err.status,
-    message: err.message,
-    ...(process.env.NODE_ENV === "development" && { stack: err.stack }),
+  res.status(outStatusCode).json({
+    status: outStatus,
+    message: outMessage,
+    ...(isDev && { stack: err.stack }),
   });
 });
 

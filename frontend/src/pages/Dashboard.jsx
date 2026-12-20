@@ -33,7 +33,7 @@ import { useAuth } from '../context/AuthContext';
 import { useUI } from '../context/UIContext';
 import API from '../api/axios';
 import RoomColorPicker from '../components/RoomColorPicker';
-import { CourseCardsSkeleton, ListModalSkeleton } from '../components/LoadingScreen';
+import { AdminAnalyticsSkeleton, CourseCardsSkeleton, ListModalSkeleton } from '../components/LoadingScreen';
 import AssignmentNoticeBar, { useMyAssignments, remainingTime, useTick } from '../components/AssignmentNoticeBar';
 import { DEFAULT_ROOM_COLOR, roomAccentStyle, roomRowStyle } from '../utils/roomColors';
 import { readCache, writeCache, mutateCache } from '../utils/dataCache';
@@ -1479,7 +1479,9 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
 
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 space-y-6 flex-grow flex flex-col justify-center">
         
-        {user?.role === 'ADMIN' && (
+        {user?.role === 'ADMIN' && (!analytics && (loading || loadingPending) ? (
+          <AdminAnalyticsSkeleton status="Loading system analytics…" />
+        ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="lm-eyebrow flex items-center gap-2">
@@ -1625,7 +1627,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               </div>
             )}
           </div>
-        )}
+        ))}
 
         <div className="space-y-4 sm:space-y-5">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -2710,14 +2712,18 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                 </button>
               </form>
 
-              {otpLookupError && (
+              {otpLookupLoading && (
+                <ListModalSkeleton rows={2} showActions={false} status="Looking up OTP delivery…" />
+              )}
+
+              {!otpLookupLoading && otpLookupError && (
                 <div role="alert" className="bg-red-950/60 border border-red-500/40 text-red-200 p-3 rounded-xl text-xs font-medium flex items-start gap-2">
                   <ExclamationTriangleIcon className="w-4 h-4 shrink-0 mt-0.5" />
                   {otpLookupError}
                 </div>
               )}
 
-              {otpLookupResult && (
+              {!otpLookupLoading && otpLookupResult && (
                 <div className="space-y-3">
                   <div className="lm-inset p-3 text-xs text-slate-300 leading-relaxed">
                     Fresher registration is{' '}

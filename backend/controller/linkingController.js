@@ -3,6 +3,7 @@ const Labroom = require('../models/labSchema');
 const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const linking = require('../utils/linking');
+const { isRoomMember } = require('../middleware/securityMiddleware');
 
 const { ROOM, roomMeta, categoryOptions, suggestCategoryMap, ensureSessionalCoverage, norm, normKey } = linking;
 
@@ -136,6 +137,9 @@ exports.listCandidates = catchAsync(async (req, res, next) => {
 exports.getStatus = catchAsync(async (req, res, next) => {
   const { roomType, roomId } = req.params;
   const room = await loadRoom(roomType, roomId);
+  if (!isRoomMember(req.user, room)) {
+    return next(new AppError('You do not have access to this room.', 403));
+  }
   // Healing writes to room settings, so only do it for a viewer who could have
   // changed linking anyway; everyone else gets a read-only snapshot.
   let canHeal = false;
@@ -385,6 +389,9 @@ exports.resolvePair = catchAsync(async (req, res, next) => {
   const { roomType, roomId } = req.params;
   const { category, title } = req.query;
   const room = await loadRoom(roomType, roomId);
+  if (!isRoomMember(req.user, room)) {
+    return next(new AppError('You do not have access to this room.', 403));
+  }
   const peerInfo = await linking.getLinkedPeer(roomType, room);
   if (!peerInfo) {
     return res.status(200).json({ status: 'success', data: { linked: false, pair: null } });

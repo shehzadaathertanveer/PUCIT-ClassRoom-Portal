@@ -71,7 +71,7 @@ const Login = () => {
         password
       };
 
-      const res = await API.post('/auth/login', payload, { timeout: 10000 });
+      const res = await API.post('/auth/login', payload, { timeout: 30000 });
       login(res.data.user, res.data.token);
       navigate('/');
     } catch (err) {

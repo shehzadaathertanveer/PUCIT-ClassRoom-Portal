@@ -100,15 +100,35 @@ async function authAnalyticsAccess(req, res, next) {
 }
 
 async function authMarkStaffOrStudent(req, res, next) {
-  if (['ADMIN', 'TEACHER'].includes(req.user.role)) {
-    return next();
-  }
-  
-  if (req.params.studentId && req.params.studentId === req.user._id.toString()) {
-    return next();
-  }
+  try {
+    if (['ADMIN', 'TEACHER'].includes(req.user.role)) {
+      return next();
+    }
 
-  return restrictToLabStaff(req, res, next);
+    const { labroomId, studentId } = req.params;
+    const labroom = labroomId ? await Labroom.findById(labroomId).select('teacher createdBy tas students') : null;
+    if (!labroom) {
+      return res.status(404).json({ status: 'fail', message: 'Labroom not found.' });
+    }
+
+    const userId = req.user._id.toString();
+    const isStaff =
+      labroom.teacher?.toString() === userId ||
+      labroom.createdBy?.toString() === userId ||
+      (labroom.tas || []).some((ta) => ta.toString() === userId);
+    if (isStaff) {
+      return next();
+    }
+
+    const isEnrolled = (labroom.students || []).some((st) => st.toString() === userId);
+    if (studentId && studentId === userId && isEnrolled) {
+      return next();
+    }
+
+    return res.status(403).json({ status: 'fail', message: 'You are not authorized to access these lab marks.' });
+  } catch (err) {
+    return next(err);
+  }
 }
 
 module.exports = router;
