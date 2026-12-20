@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import {
   ArrowLeftIcon,
   ArrowUpTrayIcon,
@@ -21,6 +21,7 @@ import { computeRefPreview } from '../utils/refGrading';
 import RefGradingPanel from '../components/RefGradingPanel';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { withActorRole } from '../utils/actorRole';
+import { useSmartBack } from '../utils/navigation';
 
 const UNGRADED_MARK = '-99';
 // "B" bypasses this activity: the backend drops it from BOTH the earned and the
@@ -95,6 +96,7 @@ const MarksSheet = () => {
 
   const navigate = useNavigate();
   const location = useLocation();
+  const goBack = useSmartBack(`/classroom/${classroomId}`);
   
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -684,7 +686,7 @@ const MarksSheet = () => {
 
       showToast('Evaluation cancelled and removed successfully!');
       setTimeout(() => {
-        navigate(`/classroom/${classroomId}`);
+        navigate(`/classroom/${classroomId}`, { replace: true });
       }, 1000);
     } catch (err) {
       showToast(err.response?.data?.message || 'Failed to cancel evaluation.');
@@ -852,10 +854,10 @@ const MarksSheet = () => {
           <ExclamationTriangleIcon className="w-8 h-8 mx-auto text-red-300" />
           <p className="text-red-300 font-bold text-sm">Error Loading Sheet</p>
           <p className="text-xs text-slate-300 break-words min-w-0">{error}</p>
-          <Link to={`/classroom/${classroomId}`} className="lm-btn w-full" aria-label="Back to Classroom" title="Back to Classroom">
+          <button type="button" onClick={() => goBack()} className="lm-btn w-full" aria-label="Back to Classroom" title="Back to Classroom">
             <ArrowLeftIcon className="w-4 h-4" />
             Back to Classroom
-          </Link>
+          </button>
         </div>
       </div>
     );
@@ -880,19 +882,19 @@ const MarksSheet = () => {
         <div className="lm-topline" />
         <div className="lm-card w-full max-w-6xl mx-auto px-4 sm:px-5 py-4 backdrop-blur-xl min-w-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 min-w-0">
-            <div className="flex items-center gap-3 min-w-0">
-              <Link to={`/classroom/${classroomId}`} className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
+            <div className="flex flex-col items-stretch sm:flex-row sm:items-center gap-2.5 sm:gap-3 min-w-0">
+              <button type="button" onClick={() => goBack()} className="lm-btn-ghost shrink-0 self-start" aria-label="Back" title="Back">
                 <ArrowLeftIcon className="w-4 h-4" />
                 Back
-              </Link>
+              </button>
               <div className="min-w-0">
                 <h1 className="lm-title text-sm sm:text-lg font-black uppercase break-words leading-tight">{classroom?.className}</h1>
                 <p className="lm-eyebrow font-mono text-orange-300 break-words mt-1">{category} • {itemTitle || itemId}</p>
               </div>
             </div>
 
-            <div className="lm-scroll-x -mx-4 px-4 sm:mx-0 sm:px-0 w-full sm:w-auto shrink-0">
-              <div className="flex items-center gap-2 min-w-max pt-2 sm:pt-0 border-t sm:border-0 border-white/[0.06]">
+            <div className="w-full sm:w-auto shrink-0">
+              <div className="flex flex-wrap items-center gap-2 pt-2 sm:pt-0 border-t sm:border-0 border-white/[0.06]">
                 <button
                   type="button"
                   onClick={handleExportToExcel}

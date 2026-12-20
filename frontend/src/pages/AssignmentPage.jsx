@@ -15,6 +15,7 @@ import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { getAttachmentDownloadUrl, uploadToCloudinary } from '../utils/cloudinary';
 import { invalidateAssignments, useTick } from '../components/AssignmentNoticeBar';
+import { useSmartBack } from '../utils/navigation';
 
 const pad = (n) => String(n).padStart(2, '0');
 const datetimeLocal = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -127,6 +128,7 @@ const AssignmentPage = () => {
   const roomRoute = assignment
     ? (assignment.roomType === 'LABROOM' ? `/labrooms/${assignment.room}` : `/classroom/${assignment.room}`)
     : '/';
+  const goBack = useSmartBack(roomRoute);
   const submissions = assignment?.submissions || [];
   const ungradedCount = submissions.filter((sub) => sub.marks === null || sub.marks === undefined).length;
   const gradedCount = submissions.length - ungradedCount;
@@ -215,7 +217,7 @@ const AssignmentPage = () => {
 
   if (loading) {
     return (
-      <div className="lm-canvas flex min-h-[60vh] items-center justify-center">
+      <div className="lm-canvas flex min-h-[60vh] items-center justify-center px-4 py-6">
         <div className="lm-card w-full max-w-md p-8 text-center">
           <div className="lm-bar mx-auto" />
           <p className="lm-eyebrow mt-4">Loading assignment...</p>
@@ -226,14 +228,15 @@ const AssignmentPage = () => {
 
   if (!assignment) {
     return (
-      <div className="lm-canvas flex min-h-[60vh] items-center justify-center">
+      <div className="lm-canvas flex min-h-[60vh] items-center justify-center px-4 py-6">
         <div className="lm-card w-full max-w-md border-rose-500/30 p-8 text-center text-rose-200">{error || 'Assignment not found.'}</div>
       </div>
     );
   }
 
   return (
-    <div className="lm-canvas space-y-5 overflow-x-hidden">
+    <div className="lm-canvas relative min-h-dvh w-full overflow-x-hidden px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
+      <div className="mx-auto w-full max-w-6xl space-y-5">
       <section className="lm-card min-w-0 overflow-hidden">
         <div className="h-px bg-gradient-to-r from-transparent via-amber-300/55 to-transparent" />
         <div className="p-5 sm:p-6 lg:p-7">
@@ -258,7 +261,7 @@ const AssignmentPage = () => {
             </div>
 
             <div className="flex flex-wrap gap-2 lg:max-w-md lg:justify-end">
-              <button type="button" onClick={() => navigate(roomRoute)} className="lm-btn-ghost">
+              <button type="button" onClick={() => goBack()} className="lm-btn-ghost">
                 <ArrowLeftIcon className="h-4 w-4" />
                 Back
               </button>
@@ -279,7 +282,7 @@ const AssignmentPage = () => {
 
           {error && <div className="mt-5 rounded-xl border border-rose-500/35 bg-rose-950/35 px-4 py-3 text-sm text-rose-200">{error}</div>}
 
-          <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mt-6 grid grid-cols-1 min-[350px]:grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Due date" value={new Date(assignment.dueAt).toLocaleDateString()} sub={new Date(assignment.dueAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} />
             <Stat label="Submissions" value={submissions.length} />
             <Stat label="Graded" value={gradedCount} tone="text-emerald-300" sub={`${ungradedCount} pending`} />
@@ -470,6 +473,7 @@ const AssignmentPage = () => {
           </div>
         </>
       )}
+      </div>
     </div>
   );
 };

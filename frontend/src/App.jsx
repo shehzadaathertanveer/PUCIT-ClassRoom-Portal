@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useAuth } from "./context/AuthContext";
 import NotificationBanners from "./components/NotificationBanners";
+import ScrollManager from "./components/ScrollManager";
 
 const Login = lazy(() => import("./pages/Login"));
 const Register = lazy(() => import("./pages/Register"));
@@ -79,6 +80,7 @@ const ProtectedRoute = ({ children }) => {
 function App() {
   return (
     <BrowserRouter>
+      <ScrollManager />
       <Suspense fallback={<PageFallback />}>
         <Routes>
         {/* Public Auth & Password Recovery Routes */}

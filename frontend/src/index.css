@@ -9,8 +9,9 @@
    - `.lm-*` components live in @layer components, so any Tailwind
      utility (padding, width, radius, text size, bg tint, max-w)
      can still override them on the same element.
-   - Rules in section 8 (mobile guards) and 9 (legacy hex retint)
-     are deliberately UNLAYERED so they win over utilities.
+   - Sections 8–12 are UNLAYERED on purpose: typography floors,
+     mobile guards, semantic retints, icon contrast, banners and
+     viewport safety need to win over component styles.
    ============================================================ */
 
 @theme {
@@ -1429,10 +1430,10 @@ select:-webkit-autofill {
 }
 
 /* ============================================================
-   8. TYPOGRAPHIC REFINEMENT  (unlayered so they beat utilities)
+   8. TYPOGRAPHIC REFINEMENT
    The old UI shouted: 900-weight + wide tracking + 10px caps
    everywhere. On a dark chrome surface that reads as muddy and
-   busy rather than premium. Two targeted corrections:
+   busy rather than premium. Two targeted corrections.
    ============================================================ */
 
 /* 900 is too heavy for small text on dark backgrounds — it closes
@@ -1441,16 +1442,24 @@ select:-webkit-autofill {
   font-weight: 800;
 }
 
-/* Legibility floor: anything authored at 9–11px is nudged up one
-   step so it is readable on a laptop, not just on a phone.
-   Deliberately small steps to avoid overflowing tight chip rows. */
-.text-\[9px\] {
+/* Legibility floor for the tiniest authored labels (9–11px), nudged up
+   one step so they stay readable on desktop. Scoped with :not([class*="sm:text-"])
+   so a responsive size utility like `text-[10px] sm:text-xs` still wins at
+   its breakpoint — otherwise these unlayered floors would flatten every
+   responsive label to the same size. */
+:where(
+  [class~="text-[9px]"]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"])
+) {
   font-size: 0.625rem;
 }
-.text-\[10px\] {
+:where(
+  [class~="text-[10px]"]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"])
+) {
   font-size: 0.6875rem;
 }
-.text-\[11px\] {
+:where(
+  [class~="text-[11px]"]:not([class*="sm:text-"]):not([class*="md:text-"]):not([class*="lg:text-"]):not([class*="xl:text-"])
+) {
   font-size: 0.75rem;
 }
 
@@ -1458,13 +1467,7 @@ select:-webkit-autofill {
    9. RESPONSIVE GUARDS  (unlayered so they beat utilities)
    ============================================================ */
 
-@media (max-width: 640px) {
-  html,
-  body {
-    max-width: 100vw;
-    overflow-x: hidden;
-  }
-
+@media (max-width: 639.98px) {
   /* iOS zooms the page when a focused input is under 16px */
   input,
   select,
@@ -1472,24 +1475,18 @@ select:-webkit-autofill {
     font-size: 16px !important;
   }
 
-  /* Lift the tiniest labels to a legible size on small screens */
-  .text-\[9px\] {
-    font-size: 0.6875rem;
-  }
-  .text-\[10px\] {
-    font-size: 0.75rem;
-  }
-  .text-\[11px\] {
-    font-size: 0.8125rem;
-  }
-  /* The !important variant wins over the unlayered rules above, so it
-     needs its own bump or compacted chips stay 10px on phones. */
+  /* Lift the tiniest labels to a legible size on small screens.
+     Only applies below `sm`, so responsive `sm:text-*` utilities take over
+     cleanly once the viewport reaches 640px. */
+  .text-\[9px\],
   .\!text-\[9px\] {
     font-size: 0.6875rem !important;
   }
+  .text-\[10px\],
   .\!text-\[10px\] {
     font-size: 0.75rem !important;
   }
+  .text-\[11px\],
   .\!text-\[11px\] {
     font-size: 0.8125rem !important;
   }
@@ -1506,39 +1503,56 @@ select:-webkit-autofill {
   .lm-btn,
   .lm-btn-ghost {
     min-height: 2.75rem;
+    /* Full-width buttons in narrow modals wrap their label instead of
+       pushing the card sideways. */
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+
+  /* Phones spend their GPU budget on backdrop blur; lighten the heaviest
+     layers and freeze the drifting ambient pools so scrolling stays smooth. */
+  .lm-card {
+    backdrop-filter: blur(10px) saturate(110%);
+    -webkit-backdrop-filter: blur(10px) saturate(110%);
+  }
+  .lm-ambient::before,
+  .lm-ambient::after {
+    animation: none;
+    filter: blur(76px);
   }
 }
 
-  /* Dense large-screen posture. Laptop widths have much less room than the
-     72rem canvas suggests once sidebars/table strips are accounted for, so
-     keep controls compact and labels on one line without touching phones. */
+/* Desktop / tablet controls stay compact and single-line. */
+@media (min-width: 640px) {
   .lm-btn,
   .lm-btn-ghost {
     white-space: nowrap;
     line-height: 1.15;
   }
+}
 
-  @media (min-width: 1024px) {
-    .lm-card { border-radius: 1.25rem; }
-    .lm-card .lm-card-flat { border-radius: 0.75rem; }
-    .lm-btn { padding: 0.6rem 1rem; font-size: 0.75rem; }
-    .lm-btn-ghost { padding: 0.55rem 0.85rem; font-size: 0.7rem; }
-    .lm-chip { padding: 0.45rem 0.7rem; letter-spacing: 0.05em; }
+@media (min-width: 1024px) {
+  .lm-card { border-radius: 1.25rem; }
+  .lm-card .lm-card-flat { border-radius: 0.75rem; }
+  .lm-btn { padding: 0.6rem 1rem; font-size: 0.75rem; }
+  .lm-btn-ghost { padding: 0.55rem 0.85rem; font-size: 0.7rem; }
+  .lm-chip { padding: 0.45rem 0.7rem; letter-spacing: 0.05em; }
+}
+
+@media (min-width: 769px) and (max-width: 1280px) {
+  .lm-table th,
+  .lm-table td {
+    padding: 0.55rem 0.65rem;
+    font-size: 0.78rem;
   }
+}
 
-  @media (min-width: 769px) and (max-width: 1280px) {
-    .lm-table th,
-    .lm-table td {
-      padding: 0.55rem 0.65rem;
-      font-size: 0.78rem;
-    }
-  }
+/* Keep focus rings from being clipped by the horizontal scroll strips. */
+.lm-scroll-x { padding-bottom: 2px; }
 
-  /* Keep focus rings from being clipped by the horizontal scroll strips. */
-  .lm-scroll-x { padding-bottom: 2px; }
-
-  /* Very small phones */
-  @media (max-width: 380px) {
+/* Very small phones */
+@media (max-width: 380px) {
   .lm-chip {
     padding: 0.45rem 0.65rem;
     font-size: 0.625rem;
@@ -1546,7 +1560,7 @@ select:-webkit-autofill {
 }
 
 /* ============================================================
-   9. LEGACY HARD-CODED PALETTE -> LIQUID METAL  (unlayered)
+   9b. LEGACY HARD-CODED PALETTE -> LIQUID METAL  (unlayered)
    The old UI used literal warm hex values in ~300 places. These
    retint them so the whole app reads as one chrome material.
    Only background colours are retinted — verified to carry no
@@ -1593,24 +1607,12 @@ select:-webkit-autofill {
    icon coding elsewhere is untouched.
    ============================================================ */
 .lm-chip-active :where(svg),
-.lm-btn :where(svg) {
+.lm-btn:not(.ui-btn-danger) :where(svg) {
   color: rgb(8 13 20 / 0.82) !important;
 }
 
 /* ============================================================
-   11. LAPTOP DENSITY  (unlayered)
-   The canvas is capped at 72rem, but a 1366px laptop still showed
-   oversized panels because every card inherited `p-6`. Compact the
-   inner padding on laptop widths only; phones keep their spacing.
-   Unlayered so it wins over Tailwind's utility padding layers.
-   ============================================================ */
-@media (min-width: 1024px) and (max-width: 1599px) {
-  .lm-card:not(.lm-card-flat) { padding: 1rem 1.25rem; }
-  .lm-inset { padding: 0.7rem 0.85rem; }
-}
-
-/* ============================================================
-   12. IN-APP NOTIFICATION BANNERS  (unlayered)
+   11. IN-APP NOTIFICATION BANNERS  (unlayered)
    ============================================================ */
 @keyframes lm-notif-in {
   from { opacity: 0; transform: translateY(-12px) scale(0.97); }
@@ -1625,4 +1627,135 @@ select:-webkit-autofill {
   backdrop-filter: blur(18px) saturate(115%);
   -webkit-backdrop-filter: blur(18px) saturate(115%);
   animation: lm-notif-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ============================================================
+   12. VIEWPORT SAFETY, RESPONSIVE POLISH & MOTION PREFERENCES
+   Keeps the layout stable from 320px phones to ultrawide/4K displays
+   and makes the heavy chrome effects comfortable on every device.
+   ============================================================ */
+
+html {
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+body {
+  overflow-x: hidden;
+  overflow-x: clip;
+  /* Clear notches, rounded corners and home indicators in standalone PWA */
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+/* Flex/grid children may shrink below their content width; without this a
+   single long unbroken word or wide table forces cards to overflow. */
+.lm-card,
+.lm-card-flat,
+.lm-inset,
+.lm-modal {
+  min-width: 0;
+}
+
+.lm-scrim > * {
+  min-width: 0;
+}
+
+/* Modals never develop an accidental sideways scrollbar; wide tables inside
+   modals still scroll through their own `.lm-scroll-x` wrappers. */
+.lm-modal {
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+/* Scale the primary content canvas up gracefully on large monitors instead
+   of leaving a narrow 72rem column floating in the middle of a 4K display. */
+@media (min-width: 1536px) {
+  .max-w-6xl {
+    max-width: 80rem;
+  }
+}
+
+/* Long titles, course names, emails and roll numbers wrap instead of
+   shoving adjacent controls out of their card. */
+.lm-title,
+.lm-card h1,
+.lm-card h2,
+.lm-card h3 {
+  overflow-wrap: anywhere;
+}
+
+/* Auth cards get a subtle polished highlight along their top edge. */
+.lm-auth-card {
+  overflow: hidden;
+}
+.lm-auth-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 22% auto 22%;
+  height: 1px;
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    rgb(255 255 255 / 0.55),
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* Keep dialogs reachable inside short landscape viewports (phones on their
+   side) without pushing the close/confirm buttons off-screen. */
+@media (max-height: 560px) and (min-width: 640px) {
+  .lm-scrim {
+    align-items: flex-start;
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+  }
+  .lm-modal {
+    max-height: calc(100dvh - 2rem);
+  }
+  .ui-dialog-scrim {
+    align-items: flex-start;
+  }
+  .ui-dialog {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+  }
+}
+
+/* Respect users who ask the system for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .lm-ambient::before,
+  .lm-ambient::after {
+    animation: none;
+  }
+}
+
+/* Print: strip the dark backdrop/effects so marksheets and reports stay
+   legible on paper. */
+@media print {
+  .lm-ambient,
+  .lm-topline,
+  .lm-notif-banner {
+    display: none !important;
+  }
+  .lm-card,
+  .lm-card-flat {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
 }

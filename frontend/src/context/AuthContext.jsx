@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import API from '../api/axios';
+import { clearCacheByPrefix } from '../utils/dataCache';
 
 const AuthContext = createContext();
 
@@ -75,6 +76,7 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    clearCacheByPrefix('dashboard:');
     setUser(null);
     window.location.href = '/login';
   };

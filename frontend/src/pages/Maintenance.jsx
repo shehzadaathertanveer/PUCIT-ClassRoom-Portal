@@ -17,7 +17,7 @@ const Maintenance = ({ maintenanceData }) => {
       <div className="lm-topline" />
       <div className="lm-ambient" />
 
-      <div className="lm-card relative z-10 w-full max-w-md p-5 text-center sm:p-8">
+      <div className="lm-card lm-auth-card relative z-10 w-full max-w-md p-5 text-center sm:p-8 animate-rise">
 
         {/* Animated Maintenance Icon */}
         <div className="lm-inset mx-auto mb-6 flex h-16 w-16 items-center justify-center text-orange-200">

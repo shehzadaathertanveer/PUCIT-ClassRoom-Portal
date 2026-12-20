@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowDownTrayIcon,
   ArrowLeftIcon,
@@ -55,6 +55,8 @@ import {
 import ExportMenu from '../components/ExportMenu';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
+import { useUrlTab, useRoomBack } from '../utils/navigation';
+import { clearCacheByPrefix } from '../utils/dataCache';
 
 const MAX_NOTICE_ATTACHMENTS = 10;
 
@@ -86,7 +88,8 @@ const ClassroomDetail = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useUrlTab('overview');
+  const goBack = useRoomBack(`class:${classroomId}`);
   
   // Leaderboard Category Filter State for Staff
   const [leaderboardFilter, setLeaderboardFilter] = useState('overall');
@@ -1471,7 +1474,8 @@ const ClassroomDetail = () => {
 
     try {
       await API.delete(`/classrooms/${classroomId}`);
-      navigate('/');
+      clearCacheByPrefix('dashboard:courses:');
+      navigate('/', { replace: true });
     } catch (err) {
       setDeleteError(err.response?.data?.message || 'Failed to delete classroom.');
       setDeletingClass(false);
@@ -1552,7 +1556,7 @@ const ClassroomDetail = () => {
           <ExclamationTriangleIcon className="w-8 h-8 mx-auto text-red-300" />
           <h2 className="font-extrabold text-sm sm:text-base text-slate-100">Connection Error</h2>
           <p className="text-xs text-slate-300 break-words">{error || 'Classroom does not exist.'}</p>
-          <Link to="/" className="lm-btn w-full">Dashboard</Link>
+          <button type="button" onClick={() => goBack('/')} className="lm-btn w-full">Dashboard</button>
         </div>
       </div>
     );
@@ -1581,6 +1585,15 @@ const ClassroomDetail = () => {
   const sessionalActivitiesList = (classroom.sessionalActivities && classroom.sessionalActivities.length > 0)
     ? classroom.sessionalActivities
     : [{ category: 'Quizzes', allocatedMarks: 10 }, { category: 'Assignments', allocatedMarks: 15 }];
+
+  // Guard against stale or hand-edited `?tab=` values so an unknown or
+  // unauthorized tab falls back to Overview instead of rendering a blank page.
+  const validRoomTabs = new Set([
+    'overview',
+    ...(isStaffOrAdmin ? ['leaderboard'] : []),
+    ...sessionalActivitiesList.map((a) => String(a.category || '').toLowerCase()),
+  ]);
+  const resolvedTab = validRoomTabs.has(activeTab) ? activeTab : 'overview';
 
   // Solid marks the sessional block is worth out of the fixed 100-mark course
   // split. Each activity's allocatedMarks is a slice of THIS number, which is
@@ -1964,15 +1977,15 @@ const studentBreakdownItems = [
       {/* TOP CONTROLLER BAR */}
       <header className="sticky top-0 z-30 -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 pb-2.5 bg-[#05070b]/85 backdrop-blur-xl">
         <div className="lm-topline" />
-        <div className="w-full max-w-6xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="w-full max-w-6xl mx-auto flex flex-col gap-3">
           <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <Link to="/" className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
+              <button type="button" onClick={() => goBack('/')} className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
                 <ArrowLeftIcon className="w-4 h-4" />
                 Back
-              </Link>
+              </button>
               <div className="min-w-0">
-                <h1 className="lm-title text-sm sm:text-lg font-black leading-tight truncate">{classroom.className}</h1>
+                <h1 className="lm-title text-sm sm:text-lg font-black leading-tight break-words">{classroom.className}</h1>
                 <p className="lm-eyebrow font-mono">{classroom.sectionPrefix}</p>
               </div>
             </div>
@@ -1982,7 +1995,7 @@ const studentBreakdownItems = [
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 -mx-4 px-4 sm:mx-0 sm:px-0 pt-2 sm:pt-0 border-t sm:border-0 border-white/5">
+          <div className="flex flex-wrap items-center gap-1.5 -mx-4 px-4 sm:mx-0 sm:px-0 pt-2.5 border-t border-white/[0.06]">
             {user?.role === 'STUDENT' && !isAssignedTa && (
               <button type="button" onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost shrink-0 border-amber-500/40 text-amber-300 hover:text-amber-200">
                 <ExclamationTriangleIcon className="w-4 h-4" />
@@ -2106,7 +2119,7 @@ const studentBreakdownItems = [
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
                   <label className={`inline-flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-white/10 bg-white/[0.035] px-2.5 py-2 text-xs transition-colors ${noticeFiles.length >= MAX_NOTICE_ATTACHMENTS ? 'cursor-not-allowed text-slate-500' : 'cursor-pointer text-slate-300 hover:border-white/20 hover:text-slate-100'}`}>
                     <PaperClipIcon className="w-4 h-4 shrink-0 text-slate-400" />
-                    <span className="min-w-0 truncate">
+                    <span className="min-w-0 break-words">
                       {noticeFiles.length > 0
                         ? `${noticeFiles.length}/${MAX_NOTICE_ATTACHMENTS} files attached`
                         : 'Attach up to 10 Images, PDFs, or ZIPs'}
@@ -2254,13 +2267,13 @@ const studentBreakdownItems = [
         <div className="lm-card-flat p-2">
           <div className="lm-scroll-x -mx-2 px-2">
             <div className="flex items-center gap-1.5 min-w-max">
-              <button type="button" onClick={() => setActiveTab('overview')} className={`lm-chip ${activeTab === 'overview' ? 'lm-chip-active' : ''}`}>
+              <button type="button" onClick={() => setActiveTab('overview')} className={`lm-chip ${resolvedTab === 'overview' ? 'lm-chip-active' : ''}`}>
                 <ChartBarIcon className="lm-ico" />
                 Overview
               </button>
               
               {isStaffOrAdmin && (
-                <button type="button" onClick={() => setActiveTab('leaderboard')} className={`lm-chip ${activeTab === 'leaderboard' ? 'lm-chip-active' : ''}`}>
+                <button type="button" onClick={() => setActiveTab('leaderboard')} className={`lm-chip ${resolvedTab === 'leaderboard' ? 'lm-chip-active' : ''}`}>
                   <TrophyIcon className="lm-ico" />
                   Class Leaderboard
                 </button>
@@ -2269,10 +2282,10 @@ const studentBreakdownItems = [
               {sessionalActivitiesList.map((act) => {
                 const count = getItemsForCategory(act.category).length;
                 return (
-                  <button type="button" key={act.category} onClick={() => setActiveTab(act.category.toLowerCase())} className={`lm-chip ${activeTab === act.category.toLowerCase() ? 'lm-chip-active' : ''}`}>
+                  <button type="button" key={act.category} onClick={() => setActiveTab(act.category.toLowerCase())} className={`lm-chip ${resolvedTab === act.category.toLowerCase() ? 'lm-chip-active' : ''}`}>
                     <FolderIcon className="lm-ico" />
                     {act.category}
-                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${activeTab === act.category.toLowerCase() ? 'bg-black/20 text-black' : 'bg-slate-800 text-slate-300'}`}>
+                    <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${resolvedTab === act.category.toLowerCase() ? 'bg-black/20 text-black' : 'bg-slate-800 text-slate-300'}`}>
                       {count}
                     </span>
                   </button>
@@ -2282,7 +2295,7 @@ const studentBreakdownItems = [
           </div>
         </div>
 
-        {activeTab === 'overview' && (
+        {resolvedTab === 'overview' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
             <div className="lg:col-span-2 lm-card p-4 sm:p-6 space-y-5 min-w-0">
               <h3 className="text-xs sm:text-sm font-black text-slate-100 uppercase tracking-wider">
@@ -2584,7 +2597,7 @@ const studentBreakdownItems = [
         )}
 
         {/* STAFF CLASS LEADERBOARD TAB VIEW */}
-        {activeTab === 'leaderboard' && isStaffOrAdmin && (
+        {resolvedTab === 'leaderboard' && isStaffOrAdmin && (
           <div className="lm-card p-4 sm:p-6 space-y-5 min-w-0">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 border-b border-white/[0.06] pb-4">
               <div className="min-w-0">
@@ -2691,7 +2704,7 @@ const studentBreakdownItems = [
         {/* SESSIONAL ACTIVITY TABS LISTING */}
         {sessionalActivitiesList.map((act) => {
           const cat = act.category;
-          if (activeTab !== cat.toLowerCase()) return null;
+          if (resolvedTab !== cat.toLowerCase()) return null;
           const targetKey = getCategoryTargetKey(cat);
           const itemsList = sortActivitiesAscending(getItemsForCategory(cat));
 

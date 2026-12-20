@@ -61,18 +61,18 @@ const VerifyRecoveryOtp = () => {
   };
 
   return (
-    <div className="lm-canvas relative min-h-dvh w-full overflow-x-hidden flex flex-col items-center justify-between px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+    <div className="lm-canvas auth-shell relative min-h-dvh w-full overflow-x-hidden flex flex-col items-center justify-between px-4 sm:px-6 lg:px-8 py-5 sm:py-8">
       <div className="lm-topline" />
       <div className="lm-ambient" />
 
-      <div className="lm-card relative z-10 my-auto w-full max-w-md p-5 space-y-6 sm:p-8">
+      <div className="lm-card lm-auth-card relative z-10 my-auto w-full max-w-md p-5 space-y-6 sm:p-8 animate-rise">
 
         {/* Header Branding */}
         <div className="flex flex-col items-center gap-3 text-center">
           <img
             src="/icons/icon-192x192.png"
             alt="The Classroom logo"
-            className="h-14 w-14 rounded-2xl border border-white/10 object-cover shadow-chrome"
+            className="h-16 w-16 rounded-2xl border border-white/10 object-cover shadow-glow ring-1 ring-white/10"
           />
           <div className="space-y-1.5">
             <h1 className="lm-title text-xl font-black tracking-tight sm:text-2xl">Enter Verification Code</h1>

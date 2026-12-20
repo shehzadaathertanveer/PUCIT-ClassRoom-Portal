@@ -85,19 +85,19 @@ const OtpVerify = () => {
   };
 
   return (
-    <div className="lm-canvas relative min-h-dvh w-full overflow-x-hidden flex flex-col items-center justify-between px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+    <div className="lm-canvas auth-shell relative min-h-dvh w-full overflow-x-hidden flex flex-col items-center justify-between px-4 sm:px-6 lg:px-8 py-5 sm:py-8">
       <div className="lm-topline" />
       <div className="lm-ambient" />
 
       <div className="hidden sm:block" />
 
-      <div className="lm-card relative z-10 w-full max-w-md p-5 sm:p-8 space-y-5">
+      <div className="lm-card lm-auth-card relative z-10 w-full max-w-md p-5 sm:p-8 space-y-5 animate-rise">
 
         <div className="flex flex-col items-center gap-3 text-center">
           <img
             src="/icons/icon-192x192.png"
             alt="The Classroom logo"
-            className="h-14 w-14 rounded-2xl border border-white/10 object-cover shadow-chrome"
+            className="h-16 w-16 rounded-2xl border border-white/10 object-cover shadow-glow ring-1 ring-white/10"
           />
           <div className="space-y-1.5">
             <h1 className="lm-title text-2xl sm:text-3xl font-black tracking-tight">

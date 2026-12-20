@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useParams, useLocation, Link } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
 import {
   ArrowLeftIcon,
   ChartBarIcon,
@@ -15,6 +15,7 @@ import { useUI } from '../context/UIContext';
 import { applyVivaMultiplier, effectiveMarks } from '../utils/viva';
 import { withActorRole } from '../utils/actorRole';
 import { sortActivitiesAscending } from '../utils/activitySort';
+import { useSmartBack } from '../utils/navigation';
 
 const UNGRADED_MARK = '-99';
 const BYPASS_MARK = 'B';
@@ -88,6 +89,7 @@ const CompleteMarksSheet = () => {
   }, []);
 
   const backPath = isLab ? `/labrooms/${roomId}` : `/classroom/${roomId}`;
+  const goBack = useSmartBack(backPath);
   const displayCategory = location.state?.categoryLabel || categoryKey;
 
   const fetchSheetData = useCallback(async () => {
@@ -448,10 +450,10 @@ const CompleteMarksSheet = () => {
           <ExclamationTriangleIcon className="w-8 h-8 mx-auto text-red-300" />
           <p className="text-red-300 font-bold text-sm">Error Loading Sheet</p>
           <p className="text-xs text-slate-300 break-words">{error}</p>
-          <Link to={backPath} className="lm-btn w-full">
+          <button type="button" onClick={() => goBack()} className="lm-btn w-full">
             <ArrowLeftIcon className="w-4 h-4" />
             Back to Room
-          </Link>
+          </button>
         </div>
       </div>
     );
@@ -476,11 +478,11 @@ const CompleteMarksSheet = () => {
         <div className="lm-topline" />
         <div className="lm-card w-full max-w-[1400px] mx-auto px-4 sm:px-5 py-4 backdrop-blur-xl min-w-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 min-w-0">
-            <div className="flex items-center gap-3 min-w-0">
-              <Link to={backPath} className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
+            <div className="flex flex-col items-stretch sm:flex-row sm:items-center gap-2.5 sm:gap-3 min-w-0">
+              <button type="button" onClick={() => goBack()} className="lm-btn-ghost shrink-0 self-start" aria-label="Back" title="Back">
                 <ArrowLeftIcon className="w-4 h-4" />
                 Back
-              </Link>
+              </button>
               <div className="min-w-0">
                 <h1 className="lm-title text-sm sm:text-lg font-black uppercase break-words leading-tight">
                   {displayCategory} Complete Marksheet
@@ -540,12 +542,12 @@ const CompleteMarksSheet = () => {
           </div>
 
           <div className="lm-inset flex flex-wrap items-center gap-2 p-3 text-[10px] font-mono text-slate-400">
-            <span className="lm-badge border-red-500/40 text-red-300">A = Absent</span>
-            <span className="lm-badge border-stone-500/50 text-stone-300">B = Bypassed (excluded from totals)</span>
-            <span className="lm-badge text-slate-500">blank = Ungraded</span>
-            <span className="lm-badge text-slate-500">0 = Scored zero</span>
+            <span className="lm-badge max-w-full whitespace-normal break-words border-red-500/40 text-red-300">A = Absent</span>
+            <span className="lm-badge max-w-full whitespace-normal break-words border-stone-500/50 text-stone-300">B = Bypassed (excluded from totals)</span>
+            <span className="lm-badge max-w-full whitespace-normal break-words text-slate-500">blank = Ungraded</span>
+            <span className="lm-badge max-w-full whitespace-normal break-words text-slate-500">0 = Scored zero</span>
             {allocatedMarks > 0 && (
-              <span className="lm-badge border-orange-500/40 text-orange-300">Solid marks are scaled to the category's allocated weight</span>
+              <span className="lm-badge max-w-full whitespace-normal break-words border-orange-500/40 text-orange-300">Solid marks are scaled to the category's allocated weight</span>
             )}
           </div>
 

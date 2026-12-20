@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AcademicCapIcon,
   ArrowDownTrayIcon,
@@ -53,6 +53,8 @@ import {
   getCategoryMarkStats,
   getComponentStats,
 } from '../utils/markStats';
+import { useUrlTab, useRoomBack } from '../utils/navigation';
+import { clearCacheByPrefix } from '../utils/dataCache';
 
 const MAX_NOTICE_ATTACHMENTS = 10;
 
@@ -98,7 +100,8 @@ const LabroomDetail = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useUrlTab('overview');
+  const goBack = useRoomBack(`lab:${labroomId}`);
   
   // Leaderboard Category Filter State for Staff
   const [leaderboardFilter, setLeaderboardFilter] = useState('overall');
@@ -1157,7 +1160,8 @@ const LabroomDetail = () => {
 
     try {
       await API.delete(`/labrooms/${labroomId}`);
-      navigate('/');
+      clearCacheByPrefix('dashboard:courses:');
+      navigate('/', { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to delete labroom.');
       setDeletingLab(false);
@@ -1283,7 +1287,7 @@ const LabroomDetail = () => {
           <ExclamationTriangleIcon className="w-8 h-8 mx-auto text-red-300" />
           <h2 className="font-extrabold text-sm text-slate-100">Lab Connection Error</h2>
           <p className="text-xs text-slate-300 break-words">{error || 'Labroom does not exist.'}</p>
-          <Link to="/" className="lm-btn w-full">Dashboard</Link>
+          <button type="button" onClick={() => goBack('/')} className="lm-btn w-full">Dashboard</button>
         </div>
       </div>
     );
@@ -1312,6 +1316,15 @@ const LabroomDetail = () => {
   const sessionalActivitiesList = (labroom.sessionalActivities && labroom.sessionalActivities.length > 0)
     ? labroom.sessionalActivities
     : [{ category: 'Lab Tasks', allocatedMarks: 50 }, { category: 'Vivas', allocatedMarks: 30 }, { category: 'Lab Tests', allocatedMarks: 20 }];
+
+  // Guard against stale or hand-edited `?tab=` values so an unknown or
+  // unauthorized tab falls back to Overview instead of rendering a blank page.
+  const validRoomTabs = new Set([
+    'overview',
+    ...(isStaffOrAdmin ? ['leaderboard'] : []),
+    ...sessionalActivitiesList.map((a) => String(a.category || '').toLowerCase()),
+  ]);
+  const resolvedTab = validRoomTabs.has(activeTab) ? activeTab : 'overview';
 
   // Mirrors the weighted model in getLabroomAnalytics: each configured activity
   // contributes its CATEGORY percentage (all that category's marks combined)
@@ -1623,13 +1636,13 @@ const LabroomDetail = () => {
       )}
 
       {/* TOP CONTROLLER BAR */}
-      <header className={`lm-card sticky top-2 z-30 w-full max-w-6xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-3 sm:p-4 ${themeColorClass}`}>
+      <header className={`lm-card sticky top-2 z-30 w-full max-w-6xl mx-auto flex flex-col gap-3 p-3 sm:p-4 ${themeColorClass}`}>
         <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Link to="/" className="lm-btn-ghost shrink-0">
+            <button type="button" onClick={() => goBack('/')} className="lm-btn-ghost shrink-0">
               <ArrowLeftIcon className="w-4 h-4" />
               <span>Back</span>
-            </Link>
+            </button>
             <div className="min-w-0">
               <h1 className="lm-title text-lg sm:text-2xl font-black leading-tight break-words">{labroom.labName}</h1>
               <p className="lm-eyebrow font-mono text-blue-300 mt-0.5 break-words">{labroom.sectionPrefix}</p>
@@ -1641,7 +1654,7 @@ const LabroomDetail = () => {
           </span>
         </div>
 
-        <div className="-mx-3 px-3 sm:mx-0 sm:px-0">
+        <div className="-mx-3 px-3 sm:mx-0 sm:px-0 pt-2.5 border-t border-white/[0.06]">
           <div className="flex flex-wrap items-center gap-1.5">
             {user?.role === 'STUDENT' && !isAssignedTa && (
               <button onClick={() => setIsComplaintModalOpen(true)} className="lm-btn-ghost uppercase text-blue-300 border border-blue-500/30">
@@ -1758,7 +1771,7 @@ const LabroomDetail = () => {
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
                   <label className={`inline-flex min-w-0 max-w-full items-center gap-2 rounded-lg border border-white/10 bg-white/[0.035] px-2.5 py-2 text-xs transition-colors ${noticeFiles.length >= MAX_NOTICE_ATTACHMENTS ? 'cursor-not-allowed text-slate-500' : 'cursor-pointer text-slate-300 hover:border-white/20 hover:text-slate-100'}`}>
                     <PaperClipIcon className="w-4 h-4 shrink-0 text-orange-300" />
-                    <span className="min-w-0 truncate">
+                    <span className="min-w-0 break-words">
                       {noticeFiles.length > 0
                         ? `${noticeFiles.length}/${MAX_NOTICE_ATTACHMENTS} files attached`
                         : 'Attach up to 10 Images, PDFs, or ZIPs'}
@@ -1905,13 +1918,13 @@ const LabroomDetail = () => {
         <div className="lm-card-flat p-2">
           <div className="lm-scroll-x -mx-1 px-1">
             <div className="flex items-center gap-1.5 min-w-max w-max py-0.5">
-              <button onClick={() => setActiveTab('overview')} className={`lm-chip ${activeTab === 'overview' ? 'lm-chip-active' : ''}`}>
+              <button onClick={() => setActiveTab('overview')} className={`lm-chip ${resolvedTab === 'overview' ? 'lm-chip-active' : ''}`}>
                 <ChartBarIcon className="w-3.5 h-3.5" />
                 Overview
               </button>
 
               {isStaffOrAdmin && (
-                <button onClick={() => setActiveTab('leaderboard')} className={`lm-chip ${activeTab === 'leaderboard' ? 'lm-chip-active' : ''}`}>
+                <button onClick={() => setActiveTab('leaderboard')} className={`lm-chip ${resolvedTab === 'leaderboard' ? 'lm-chip-active' : ''}`}>
                   <TrophyIcon className="w-3.5 h-3.5" />
                   Lab Leaderboard
                 </button>
@@ -1921,10 +1934,10 @@ const LabroomDetail = () => {
                 const targetKey = getCategoryTargetKey(act.category);
                 const count = (labroom[targetKey] || []).length;
                 return (
-                  <button key={act.category} onClick={() => setActiveTab(act.category.toLowerCase())} className={`lm-chip ${activeTab === act.category.toLowerCase() ? 'lm-chip-active' : ''}`}>
+                  <button key={act.category} onClick={() => setActiveTab(act.category.toLowerCase())} className={`lm-chip ${resolvedTab === act.category.toLowerCase() ? 'lm-chip-active' : ''}`}>
                     <FolderIcon className="w-3.5 h-3.5" />
                     <span>{act.category}</span>
-                    <span className={`lm-badge ${activeTab === act.category.toLowerCase() ? 'bg-slate-900/15 text-slate-950 border-slate-950/30' : 'text-slate-300'}`}>
+                    <span className={`lm-badge ${resolvedTab === act.category.toLowerCase() ? 'bg-slate-900/15 text-slate-950 border-slate-950/30' : 'text-slate-300'}`}>
                       {count}
                     </span>
                   </button>
@@ -1934,7 +1947,7 @@ const LabroomDetail = () => {
           </div>
         </div>
 
-        {activeTab === 'overview' && (
+        {resolvedTab === 'overview' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
             <div className="lg:col-span-2 lm-card p-4 sm:p-6 space-y-5">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-100 uppercase tracking-wider">
@@ -2138,7 +2151,7 @@ const LabroomDetail = () => {
         )}
 
         {/* LEADERBOARD TAB VIEW */}
-        {activeTab === 'leaderboard' && isStaffOrAdmin && (
+        {resolvedTab === 'leaderboard' && isStaffOrAdmin && (
           <div className="lm-card p-4 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-white/5 pb-4">
               <div className="min-w-0">
@@ -2239,7 +2252,7 @@ const LabroomDetail = () => {
         {/* SESSIONAL ACTIVITY TABS LISTING */}
         {sessionalActivitiesList.map((act) => {
           const cat = act.category;
-          if (activeTab !== cat.toLowerCase()) return null;
+          if (resolvedTab !== cat.toLowerCase()) return null;
           const targetKey = getCategoryTargetKey(cat);
           const itemsList = sortActivitiesAscending(labroom[targetKey] || []);
 

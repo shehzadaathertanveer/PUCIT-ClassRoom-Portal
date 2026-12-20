@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { ArrowLeftIcon, CheckIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext';
 import API from '../api/axios';
 import AttendancePanel from '../components/AttendancePanel';
+import { useSmartBack } from '../utils/navigation';
 
 /**
  * Full-page attendance, laid out exactly like the marksheet page: same canvas,
@@ -113,6 +114,7 @@ const AttendancePage = () => {
   }, [roomId, roomType]);
 
   const backPath = roomType === 'CLASSROOM' ? `/classroom/${roomId}` : `/labroom/${roomId}`;
+  const goBack = useSmartBack(backPath);
   const roomName = roomType === 'CLASSROOM' ? room?.className : room?.labName;
 
   const isRoomOwner = String(room?.teacher?._id || room?.teacher || '') === String(user?._id || '');
@@ -149,10 +151,10 @@ const AttendancePage = () => {
         <div className="lm-card w-full max-w-6xl mx-auto px-4 sm:px-5 py-4 backdrop-blur-xl min-w-0">
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 min-w-0">
             <div className="flex items-center gap-3 min-w-0">
-              <Link to={backPath} className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
+              <button type="button" onClick={() => goBack()} className="lm-btn-ghost shrink-0" aria-label="Back" title="Back">
                 <ArrowLeftIcon className="w-4 h-4" />
                 Back
-              </Link>
+              </button>
               <div className="min-w-0">
                 <h1 className="lm-title text-sm sm:text-lg font-black uppercase break-words leading-tight">Attendance</h1>
                 <p className="lm-eyebrow font-mono text-orange-300 break-words mt-1">
@@ -172,7 +174,7 @@ const AttendancePage = () => {
           ) : error ? (
             <div role="alert" className="rounded-xl border border-red-500/40 bg-red-950/60 px-3 py-2.5">
               <p className="text-xs font-semibold text-red-200 break-words">{error}</p>
-              <Link to={backPath} className="lm-btn-ghost mt-3 inline-flex text-xs">Back to room</Link>
+              <button type="button" onClick={() => goBack()} className="lm-btn-ghost mt-3 inline-flex text-xs">Back to room</button>
             </div>
           ) : (
             <AttendancePanel

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AcademicCapIcon,
@@ -29,6 +29,7 @@ import API from '../api/axios';
 import RoomColorPicker from '../components/RoomColorPicker';
 import AssignmentNoticeBar, { useMyAssignments, remainingTime, useTick } from '../components/AssignmentNoticeBar';
 import { DEFAULT_ROOM_COLOR, roomCardStyle, roomRowStyle } from '../utils/roomColors';
+import { readCache, writeCache, mutateCache } from '../utils/dataCache';
 import {
   fetchVapidConfig,
   getCurrentPushSubscription,
@@ -40,6 +41,25 @@ import {
   subscribeToPush,
   unsubscribeFromPush,
 } from '../utils/pushNotifications';
+
+const COURSES_CACHE_TTL = 60_000;
+const ADMIN_CACHE_TTL = 30_000;
+
+const formatClassroomList = (classrooms = []) =>
+  classrooms.map((cls) => ({
+    ...cls,
+    _id: cls._id || cls.id || cls.classId,
+    courseType: 'CLASSROOM',
+    className: cls.className || cls.name || 'Untitled Classroom'
+  }));
+
+const formatLabroomList = (labrooms = []) =>
+  labrooms.map((lab) => ({
+    ...lab,
+    _id: lab._id || lab.id || lab.labId,
+    courseType: 'LAB',
+    className: lab.labName || lab.name || 'Untitled Lab'
+  }));
 
 const RoomPendingWork = ({ assignments, roomType, courseId }) => {
   const navigate = useNavigate();
@@ -68,9 +88,29 @@ const Dashboard = () => {
   const { user, logout, updateUser, maintenance, setMaintenance } = useAuth();
   const { confirm: confirmDialog, alert: alertDialog } = useUI();
   const { assignments: myAssignments } = useMyAssignments(user?.role === 'STUDENT', user?._id);
-  const [classroomsList, setClassroomsList] = useState([]);
-  const [pendingTeachers, setPendingTeachers] = useState([]);
-  const [analytics, setAnalytics] = useState(null);
+
+  // Cache keys are scoped per user so switching accounts can never show another
+  // user's dashboard data. Reading sessionStorage once gives an instant first
+  // paint when navigating back from a classroom.
+  const cacheIdentity = user?._id ? `${user._id}:${user.role || 'GUEST'}` : '';
+  const coursesCacheKey = cacheIdentity ? `dashboard:courses:${cacheIdentity}` : '';
+  const adminCacheKey = cacheIdentity && user?.role === 'ADMIN' ? `dashboard:admin:${cacheIdentity}` : '';
+  const initialCoursesCache = useMemo(
+    () => (coursesCacheKey ? readCache(coursesCacheKey) : null),
+    [coursesCacheKey]
+  );
+  const initialAdminCache = useMemo(
+    () => (adminCacheKey ? readCache(adminCacheKey) : null),
+    [adminCacheKey]
+  );
+
+  const [classroomsList, setClassroomsList] = useState(() =>
+    Array.isArray(initialCoursesCache?.data) ? initialCoursesCache.data : []
+  );
+  const [pendingTeachers, setPendingTeachers] = useState(() =>
+    Array.isArray(initialAdminCache?.data?.pendingTeachers) ? initialAdminCache.data.pendingTeachers : []
+  );
+  const [analytics, setAnalytics] = useState(() => initialAdminCache?.data?.analytics || null);
   
   // Detailed Analytics Modal & Drill-down states
   const [isAnalyticsModalOpen, setIsAnalyticsModalOpen] = useState(false);
@@ -78,7 +118,11 @@ const Dashboard = () => {
   const [userRoleFilter, setUserRoleFilter] = useState('ALL'); // 'ALL' | 'STUDENT' | 'TEACHER' | 'TA' | 'ADMIN'
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [userAssignmentFilter, setUserAssignmentFilter] = useState('ALL'); // 'ALL' | 'UNASSIGNED_USERS' | 'UNASSIGNED_STUDENTS'
-  const [detailedAnalyticsData, setDetailedAnalyticsData] = useState({ users: [], teachers: [] });
+  const [detailedAnalyticsData, setDetailedAnalyticsData] = useState(() =>
+    initialAdminCache?.data?.detailedAnalyticsData && Array.isArray(initialAdminCache.data.detailedAnalyticsData.users)
+      ? initialAdminCache.data.detailedAnalyticsData
+      : { users: [], teachers: [] }
+  );
   const [viewingUser, setViewingUser] = useState(null);
   const [isViewUserModalOpen, setIsViewUserModalOpen] = useState(false);
 
@@ -91,7 +135,8 @@ const Dashboard = () => {
   const [isNavDetailModalOpen, setIsNavDetailModalOpen] = useState(false);
   const [navModalConfig, setNavModalConfig] = useState({ title: '', items: [], type: 'classroom' });
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !Array.isArray(initialCoursesCache?.data));
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [fetchError, setFetchError] = useState('');
   
   // Modal state for Create Classroom / Lab popup
@@ -135,12 +180,19 @@ const Dashboard = () => {
   const [togglingMaint, setTogglingMaint] = useState(false);
 
   // Fresher registration mode + email quota (Admin only)
-  const [fresherMode, setFresherMode] = useState(null);
-  const [emailQuota, setEmailQuota] = useState(null);
+  const [fresherMode, setFresherMode] = useState(() =>
+    typeof initialAdminCache?.data?.fresherMode === 'boolean' ? initialAdminCache.data.fresherMode : null
+  );
+  const [emailQuota, setEmailQuota] = useState(() => initialAdminCache?.data?.emailQuota || null);
   const [togglingFresherMode, setTogglingFresherMode] = useState(false);
 
   // Email quota editor (Admin only): daily hard cap + OTP-only reserve
-  const [quotaDraft, setQuotaDraft] = useState({ dailyQuota: '', otpReserveThreshold: '' });
+  const [quotaDraft, setQuotaDraft] = useState(() => {
+    const quota = initialAdminCache?.data?.emailQuota;
+    return quota
+      ? { dailyQuota: String(quota.dailyQuota), otpReserveThreshold: String(quota.otpReserveThreshold) }
+      : { dailyQuota: '', otpReserveThreshold: '' };
+  });
   const [savingQuota, setSavingQuota] = useState(false);
   const [quotaSaveMsg, setQuotaSaveMsg] = useState('');
 
@@ -191,17 +243,43 @@ const Dashboard = () => {
 
   const navigate = useNavigate();
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = async ({ force = false } = {}) => {
+    if (!coursesCacheKey) return;
+
+    const cached = readCache(coursesCacheKey);
+    const cachedCourses = Array.isArray(cached?.data) ? cached.data : null;
+    const hasCached = Boolean(cachedCourses);
+
+    // Fresh cache: paint instantly and skip the network entirely. Admin data
+    // has its own shorter TTL and is revalidated independently when stale.
+    if (!force && cached && !cached.stale) {
+      setLoading(false);
+      if (user?.role === 'ADMIN') {
+        const adminCached = adminCacheKey ? readCache(adminCacheKey) : null;
+        if (!adminCached || adminCached.stale) fetchAdminData();
+      }
+      return;
+    }
+
     try {
-      setLoading(true);
+      if (hasCached) {
+        setLoading(false);
+        setIsRefreshing(true);
+      } else {
+        setLoading(true);
+      }
       setFetchError('');
-      
+
       const [classRes, labRes] = await Promise.all([
         API.get('/classrooms').catch((e) => ({ __failed: true, error: e })),
         API.get('/labrooms').catch((e) => ({ __failed: true, error: e }))
       ]);
 
-      const failedReq = classRes.__failed ? classRes.error : (labRes.__failed ? labRes.error : null);
+      const classFailed = Boolean(classRes.__failed);
+      const labFailed = Boolean(labRes.__failed);
+      const failedReq = classFailed ? classRes.error : (labFailed ? labRes.error : null);
+      const anyFailed = classFailed || labFailed;
+
       if (failedReq) {
         const resp = failedReq.response;
         const isMaint = resp?.status === 503 || resp?.data?.isUnderMaintenance;
@@ -211,81 +289,117 @@ const Dashboard = () => {
             message: resp?.data?.message || maintenance?.message || 'Portal is currently undergoing scheduled maintenance.',
             retryAfter: resp?.data?.retryAfter
           });
-        } else {
-          setFetchError('Could not load your courses from the server right now. Please try again.');
         }
       }
 
-      const classrooms = classRes.__failed ? [] : (classRes.data?.data?.classrooms || classRes.data?.classrooms || []);
-      const labrooms = labRes.__failed ? [] : (labRes.data?.data?.labrooms || labRes.data?.data?.labrooms || []);
+      const classrooms = classFailed ? [] : (classRes.data?.data?.classrooms || classRes.data?.classrooms || []);
+      const labrooms = labFailed ? [] : (labRes.data?.data?.labrooms || labRes.data?.labrooms || []);
 
-      const formattedLabs = labrooms.map(lab => ({
-        ...lab,
-        _id: lab._id || lab.id || lab.labId,
-        courseType: 'LAB',
-        className: lab.labName || lab.name || 'Untitled Lab'
-      }));
+      // If one half fails on a refresh, keep the cached copy for that half
+      // instead of wiping the cards off screen.
+      const cachedClasses = cachedCourses ? cachedCourses.filter(c => c.courseType !== 'LAB') : [];
+      const cachedLabs = cachedCourses ? cachedCourses.filter(c => c.courseType === 'LAB') : [];
+      const nextClasses = classFailed ? cachedClasses : formatClassroomList(classrooms);
+      const nextLabs = labFailed ? cachedLabs : formatLabroomList(labrooms);
+      const mergedCourses = [...nextClasses, ...nextLabs];
 
-      const formattedClasses = classrooms.map(cls => ({
-        ...cls,
-        _id: cls._id || cls.id || cls.classId,
-        courseType: 'CLASSROOM',
-        className: cls.className || cls.name || 'Untitled Classroom'
-      }));
+      if (mergedCourses.length > 0 || !anyFailed) {
+        setClassroomsList(mergedCourses);
+        if (!anyFailed || hasCached) {
+          writeCache(coursesCacheKey, mergedCourses, { ttl: COURSES_CACHE_TTL });
+        }
+      }
 
-      setClassroomsList([...formattedClasses, ...formattedLabs]);
+      if (failedReq && !hasCached && mergedCourses.length === 0) {
+        const resp = failedReq.response;
+        const isMaint = resp?.status === 503 || resp?.data?.isUnderMaintenance;
+        if (!isMaint) {
+          setFetchError('Could not load your courses from the server right now. Please try again.');
+        }
+      }
 
       if (user?.role === 'ADMIN') {
         fetchAdminData();
       }
     } catch (err) {
       console.error('Failed to sync dashboard data:', err);
-      setFetchError(err.response?.data?.message || 'Could not connect to server to fetch courses.');
+      if (!hasCached) {
+        setFetchError(err.response?.data?.message || 'Could not connect to server to fetch courses.');
+      }
     } finally {
       setLoading(false);
+      setIsRefreshing(false);
     }
   };
 
-  const fetchAdminData = async () => {
+  const fetchAdminData = async ({ force = false } = {}) => {
+    if (!adminCacheKey) return;
+
+    const cachedAdmin = readCache(adminCacheKey);
+    if (!force && cachedAdmin && !cachedAdmin.stale) return;
+
+    const prevAdmin = cachedAdmin?.data || {};
+    const hasCachedAdmin = Boolean(cachedAdmin?.data);
+    if (!hasCachedAdmin) setLoadingPending(true);
+
     try {
-      setLoadingPending(true);
       const [pendingRes, analyticsRes, usersRes, quotaRes, modeRes] = await Promise.all([
         API.get('/auth/admin/pending-teachers').catch(() => null),
         API.get('/auth/admin/analytics').catch(() => null),
-        API.get('/auth/admin/users').catch(() => ({ data: { data: { users: [] } } })),
+        API.get('/auth/admin/users').catch(() => null),
         API.get('/auth/admin/email-quota').catch(() => null),
         API.get('/auth/registration-mode').catch(() => null)
       ]);
 
+      const anySuccess = Boolean(pendingRes || analyticsRes || usersRes || quotaRes || modeRes);
+      if (!anySuccess) return;
+
       const fetchedQuota = quotaRes?.data?.data?.emailQuota;
       if (fetchedQuota) {
         setEmailQuota(fetchedQuota);
-        setQuotaDraft({ dailyQuota: String(fetchedQuota.dailyQuota), otpReserveThreshold: String(fetchedQuota.otpReserveThreshold) });
+        setQuotaDraft({
+          dailyQuota: String(fetchedQuota.dailyQuota),
+          otpReserveThreshold: String(fetchedQuota.otpReserveThreshold)
+        });
       }
       const fetchedMode = modeRes?.data?.data?.fresherRegistrationEnabled;
       if (typeof fetchedMode === 'boolean') setFresherMode(fetchedMode);
 
-      const teachers = pendingRes?.data?.data?.teachers || [];
-      if (pendingRes?.data?.data?.teachers) {
-        setPendingTeachers(teachers);
-      }
-      
-      let fetchedUsers = usersRes?.data?.data?.users || usersRes?.data?.users || [];
-      
-      if (analyticsRes?.data?.data) {
-        setAnalytics(analyticsRes.data.data);
-      } else {
-        setAnalytics({
-          totalUsers: fetchedUsers.length || 1,
-          totalClassrooms: classroomsList.filter(c => c.courseType !== 'LAB').length,
-          totalLabrooms: classroomsList.filter(c => c.courseType === 'LAB').length
-        });
-      }
+      const fetchedTeachersRaw = pendingRes?.data?.data?.teachers;
+      const fetchedTeachers = Array.isArray(fetchedTeachersRaw) ? fetchedTeachersRaw : null;
+      if (fetchedTeachers) setPendingTeachers(fetchedTeachers);
 
-      setDetailedAnalyticsData({
-        users: fetchedUsers,
-        teachers: teachers
-      });
+      const fetchedUsersRaw = usersRes?.data?.data?.users || usersRes?.data?.users;
+      const fetchedUsers = Array.isArray(fetchedUsersRaw) ? fetchedUsersRaw : null;
+
+      const analyticsData = analyticsRes?.data?.data || null;
+      const courseSnapshot = readCache(coursesCacheKey)?.data || classroomsList;
+      const nextTeachers = fetchedTeachers || (Array.isArray(prevAdmin.pendingTeachers) ? prevAdmin.pendingTeachers : []);
+      const nextUsers = fetchedUsers || (Array.isArray(prevAdmin.detailedAnalyticsData?.users) ? prevAdmin.detailedAnalyticsData.users : []);
+      const fallbackAnalytics = {
+        totalUsers: nextUsers.length || 1,
+        totalClassrooms: courseSnapshot.filter(c => c.courseType !== 'LAB').length,
+        totalLabrooms: courseSnapshot.filter(c => c.courseType === 'LAB').length
+      };
+      const nextAnalytics = analyticsData || prevAdmin.analytics || fallbackAnalytics;
+
+      if (fetchedUsers || fetchedTeachers) {
+        setDetailedAnalyticsData((prevData) => ({
+          users: fetchedUsers || prevData.users,
+          teachers: fetchedTeachers || prevData.teachers
+        }));
+      }
+      setAnalytics((prevAnalytics) => analyticsData || prevAnalytics || fallbackAnalytics);
+
+      writeCache(adminCacheKey, {
+        pendingTeachers: nextTeachers,
+        analytics: nextAnalytics,
+        detailedAnalyticsData: { users: nextUsers, teachers: nextTeachers },
+        emailQuota: fetchedQuota || prevAdmin.emailQuota || null,
+        fresherMode: typeof fetchedMode === 'boolean'
+          ? fetchedMode
+          : (typeof prevAdmin.fresherMode === 'boolean' ? prevAdmin.fresherMode : null)
+      }, { ttl: ADMIN_CACHE_TTL });
     } catch {
       console.warn('Failed to fetch admin backend data');
     } finally {
@@ -295,7 +409,8 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchDashboardData();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coursesCacheKey]);
 
   const handleToggleFresherMode = async () => {
     if (togglingFresherMode) return;
@@ -303,7 +418,10 @@ const Dashboard = () => {
     try {
       const res = await API.post('/auth/admin/registration-mode', { fresherRegistrationEnabled: !fresherMode });
       const updated = res.data?.data?.fresherRegistrationEnabled;
-      if (typeof updated === 'boolean') setFresherMode(updated);
+      if (typeof updated === 'boolean') {
+        setFresherMode(updated);
+        mutateCache(adminCacheKey, (prev) => ({ ...prev, fresherMode: updated }));
+      }
     } catch (err) {
       console.warn('Failed to toggle fresher registration mode:', err?.response?.data?.message || err.message);
     } finally {
@@ -343,7 +461,7 @@ const Dashboard = () => {
       }
       await API.patch('/auth/admin/email-quota', { dailyQuota: daily, otpReserveThreshold: reserve });
       setQuotaSaveMsg('Saved. Apply for the next email.');
-      fetchAdminData();
+      fetchAdminData({ force: true });
     } catch (err) {
       setQuotaSaveMsg(err.response?.data?.message || 'Failed to save email quota settings.');
     } finally {
@@ -358,7 +476,7 @@ const Dashboard = () => {
     try {
       await API.post('/auth/admin/email-quota/reset');
       setQuotaSaveMsg('Daily counter reset. Emails can be sent again.');
-      fetchAdminData();
+      fetchAdminData({ force: true });
     } catch (err) {
       setQuotaSaveMsg(err.response?.data?.message || 'Failed to reset daily counter.');
     } finally {
@@ -399,7 +517,7 @@ const Dashboard = () => {
       setRepairMessage(err.response?.data?.message || 'Student repair failed.');
     } finally {
       setRepairingStudents(false);
-      fetchDashboardData();
+      fetchDashboardData({ force: true });
     }
   };
 
@@ -509,7 +627,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
         await handleCreateClassroomRequest();
       }
 
-      await fetchDashboardData();
+      await fetchDashboardData({ force: true });
       setIsModalOpen(false);
       
         setNewClassData({
@@ -817,6 +935,17 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     try {
       await API.patch(`/auth/admin/approve-teacher/${teacherId}`);
       setPendingTeachers((prev) => prev.filter((t) => t._id !== teacherId));
+      setDetailedAnalyticsData((prev) => ({
+        ...prev,
+        teachers: (prev.teachers || []).filter((t) => t._id !== teacherId)
+      }));
+      mutateCache(adminCacheKey, (prev) => ({
+        ...prev,
+        pendingTeachers: (prev.pendingTeachers || []).filter((t) => t._id !== teacherId),
+        detailedAnalyticsData: prev.detailedAnalyticsData
+          ? { ...prev.detailedAnalyticsData, teachers: (prev.detailedAnalyticsData.teachers || []).filter((t) => t._id !== teacherId) }
+          : prev.detailedAnalyticsData
+      }));
       await alertDialog({
         title: 'Teacher approved',
         message: 'Role updated to TEACHER and the welcome email has been dispatched.',
@@ -836,6 +965,17 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
         API.delete(`/admin/users/${teacherId}`);
       });
       setPendingTeachers((prev) => prev.filter((t) => t._id !== teacherId));
+      setDetailedAnalyticsData((prev) => ({
+        ...prev,
+        teachers: (prev.teachers || []).filter((t) => t._id !== teacherId)
+      }));
+      mutateCache(adminCacheKey, (prev) => ({
+        ...prev,
+        pendingTeachers: (prev.pendingTeachers || []).filter((t) => t._id !== teacherId),
+        detailedAnalyticsData: prev.detailedAnalyticsData
+          ? { ...prev.detailedAnalyticsData, teachers: (prev.detailedAnalyticsData.teachers || []).filter((t) => t._id !== teacherId) }
+          : prev.detailedAnalyticsData
+      }));
       await alertDialog({ title: 'Request rejected', message: 'The teacher request has been rejected.' });
     } catch (err) {
       await alertDialog({
@@ -860,6 +1000,15 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
         users: prev.users.filter(u => u._id !== userToDelete._id)
       }));
       setAnalytics(prev => prev ? ({ ...prev, totalUsers: Math.max(0, (prev.totalUsers || 1) - 1) }) : null);
+      mutateCache(adminCacheKey, (prev) => ({
+        ...prev,
+        analytics: prev.analytics
+          ? { ...prev.analytics, totalUsers: Math.max(0, (prev.analytics.totalUsers || 1) - 1) }
+          : prev.analytics,
+        detailedAnalyticsData: prev.detailedAnalyticsData
+          ? { ...prev.detailedAnalyticsData, users: (prev.detailedAnalyticsData.users || []).filter((u) => u._id !== userToDelete._id) }
+          : prev.detailedAnalyticsData
+      }));
 
       setIsDeleteUserModalOpen(false);
       setUserToDelete(null);
@@ -1039,28 +1188,108 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
       </div>
 
       {/* HEADER */}
-      <header className="relative z-10 w-full max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-5 lm-card px-4 sm:px-6 py-5">
-        <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4 text-center lg:text-left w-full lg:w-auto min-w-0">
-          <img
-            src="/icons/icon-192x192.png"
-            alt="The Classroom logo"
-            className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-2xl border border-white/10 object-cover shadow-chrome"
-          />
-          <div className="space-y-1.5 min-w-0">
-            <p className="lm-eyebrow">Portal Console</p>
-            <h1 className="lm-title text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight break-words">
-              PUCIT Classroom &amp; Lab Portal
-            </h1>
-            <p className="text-xs sm:text-sm font-medium text-slate-300 leading-snug break-words">
-              Welcome, <span className="text-orange-300 font-bold">{user?.name || 'User'}</span> <span className="block sm:inline">({user?.rollNo || user?.email})</span> • <span className="uppercase text-slate-200 font-mono font-semibold break-all">{user?.role}</span>
-            </p>
+      <header className="relative z-10 w-full max-w-6xl mx-auto lm-card px-4 sm:px-6 py-4 sm:py-5 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3 sm:gap-4 text-center sm:text-left min-w-0">
+            <img
+              src="/icons/icon-192x192.png"
+              alt="The Classroom logo"
+              className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-2xl border border-white/10 object-cover shadow-chrome"
+            />
+            <div className="space-y-1 min-w-0">
+              <p className="lm-eyebrow">Portal Console</p>
+              <h1 className="lm-title text-2xl sm:text-3xl xl:text-4xl font-black tracking-tight break-words">
+                PUCIT Classroom &amp; Lab Portal
+              </h1>
+              <p className="text-xs sm:text-sm font-medium text-slate-300 leading-snug break-words">
+                Welcome, <span className="text-orange-300 font-bold">{user?.name || 'User'}</span>
+                <span className="block sm:inline"> <span className="text-slate-500">•</span> <span className="break-all">{user?.rollNo || user?.email}</span></span>
+                <span className="block sm:inline"> <span className="text-slate-500">•</span> <span className="uppercase text-slate-200 font-mono font-semibold">{user?.role}</span></span>
+              </p>
+            </div>
+          </div>
+
+          <div className="grid w-full grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center md:justify-end md:w-auto shrink-0">
+            {isTeacherOrAdmin && (
+              <button
+                onClick={() => setIsModalOpen(true)}
+                className="lm-btn col-span-2 w-full md:w-auto"
+              >
+                <PlusIcon className="w-4 h-4" />
+                Create Course
+              </button>
+            )}
+
+            <button
+              onClick={openProfileModal}
+              className="lm-btn-ghost w-full md:w-auto"
+            >
+              <Cog6ToothIcon className="w-4 h-4" />
+              Profile
+            </button>
+
+          {user?.role === 'ADMIN' && (
+            <>
+              <button
+                onClick={() => { setIsApproveModalOpen(true); fetchAdminData({ force: true }); }}
+                className="lm-btn-ghost w-full md:w-auto text-purple-200 hover:text-purple-100"
+              >
+                <ShieldCheckIcon className="w-4 h-4" />
+                Teachers {pendingTeachers.length > 0 && `(${pendingTeachers.length})`}
+              </button>
+              <button
+                onClick={() => setIsMaintenanceModalOpen(true)}
+                className={`lm-btn-ghost w-full md:w-auto ${
+                  maintenance?.isUnderMaintenance
+                    ? 'border-red-500/40 bg-red-950/60 text-red-300 animate-pulse'
+                    : 'border-emerald-500/30 bg-emerald-950/60 text-emerald-300'
+                }`}
+              >
+                Maint: {maintenance?.isUnderMaintenance ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={handleToggleFresherMode}
+                disabled={togglingFresherMode || fresherMode === null}
+                className={`lm-btn-ghost w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed ${
+                  fresherMode
+                    ? 'border-sky-500/30 bg-sky-950/60 text-sky-300'
+                    : 'text-slate-400'
+                }`}
+              >
+                Fresher Reg: {fresherMode === null ? '…' : fresherMode ? 'ON' : 'OFF'}
+              </button>
+              <button
+                onClick={() => { setIsOtpLookupOpen(true); setOtpLookupResult(null); setOtpLookupError(''); setOtpLookupQuery(''); }}
+                title="Trace where a registration OTP was delivered"
+                className="lm-btn-ghost w-full md:w-auto text-teal-200 hover:text-teal-100"
+              >
+                <MagnifyingGlassIcon className="w-4 h-4" />
+                OTP Lookup
+              </button>
+              <button
+                onClick={handleRepairStudents}
+                disabled={repairingStudents}
+                title={repairMessage || 'Dry-run preview, then confirm to fix student emails/roll numbers'}
+                className="lm-btn-ghost w-full md:w-auto border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {repairingStudents ? 'Repairing…' : 'Fix Student Emails'}
+              </button>
+            </>
+          )}
+
+            <button
+              onClick={logout}
+              className={`lm-btn-ghost w-full md:w-auto border-red-500/30 bg-red-950/50 text-red-200 hover:text-red-100 ${isAdmin ? 'col-span-2 md:col-span-1' : ''}`}
+            >
+              Logout
+            </button>
           </div>
         </div>
 
         {!isAdmin && (
-          <div className="flex flex-col items-center lg:items-start gap-1.5 w-full lg:w-auto">
-            <span className="lm-eyebrow px-1">Quick Overview</span>
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 lm-inset p-2 w-full">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 border-t border-white/[0.06] pt-3">
+            <span className="lm-eyebrow px-1 shrink-0 text-center sm:text-left">Quick Overview</span>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 min-w-0">
               {isStudent ? (
                 <>
                   <button
@@ -1119,82 +1348,6 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
             </div>
           </div>
         )}
-
-        <div className="flex flex-wrap items-center justify-center gap-2 w-full lg:w-auto">
-          <button
-            onClick={openProfileModal}
-            className="lm-btn-ghost w-full sm:w-auto"
-          >
-            <Cog6ToothIcon className="w-4 h-4" />
-            Profile
-          </button>
-
-          {user?.role === 'ADMIN' && (
-            <>
-              <button
-                onClick={() => { setIsApproveModalOpen(true); fetchAdminData(); }}
-                className="lm-btn-ghost w-full sm:w-auto text-purple-200 hover:text-purple-100"
-              >
-                <ShieldCheckIcon className="w-4 h-4" />
-                Teachers {pendingTeachers.length > 0 && `(${pendingTeachers.length})`}
-              </button>
-              <button
-                onClick={() => setIsMaintenanceModalOpen(true)}
-                className={`lm-btn-ghost w-full sm:w-auto ${
-                  maintenance?.isUnderMaintenance
-                    ? 'border-red-500/40 bg-red-950/60 text-red-300 animate-pulse'
-                    : 'border-emerald-500/30 bg-emerald-950/60 text-emerald-300'
-                }`}
-              >
-                Maint: {maintenance?.isUnderMaintenance ? 'ON' : 'OFF'}
-              </button>
-              <button
-                onClick={handleToggleFresherMode}
-                disabled={togglingFresherMode || fresherMode === null}
-                className={`lm-btn-ghost w-full sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed ${
-                  fresherMode
-                    ? 'border-sky-500/30 bg-sky-950/60 text-sky-300'
-                    : 'text-slate-400'
-                }`}
-              >
-                Fresher Reg: {fresherMode === null ? '…' : fresherMode ? 'ON' : 'OFF'}
-              </button>
-              <button
-                onClick={() => { setIsOtpLookupOpen(true); setOtpLookupResult(null); setOtpLookupError(''); setOtpLookupQuery(''); }}
-                title="Trace where a registration OTP was delivered"
-                className="lm-btn-ghost w-full sm:w-auto text-teal-200 hover:text-teal-100"
-              >
-                <MagnifyingGlassIcon className="w-4 h-4" />
-                OTP Lookup
-              </button>
-              <button
-                onClick={handleRepairStudents}
-                disabled={repairingStudents}
-                title={repairMessage || 'Dry-run preview, then confirm to fix student emails/roll numbers'}
-                className="lm-btn-ghost w-full sm:w-auto border-amber-500/30 bg-amber-950/50 text-amber-300 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {repairingStudents ? 'Repairing…' : 'Fix Student Emails'}
-              </button>
-            </>
-          )}
-
-          {isTeacherOrAdmin && (
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="lm-btn w-full sm:w-auto"
-            >
-              <PlusIcon className="w-4 h-4" />
-              Create Course
-            </button>
-          )}
-
-          <button 
-            onClick={logout}
-            className="lm-btn-ghost w-full sm:w-auto border-red-500/30 bg-red-950/50 text-red-200 hover:text-red-100"
-          >
-            Logout
-          </button>
-        </div>
       </header>
 
       <main className="relative z-10 w-full max-w-6xl mx-auto my-5 sm:my-6 space-y-6 flex-grow flex flex-col justify-center">
@@ -1207,49 +1360,53 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                 System Analytics Overview
               </h2>
               <button 
-                onClick={() => { fetchAdminData(); setIsAnalyticsModalOpen(true); }}
+                onClick={() => { fetchAdminData({ force: true }); setIsAnalyticsModalOpen(true); }}
                 className="lm-chip"
               >
                 Open Full Analytics Vault
                 <ArrowRightIcon className="lm-ico" />
               </button>
             </div>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              <div 
-                onClick={() => { setSelectedAnalyticsTab('users'); setUserRoleFilter('ALL'); fetchAdminData(); setIsAnalyticsModalOpen(true); }}
-                className="lm-inset p-3.5 sm:p-4 text-center space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-px hover:brightness-125"
+            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <button
+                type="button"
+                onClick={() => { setSelectedAnalyticsTab('users'); setUserRoleFilter('ALL'); fetchAdminData({ force: true }); setIsAnalyticsModalOpen(true); }}
+                className="lm-inset w-full p-3.5 sm:p-4 text-center text-slate-100 space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/15 hover:brightness-125"
               >
-                <p className="text-[10px] sm:text-xs font-mono uppercase text-slate-400">Total Users</p>
-                <p className="text-xl sm:text-2xl font-black text-slate-100 lm-num">{analytics?.totalUsers || detailedAnalyticsData.users.length || 0}</p>
-                <p className="text-[9px] sm:text-[10px] text-purple-300 font-bold uppercase inline-flex items-center gap-1">View Records <ArrowRightIcon className="lm-ico" /></p>
-              </div>
+                <span className="block text-[10px] sm:text-xs font-mono uppercase text-slate-400">Total Users</span>
+                <span className="block text-xl sm:text-2xl font-black text-slate-100 lm-num">{analytics?.totalUsers || detailedAnalyticsData.users.length || 0}</span>
+                <span className="text-[9px] sm:text-[10px] text-purple-300 font-bold uppercase inline-flex items-center gap-1">View Records <ArrowRightIcon className="lm-ico" /></span>
+              </button>
 
-              <div 
+              <button
+                type="button"
                 onClick={() => { setSelectedAnalyticsTab('classrooms'); setIsAnalyticsModalOpen(true); }}
-                className="lm-inset p-3.5 sm:p-4 text-center space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-px hover:brightness-125"
+                className="lm-inset w-full p-3.5 sm:p-4 text-center text-slate-100 space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/15 hover:brightness-125"
               >
-                <p className="text-[10px] sm:text-xs font-mono uppercase text-slate-400">Classrooms</p>
-                <p className="text-xl sm:text-2xl font-black text-orange-300 lm-num">{classroomsOnly.length}</p>
-                <p className="text-[9px] sm:text-[10px] text-orange-300 font-bold uppercase inline-flex items-center gap-1">View Classes <ArrowRightIcon className="lm-ico" /></p>
-              </div>
+                <span className="block text-[10px] sm:text-xs font-mono uppercase text-slate-400">Classrooms</span>
+                <span className="block text-xl sm:text-2xl font-black text-orange-300 lm-num">{classroomsOnly.length}</span>
+                <span className="text-[9px] sm:text-[10px] text-orange-300 font-bold uppercase inline-flex items-center gap-1">View Classes <ArrowRightIcon className="lm-ico" /></span>
+              </button>
 
-              <div 
+              <button
+                type="button"
                 onClick={() => { setSelectedAnalyticsTab('labrooms'); setIsAnalyticsModalOpen(true); }}
-                className="lm-inset p-3.5 sm:p-4 text-center space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-px hover:brightness-125"
+                className="lm-inset w-full p-3.5 sm:p-4 text-center text-slate-100 space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/15 hover:brightness-125"
               >
-                <p className="text-[10px] sm:text-xs font-mono uppercase text-slate-400">Lab Rooms</p>
-                <p className="text-xl sm:text-2xl font-black text-blue-300 lm-num">{labroomsOnly.length}</p>
-                <p className="text-[9px] sm:text-[10px] text-blue-300 font-bold uppercase inline-flex items-center gap-1">View Labs <ArrowRightIcon className="lm-ico" /></p>
-              </div>
+                <span className="block text-[10px] sm:text-xs font-mono uppercase text-slate-400">Lab Rooms</span>
+                <span className="block text-xl sm:text-2xl font-black text-blue-300 lm-num">{labroomsOnly.length}</span>
+                <span className="text-[9px] sm:text-[10px] text-blue-300 font-bold uppercase inline-flex items-center gap-1">View Labs <ArrowRightIcon className="lm-ico" /></span>
+              </button>
 
-              <div 
-                onClick={() => { setSelectedAnalyticsTab('pending'); fetchAdminData(); setIsAnalyticsModalOpen(true); }}
-                className="lm-inset p-3.5 sm:p-4 text-center space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-px hover:brightness-125"
+              <button
+                type="button"
+                onClick={() => { setSelectedAnalyticsTab('pending'); fetchAdminData({ force: true }); setIsAnalyticsModalOpen(true); }}
+                className="lm-inset w-full p-3.5 sm:p-4 text-center text-slate-100 space-y-1 cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-white/15 hover:brightness-125"
               >
-                <p className="text-[10px] sm:text-xs font-mono uppercase text-slate-400">Pending Teachers</p>
-                <p className="text-xl sm:text-2xl font-black text-emerald-300 lm-num">{pendingTeachers.length}</p>
-                <p className="text-[9px] sm:text-[10px] text-emerald-300 font-bold uppercase inline-flex items-center gap-1">Review List <ArrowRightIcon className="lm-ico" /></p>
-              </div>
+                <span className="block text-[10px] sm:text-xs font-mono uppercase text-slate-400">Pending Teachers</span>
+                <span className="block text-xl sm:text-2xl font-black text-emerald-300 lm-num">{pendingTeachers.length}</span>
+                <span className="text-[9px] sm:text-[10px] text-emerald-300 font-bold uppercase inline-flex items-center gap-1">Review List <ArrowRightIcon className="lm-ico" /></span>
+              </button>
             </div>
 
             {emailQuota && (
@@ -1336,19 +1493,51 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
             <h2 className="text-base sm:text-xl font-extrabold text-slate-100 tracking-wide uppercase">
               {user?.role === 'ADMIN' ? 'All Active Classrooms & Labs' : 'Your Classrooms & Labs'}
             </h2>
-            <span className="lm-badge font-mono text-orange-300 px-3 py-1.5">
-              {classroomsList.length} {classroomsList.length === 1 ? 'Course' : 'Courses'}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="lm-badge font-mono text-orange-300 px-3 py-1.5">
+                {classroomsList.length} {classroomsList.length === 1 ? 'Course' : 'Courses'}
+              </span>
+              <button
+                type="button"
+                onClick={() => fetchDashboardData({ force: true })}
+                disabled={isRefreshing}
+                className="lm-btn-icon"
+                aria-label="Refresh dashboard"
+                title="Refresh dashboard"
+              >
+                <ArrowPathIcon className={`lm-ico ${isRefreshing ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
           </div>
 
           {loading ? (
-            <div className="lm-inset rounded-3xl text-center py-16 sm:py-20 text-slate-400 font-mono text-sm space-y-4">
-              <div className="flex justify-center gap-2">
+            <div role="status" aria-live="polite" className="space-y-4">
+              <span className="sr-only">Syncing academic portal...</span>
+              <div className="flex items-center justify-center gap-2 py-2" aria-hidden="true">
                 <span className="lm-bar" />
                 <span className="lm-bar" />
                 <span className="lm-bar" />
               </div>
-              <p>Syncing academic portal...</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6" aria-hidden="true">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="lm-card p-4 sm:p-6 space-y-4 animate-pulse">
+                    <div className="flex items-center gap-2">
+                      <span className="h-6 w-20 rounded-lg bg-white/[0.06]" />
+                      <span className="h-6 w-24 rounded-lg bg-white/[0.04]" />
+                    </div>
+                    <span className="block h-5 w-3/4 rounded-lg bg-white/[0.07]" />
+                    <div className="lm-inset p-3 space-y-2">
+                      <span className="block h-3 w-1/2 rounded bg-white/[0.05]" />
+                      <span className="block h-3 w-2/3 rounded bg-white/[0.06]" />
+                      <span className="block h-3 w-1/3 rounded bg-white/[0.04]" />
+                    </div>
+                    <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                      <span className="h-3 w-16 rounded bg-white/[0.05]" />
+                      <span className="h-9 w-28 rounded-xl bg-white/[0.08]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           ) : fetchError ? (
             <div className="rounded-3xl border border-red-500/40 bg-red-950/55 backdrop-blur-xl p-6 sm:p-8 text-center space-y-3 max-w-md mx-auto shadow-chrome">
@@ -1356,10 +1545,10 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               <p className="text-red-300 font-bold text-sm">Connection Error</p>
               <p className="text-xs text-slate-300 break-words">{fetchError}</p>
               <button 
-                onClick={fetchDashboardData}
+                onClick={() => fetchDashboardData({ force: true })}
                 className="lm-btn"
               >
-                <ArrowPathIcon className="w-4 h-4" />
+                <ArrowPathIcon className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
                 Retry Connection
               </button>
             </div>
