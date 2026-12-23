@@ -154,7 +154,11 @@ export default function BypassLimitsPanel({
       // currently-empty categories survive a save.
       const res = await API.put(`${apiBase}/bypass-limits/${roomId}`, { limits });
       setLimits(res.data?.data?.limits || limits);
-      showToast(res.data?.message || 'Bypass limits updated.');
+      const reconciled = Number(res.data?.data?.reconciledDocuments || 0);
+      const baseMessage = res.data?.message || 'Bypass limits updated.';
+      showToast(reconciled > 0
+        ? `${baseMessage} ${reconciled} marksheet${reconciled === 1 ? '' : 's'} rebalanced.`
+        : baseMessage);
     } catch (err) {
       // The server rejects a cap that would let every activity in a category be
       // bypassed, and explains the ceiling - surface that verbatim.
@@ -190,22 +194,28 @@ export default function BypassLimitsPanel({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="lm-eyebrow text-stone-300 flex items-center gap-1.5">
+        <p className="lm-eyebrow text-amber-200 flex items-center gap-1.5">
           <ShieldCheckIcon className="w-4 h-4" />
           Bypass Limits (B)
         </p>
         {enabledCount > 0 && (
-          <span className="text-[10px] sm:text-xs font-mono text-stone-400">
+          <span className="text-[10px] sm:text-xs font-mono text-amber-300/80">
             {enabledCount} categor{enabledCount === 1 ? 'y' : 'ies'} on · {totalCap} max/student
           </span>
         )}
       </div>
 
       <p className="text-[11px] sm:text-xs text-slate-400 leading-relaxed">
-        Typing <span className="font-mono font-bold text-stone-300">B</span> in a marks box excludes
-        that activity from both the earned and the possible total, so it counts for nothing
-        instead of counting as a zero. Set the cap per category below; every student must keep at
-        least one real grade in each category.
+        Typing <span className="font-mono font-bold text-yellow-200">4.5 B</span> (the actual mark followed by{' '}
+        <span className="font-mono font-bold text-yellow-200">B</span>) keeps the score visible, highlights it yellow,
+        and excludes that activity from both the earned and the possible total so it counts for nothing instead of
+        counting as a zero. A bare <span className="font-mono font-bold text-yellow-200">B</span> also preserves any
+        stored score. Set the cap per category below; every student must keep at least one real grade in each category.
+      </p>
+      <p className="text-[11px] sm:text-xs text-slate-500 leading-relaxed">
+        Marks are never deleted, so changes are reversible: lowering a limit keeps the weakest bypassed activities and
+        restores the rest to normal counting, and setting a limit to 0 turns bypassing off and restores every bypassed
+        activity in that category.
       </p>
 
       {visibleCategories.length === 0 ? (
@@ -236,7 +246,7 @@ export default function BypassLimitsPanel({
                   {value > 0 ? (
                     <CheckCircleIcon className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
                   ) : (
-                    <ExclamationTriangleIcon className="w-3.5 h-3.5 text-stone-500" aria-hidden="true" />
+                    <ExclamationTriangleIcon className="w-3.5 h-3.5 text-amber-500/70" aria-hidden="true" />
                   )}
                   <input
                     type="number"

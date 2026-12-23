@@ -372,7 +372,9 @@ async function syncMarksToLinked({ roomType, room, categoryKey, title, marksData
     const absent = !!entry.isAbsent;
     const bypassed = !!entry.isBypassed;
     const raw = String(entry.obtainedMarks ?? '').trim();
-    const value = (absent || bypassed) ? 0 : Math.max(0, Number(raw) || 0);
+    // Keep the actual score on a bypassed mirrored row; weighting excludes it
+    // via isBypassed, so the mirror stays reversible too.
+    const value = absent ? 0 : Math.max(0, Number(raw) || 0);
     // A mirrored row is a plain copy of the final awarded mark, never a second
     // referenced/viva computation - the source already applied its own rules.
     const row = {

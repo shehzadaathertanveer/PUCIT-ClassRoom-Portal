@@ -526,24 +526,35 @@ select:-webkit-autofill {
     letter-spacing: -0.02em;
   }
 
-  /* Bypassed ("B") mark boxes glow brown so they read as "excluded from the
-     grade" rather than "scored zero", and stay legible on the dark field. */
+  /* Bypassed ("B") mark boxes glow yellow/amber so they read as "excluded
+     from the grade, actual mark retained" rather than "scored zero", and stay
+     legible on the dark field. */
   .lm-mark-bypass {
-    border-color: rgb(168 162 158 / 0.7) !important;
-    background-color: rgb(87 83 78 / 0.45) !important;
+    border-color: rgb(252 211 77 / 0.85) !important;
+    background-color: rgb(120 53 15 / 0.38) !important;
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.08),
-      0 0 0 1px rgb(120 113 108 / 0.35),
-      0 0 14px -2px rgb(146 115 84 / 0.55);
+      0 0 0 1px rgb(245 158 11 / 0.45),
+      0 0 14px -2px rgb(251 191 36 / 0.65);
   }
 
   .lm-mark-bypass:focus {
-    border-color: rgb(214 199 178 / 0.95) !important;
-    background-color: rgb(96 88 80 / 0.6) !important;
+    border-color: rgb(253 224 71 / 0.95) !important;
+    background-color: rgb(146 64 14 / 0.45) !important;
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.1),
-      0 0 0 2px rgb(146 115 84 / 0.65),
-      0 0 20px -2px rgb(180 140 100 / 0.7);
+      0 0 0 2px rgb(245 158 11 / 0.7),
+      0 0 20px -2px rgb(250 204 21 / 0.8);
+  }
+
+  /* Student-facing activity card for a bypassed activity: green border makes
+     the dropped status unmistakable while the actual scored mark stays shown. */
+  .lm-card-bypassed {
+    border-color: rgb(52 211 153 / 0.85) !important;
+    background-color: rgb(16 185 129 / 0.08) !important;
+    box-shadow:
+      0 0 0 1px rgb(16 185 129 / 0.35),
+      0 0 18px -6px rgb(52 211 153 / 0.45);
   }
 
 

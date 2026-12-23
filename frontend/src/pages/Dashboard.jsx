@@ -2023,8 +2023,8 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                             ? 'border-sky-400/20 bg-sky-950/25'
                             : 'border-amber-400/20 bg-amber-950/25'
                         }`}>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={`text-[10px] font-bold uppercase tracking-wider ${
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                            <span className={`min-w-0 text-[10px] font-bold uppercase tracking-wider ${
                               isLab ? 'text-sky-200' : 'text-amber-200'
                             }`}>
                               {isLab ? 'Current Lab Solid Marks' : 'Current Solid Marks'}

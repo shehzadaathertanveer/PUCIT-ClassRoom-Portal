@@ -64,6 +64,23 @@ export function rosterWidths(roster, getId, { minRoll = 12, minName = 20 } = {})
   return { roll: Math.min(roll, 28), name: Math.min(name, 34) };
 }
 
+/**
+ * Trigger a UTF-8 CSV download. A Blob (rather than a data: URI) keeps the
+ * Unicode yellow bypass marker intact and avoids URI length limits, and the
+ * BOM makes Excel read the file as UTF-8 so the marker renders with its colour.
+ */
+export function downloadCsvText(filename, csvText) {
+  const blob = new Blob([`\ufeff${csvText}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** A row of empty cells of the given length, used as the add/drop separator. */
 export function blankRow(width) {
   return new Array(Math.max(0, width)).fill('');

@@ -49,7 +49,8 @@ import RefGradingPanel from '../components/RefGradingPanel';
 import { getGradeAndGpa } from '../utils/gradeScale';
 import { withActorRole } from '../utils/actorRole';
 import { sortActivitiesDescending } from '../utils/activitySort';
-import { partitionRoster, csvPad, rosterWidths, blankRow } from '../utils/exportCsv';
+import { partitionRoster, csvPad, rosterWidths, blankRow, downloadCsvText } from '../utils/exportCsv';
+import { BYPASS_CSV_MARKER } from '../utils/bypassInput';
 import { effectiveMarks } from '../utils/viva';
 import {
   getItemMarkStats,
@@ -1107,23 +1108,12 @@ const ClassroomDetail = () => {
         emit(addDrop);
       }
 
-      downloadCsv(rows.join('\n'), `${classroom.className}_Roster.csv`);
+      downloadCsvText(`${classroom.className}_Roster.csv`, rows.join('\n'));
       showToast('Blank roster downloaded.');
     } catch (err) {
       console.error(err);
       showToast('Failed to generate blank roster.', 'error');
     }
-  };
-
-  const downloadCsv = (csvString, filename) => {
-    const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   const handleDownloadExcelReport = (mode = 'final') => {
@@ -1192,6 +1182,7 @@ const ClassroomDetail = () => {
       shownHeaders.push('Overall %', 'Total Obtained (of 100)', 'Grade', 'Grade Point');
 
       let csvRows = [shownHeaders.join(',')];
+      let hasBypassedRows = false;
 
       // Regular students first in ascending roll order, then add/drop students
       // behind a blank separator line, so the two groups are never mixed up.
@@ -1249,7 +1240,12 @@ const ClassroomDetail = () => {
                 e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()
               );
               if (!match) { row.push(''); return; }
-              if (match.isBypassed) { row.push('Bypassed(-)'); return; }
+              if (match.isBypassed) {
+                hasBypassedRows = true;
+                const actualMark = match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? '');
+                row.push(`${BYPASS_CSV_MARKER} ${actualMark} (Bypassed)`);
+                return;
+              }
               if (match.isAbsent) { row.push('Absent(0)'); return; }
               // Report what the student actually earned once the viva is applied,
               // otherwise the report shows full marks for a student whose viva
@@ -1313,8 +1309,12 @@ const ClassroomDetail = () => {
         csvRows.push(blankRow(totalColumns).join(','));
         emitRows(addDrop);
       }
+      if (hasBypassedRows) {
+        csvRows.push('');
+        csvRows.push(`"Legend: ${BYPASS_CSV_MARKER} yellow-highlighted marks are bypassed for that student (excluded from totals; actual marks retained)."`);
+      }
 
-      downloadCsv(csvRows.join('\n'), `${classroom.className}_Marks_Report.csv`);
+      downloadCsvText(`${classroom.className}_Marks_Report.csv`, csvRows.join('\n'));
       showToast('Excel/CSV report downloaded successfully!');
     } catch (err) {
       console.error(err);
@@ -1837,6 +1837,9 @@ const ClassroomDetail = () => {
     const marksDoc = found?.marksDoc || found || {};
 
     const studentsInClass = activeStudents.find(s => (s._id || s)?.toString() === studentId?.toString());
+    const hasBypassed = Object.values(marksDoc || {}).some(
+      (entries) => Array.isArray(entries) && entries.some((e) => e?.isBypassed)
+    );
     const profileStudentData = {
       _id: student?._id || studentId,
       name: student?.name || studentsInClass?.name || 'Unknown Student',
@@ -1847,6 +1850,7 @@ const ClassroomDetail = () => {
       sessional: Number(found?.sessionalPercentage || 0).toFixed(2),
       mids: Number(found?.midsPercentage || 0).toFixed(2),
       finals: Number(found?.finalsPercentage || 0).toFixed(2),
+      hasBypassed,
       marksDoc
     };
     setProfileStudent(profileStudentData);
@@ -2941,7 +2945,9 @@ const studentBreakdownItems = [
                     return (
                       <div 
                         key={idx} 
-                        className="lm-inset p-4 sm:p-5 space-y-4 transition-all duration-200 hover:-translate-y-px flex flex-col justify-between"
+                        className={`lm-inset p-4 sm:p-5 space-y-4 transition-all duration-200 hover:-translate-y-px flex flex-col justify-between ${
+                          user?.role === 'STUDENT' && studentItemScore?.isBypassed ? 'lm-card-bypassed' : ''
+                        }`}
                       >
                         <div className="space-y-3">
                           <div className="flex items-center justify-between gap-3">
@@ -2996,8 +3002,8 @@ const studentBreakdownItems = [
                                     </span>
                                   )}
                                   {studentItemScore?.isBypassed && (
-                                    <span className="block text-[9px] sm:text-[10px] text-amber-300/80 font-normal leading-snug">
-                                      Not counted towards your final result. Your entered marks are preserved.
+                                    <span className="block text-[10px] sm:text-[11px] text-emerald-200 font-semibold leading-snug rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-2 py-1.5 mt-1">
+                                      The marks of this {cat} activity have been dropped for you and will not count toward your final sessional weightage. Your actual marks ({obtained} / {total}) remain shown above.
                                     </span>
                                   )}
                                   {gradedBy && (
@@ -3015,11 +3021,10 @@ const studentBreakdownItems = [
                                 <div>
                                   <span className="text-[10px] sm:text-xs text-slate-400 uppercase block font-bold tracking-wider">Your %</span>
                                   <span className="font-mono text-orange-200 font-black text-sm sm:text-base break-words">
-                                    {/* Absent is a real 0%, not missing data - showing "N/A" hid a genuine zero. */}
+                                    {/* Absent is a real 0%, not missing data - showing "N/A" hid a genuine zero.
+                                        Bypassed marks stay visible as-is; the notice above explains they are excluded. */}
                                     {studentItemScore
-                                       ? studentItemScore.isBypassed
-                                         ? 'Bypassed'
-                                         : `${studentPercentage}%`
+                                       ? `${studentPercentage}%`
                                        : 'Pending'}
                                   </span>
                                 </div>
@@ -3249,6 +3254,11 @@ const studentBreakdownItems = [
                 <PencilSquareIcon className="lm-ico" />
                 Marks in All Activities
               </h5>
+              {profileStudent.hasBypassed && (
+                <p className="mb-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px] leading-snug text-amber-200">
+                  Yellow-highlighted marks are bypassed for this student (actual marks retained, excluded from totals).
+                </p>
+              )}
               <div className="space-y-3 max-h-[32vh] overflow-y-auto pr-1">
                 {sessionalActivitiesList.map((act) => {
                   const targetKey = getCategoryTargetKey(act.category);
@@ -3262,6 +3272,7 @@ const studentBreakdownItems = [
                       {itemsList.map((item, idx) => {
                         const score = (Array.isArray(catScores) ? catScores : []).find(s => s.title?.trim().toLowerCase() === item.title?.trim().toLowerCase());
                         const obtained = score && !score.isAbsent ? effectiveMarks(score) : null;
+                        const isBypassedRow = !!score?.isBypassed;
                         const total = Number(item.totalMarks || 0);
                         // The raw score and the viva are shown alongside the adjusted
                         // figure: without them a reduced mark looks like a marking
@@ -3280,8 +3291,9 @@ const studentBreakdownItems = [
                         return (
                           <div key={idx} className="flex items-center justify-between gap-3 text-xs">
                             <span className="text-slate-300 min-w-0 break-words">{item.title}</span>
-                            <span className={`font-mono font-bold shrink-0 ${obtained === null ? 'text-slate-600' : score.isAbsent ? 'text-amber-300' : 'text-emerald-300'}`}>
+                            <span className={`font-mono font-bold shrink-0 ${isBypassedRow ? 'text-amber-300' : obtained === null ? 'text-slate-600' : score.isAbsent ? 'text-amber-300' : 'text-emerald-300'}`}>
                               {score && score.isAbsent ? 'ABSENT' : obtained === null ? 'Ungraded' : `${obtained} / ${total}`}
+                              {isBypassedRow && <span className="block text-[9px] sm:text-[10px] text-amber-300/90 font-normal leading-snug">Bypassed · excluded from totals</span>}
                               {vivaNote && <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug">{vivaNote.trim()}</span>}
                               {refNote && <span className="block text-[9px] sm:text-[10px] text-slate-400 font-normal leading-snug whitespace-normal max-w-[16rem]">{refNote.trim()}</span>}
                             </span>

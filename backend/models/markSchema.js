@@ -204,7 +204,8 @@ markSchema.pre("save", async function () {
   // viva gated, and from the raw marks otherwise. The raw score the teacher typed
   // is preserved in obtainedMarks so the sheet can still show both numbers.
   const finalizeItem = (item) => {
-    if (item.isBypassed) { item.vivaAdjustedMarks = 0; item.percentage = 0; return; }
+    // A bypassed activity keeps its actual score; computeSessionalBreakdown
+    // excludes it from both earned and possible totals.
     if (item.isAbsent) item.obtainedMarks = 0;
     if (item.refGradingEnabled) {
       // obtainedMarks is already final (ceil, capped) computed by controller.
@@ -239,45 +240,36 @@ markSchema.pre("save", async function () {
 
   // Process Mids
   if (this.mids) {
-    if (this.mids.isBypassed) { this.mids.vivaAdjustedMarks = 0; this.mids.percentage = 0; }
-    else {
-      if (this.mids.isAbsent) this.mids.obtainedMarks = 0;
-      // A referenced exam's obtainedMarks is already the final, rounded figure.
-      this.mids.vivaAdjustedMarks = this.mids.refGradingEnabled
-        ? (Number(this.mids.obtainedMarks) || 0)
-        : (this.mids.hasViva
-          ? applyVivaMultiplier(this.mids.obtainedMarks, this.mids.vivaMarks)
-          : (Number(this.mids.obtainedMarks) || 0));
-      this.mids.percentage = getPercentage(this.mids.vivaAdjustedMarks, this.mids.totalMarks);
-    }
+    if (this.mids.isAbsent) this.mids.obtainedMarks = 0;
+    // A referenced exam's obtainedMarks is already the final, rounded figure.
+    this.mids.vivaAdjustedMarks = this.mids.refGradingEnabled
+      ? (Number(this.mids.obtainedMarks) || 0)
+      : (this.mids.hasViva
+        ? applyVivaMultiplier(this.mids.obtainedMarks, this.mids.vivaMarks)
+        : (Number(this.mids.obtainedMarks) || 0));
+    this.mids.percentage = getPercentage(this.mids.vivaAdjustedMarks, this.mids.totalMarks);
   }
 
   // Process Finals
   if (this.finals) {
-    if (this.finals.isBypassed) { this.finals.vivaAdjustedMarks = 0; this.finals.percentage = 0; }
-    else {
-      if (this.finals.isAbsent) this.finals.obtainedMarks = 0;
-      this.finals.vivaAdjustedMarks = this.finals.refGradingEnabled
-        ? (Number(this.finals.obtainedMarks) || 0)
-        : (this.finals.hasViva
-          ? applyVivaMultiplier(this.finals.obtainedMarks, this.finals.vivaMarks)
-          : (Number(this.finals.obtainedMarks) || 0));
-      this.finals.percentage = getPercentage(this.finals.vivaAdjustedMarks, this.finals.totalMarks);
-    }
+    if (this.finals.isAbsent) this.finals.obtainedMarks = 0;
+    this.finals.vivaAdjustedMarks = this.finals.refGradingEnabled
+      ? (Number(this.finals.obtainedMarks) || 0)
+      : (this.finals.hasViva
+        ? applyVivaMultiplier(this.finals.obtainedMarks, this.finals.vivaMarks)
+        : (Number(this.finals.obtainedMarks) || 0));
+    this.finals.percentage = getPercentage(this.finals.vivaAdjustedMarks, this.finals.totalMarks);
   }
 
   // Process Final Project
   if (this.finalProject) {
-    if (this.finalProject.isBypassed) { this.finalProject.vivaAdjustedMarks = 0; this.finalProject.percentage = 0; }
-    else {
-      if (this.finalProject.isAbsent) this.finalProject.obtainedMarks = 0;
-      this.finalProject.vivaAdjustedMarks = this.finalProject.refGradingEnabled
-        ? (Number(this.finalProject.obtainedMarks) || 0)
-        : (this.finalProject.hasViva
-          ? applyVivaMultiplier(this.finalProject.obtainedMarks, this.finalProject.vivaMarks)
-          : (Number(this.finalProject.obtainedMarks) || 0));
-      this.finalProject.percentage = getPercentage(this.finalProject.vivaAdjustedMarks, this.finalProject.totalMarks);
-    }
+    if (this.finalProject.isAbsent) this.finalProject.obtainedMarks = 0;
+    this.finalProject.vivaAdjustedMarks = this.finalProject.refGradingEnabled
+      ? (Number(this.finalProject.obtainedMarks) || 0)
+      : (this.finalProject.hasViva
+        ? applyVivaMultiplier(this.finalProject.obtainedMarks, this.finalProject.vivaMarks)
+        : (Number(this.finalProject.obtainedMarks) || 0));
+    this.finalProject.percentage = getPercentage(this.finalProject.vivaAdjustedMarks, this.finalProject.totalMarks);
   }
 
   let sessionalWeight = classroom?.gradingScheme?.sessionalWeight ?? 25;

@@ -7,7 +7,7 @@ const AppError = require('../utils/appError');
 const { publicIdsFromAttachment, publicIdsFromMarkDoc, publicIdsFromMarkRows, safeDestroyPublicIds } = require('../utils/cloudinaryCleanup');
 const sendStyledEmail = require('../utils/emailService');
 const { formatActor } = require('../utils/actorRole');
-const { createBypassRules, BYPASS_SENTINEL } = require('../utils/bypassRules');
+const { createBypassRules, BYPASS_SENTINEL, parseMarkInput, applyBypassLimitToItems } = require('../utils/bypassRules');
 const { computeLabWeightedPercentage, computeLabSolidMarks, resolveCategoryKey } = require('../utils/labWeights');
 const { getGradeAndGpa } = require('../utils/gradeScale');
 const { deleteAssignmentById } = require('./assignmentController');
@@ -82,7 +82,7 @@ const countLabSlots = (labroom, categoryKey) => {
   return Array.isArray(labroom[categoryKey]) ? labroom[categoryKey].length : 0;
 };
 
-const { canBypass } = createBypassRules({
+const { canBypass, getBypassLimit } = createBypassRules({
   resolveKey: (catName = '') => RESOLVE_LAB_CATEGORY(String(catName || '')),
   getItems: (markDoc, categoryKey) => {
     const items = markDoc[categoryKey];
@@ -90,6 +90,18 @@ const { canBypass } = createBypassRules({
   },
   getSlotCount: countLabSlots
 });
+
+// LabMark has no grade pre-save hook. Any write that changes which activities
+// count (including bypass flags) refreshes the cached weighted grade here so the
+// transcript agrees with the leaderboard.
+const refreshLabDocGrade = (labroom, doc) => {
+  const { percentage } = computeLabWeightedPercentage(labroom, doc);
+  const graded = getGradeAndGpa(percentage);
+  doc.studentLabPercentage = percentage;
+  doc.letterGrade = graded.grade;
+  doc.gradePoint = graded.gradePoint;
+  doc.isFailing = graded.isFailing;
+};
 
 /**
  * How many activities this labroom actually holds in each category.
@@ -643,12 +655,18 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
         // to all export as 0, so a sheet could not tell a real zero from an activity
         // that never happened or was never entered.
         if (!match) { rowData.push(''); return; }
-        if (match.isBypassed) { rowData.push('Bypassed(-)'); return; }
-        if (match.isAbsent) { rowData.push('Absent(0)'); return; }
         // VIVA-ADJUSTED, not the raw score. The overall % further down these rows is
         // computed from the adjusted marks, so exporting raw marks here would print
         // components that do not add up to the total beside them.
-        rowData.push(match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? ''));
+        const actualMark = match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? '');
+        if (match.isBypassed) {
+          // CSV has no cell fill; a clear yellow marker preserves the actual mark
+          // and makes the bypass visible.
+          rowData.push(csvCell(`🟨 ${actualMark} (Bypassed)`));
+          return;
+        }
+        if (match.isAbsent) { rowData.push('Absent(0)'); return; }
+        rowData.push(actualMark);
       });
     });
 
@@ -694,6 +712,9 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
     csvRows.push(blankRow(totalColumns).join(','));
     emitRows(addDrop);
   }
+
+  csvRows.push('');
+  csvRows.push(csvCell('Legend: 🟨 yellow-highlighted marks are bypassed for that student (excluded from totals; actual marks retained).'));
 
   const csvString = csvRows.join('\n');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -783,22 +804,30 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
 
   const replacedFileIds = [];
 
+  const pickOwnSource = (entry) => (
+    refGradingEnabled && entry.ownObtainedMarks !== undefined && entry.ownObtainedMarks !== null && String(entry.ownObtainedMarks).trim() !== ''
+      ? entry.ownObtainedMarks
+      : entry.obtainedMarks
+  );
+
   const validEntries = marksData.map(item => ({
     studentId: item.studentId || item.student || item._id,
     obtainedMarks: item.obtainedMarks !== undefined ? item.obtainedMarks : (item.marks !== undefined ? item.marks : item.score),
     ownObtainedMarks: item.ownObtainedMarks,
+    isAbsent: Boolean(item.isAbsent),
+    isBypassed: Boolean(item.isBypassed),
     vivaMarks: item.vivaMarks,
     file: item.file || {}
   })).filter(item => {
     if (!item.studentId) return false;
-    const rawVal = (refGradingEnabled && item.ownObtainedMarks !== undefined && item.ownObtainedMarks !== null && String(item.ownObtainedMarks).trim() !== '') ? item.ownObtainedMarks : item.obtainedMarks;
-    if (rawVal === undefined || rawVal === null) return false;
-    const str = String(rawVal).trim();
-    // "B" requests a bypass, so it must survive this filter.
-    if (str.toUpperCase() === BYPASS_SENTINEL) return true;
-    // -99 is the UI sentinel for "ungraded" - never persist it as a real mark.
-    if (Number(str) === -99) return false;
-    return str !== '' || str.toUpperCase() === 'A';
+    const rawVal = pickOwnSource(item);
+    const parsed = parseMarkInput(rawVal);
+    if (item.isAbsent || parsed.absent) return true;
+    if (item.isBypassed) return true;
+    // -99 / blank is the UI sentinel for "ungraded" - never persist it as a real mark.
+    if (parsed.ungraded) return false;
+    if (!parsed.valid) return false;
+    return parsed.hasValue || parsed.bypass;
   });
 
   if (validEntries.length === 0) {
@@ -812,8 +841,9 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
   // are exempt - there is nothing to multiply.
   if (vivaEnabled) {
     const missingViva = validEntries.filter((e) => {
-      const raw = String(e.obtainedMarks).trim();
-      if (raw.toUpperCase() === 'A' || raw.toUpperCase() === BYPASS_SENTINEL) return false;
+      if (e.isAbsent) return false;
+      const parsed = parseMarkInput(pickOwnSource(e));
+      if (parsed.absent || e.isBypassed || parsed.bypass) return false;
       return normalizeVivaScore(e.vivaMarks) === null;
     });
     if (missingViva.length > 0) {
@@ -847,15 +877,14 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
 
   for (const entry of validEntries) {
     const studentIdStr = entry.studentId.toString();
-    const ownSource = (refGradingEnabled && entry.ownObtainedMarks !== undefined && entry.ownObtainedMarks !== null && String(entry.ownObtainedMarks).trim() !== '') ? entry.ownObtainedMarks : entry.obtainedMarks;
+    const ownSource = pickOwnSource(entry);
     const rawVal = String(ownSource ?? '').trim();
-    const isAbsent = rawVal.toUpperCase() === 'A';
-    const isBypass = !isAbsent && rawVal.toUpperCase() === BYPASS_SENTINEL;
-    if (!isAbsent && !isBypass && (isNaN(Number(rawVal)) || Number(rawVal) < 0)) {
+    const parsedInput = parseMarkInput(rawVal);
+    const isAbsent = Boolean(entry.isAbsent) || parsedInput.absent;
+    const isBypass = !isAbsent && (parsedInput.bypass || Boolean(entry.isBypassed));
+    if (!isAbsent && !isBypass && !parsedInput.valid) {
       continue;
     }
-    const ownParsedObtained = (isAbsent || isBypass) ? 0 : Math.max(0, Number(rawVal) || 0);
-    const fileData = entry.file && typeof entry.file === 'object' && (entry.file.url || entry.file.public_id) ? entry.file : null;
 
     let markDoc = docMap.get(studentIdStr);
     let marksChanged = !markDoc;
@@ -866,10 +895,11 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
     // flipping the gate back on restores every previous viva instead of blank
     // boxes. The score is stored either way - it only APPLIES while hasViva is on.
     let storedViva = null;
+    let storedItem = null;
     if (markDoc) {
       const storedItems = markDoc[standardKey];
       const storedList = Array.isArray(storedItems) ? storedItems : (storedItems ? [storedItems] : []);
-      const storedItem = storedList.find(i => i.title && i.title.toLowerCase() === cleanTitle.toLowerCase()) ||
+      storedItem = storedList.find(i => i.title && i.title.toLowerCase() === cleanTitle.toLowerCase()) ||
         (originalTitle && originalTitle.toLowerCase() !== cleanTitle.toLowerCase()
           ? storedList.find(i => i.title && i.title.toLowerCase() === originalTitle.toLowerCase())
           : null);
@@ -878,18 +908,19 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
     const incomingViva = normalizeVivaScore(entry.vivaMarks);
     const parsedViva = incomingViva !== null ? incomingViva : storedViva;
 
-    let refFinalObtained = null;
-    let refBreakdownComputed = [];
-    if (refGradingEnabled && !isBypass) {
-      const refMarkDoc = refDocsByStudent.get(studentIdStr);
-      const computed = computeReferencedMarks({ ownMarks: ownParsedObtained, ownTotal: parsedTotal, isAbsent, refs: gradingRefs, refMarkDoc, vivaMarks: parsedViva, hasViva: vivaEnabled });
-      refFinalObtained = Math.min(computed.finalObtained, parsedTotal);
-      refBreakdownComputed = computed.breakdown || [];
-    } else if (refGradingEnabled && isBypass) {
-      refFinalObtained = 0; refBreakdownComputed = [];
-    }
-    const parsedObtained = (refGradingEnabled && refFinalObtained !== null) ? refFinalObtained : ownParsedObtained;
-
+    // A bypassed row keeps its actual marks: "4.5 B" carries 4.5, a bare "B"
+    // falls back to whatever score is already stored for this student.
+    const existingOwn = storedItem
+      ? (refGradingEnabled && storedItem.ownObtainedMarks !== undefined && storedItem.ownObtainedMarks !== null
+          ? Math.max(0, Number(storedItem.ownObtainedMarks) || 0)
+          : Math.max(0, Number(storedItem.obtainedMarks) || 0))
+      : 0;
+    const ownParsedObtained = isAbsent
+      ? 0
+      : (parsedInput.hasValue
+          ? Math.max(0, parsedInput.value)
+          : (isBypass ? existingOwn : 0));
+    const fileData = entry.file && typeof entry.file === 'object' && (entry.file.url || entry.file.public_id) ? entry.file : null;
 
     // Bypass is capped per student per category, enforced here so the cap holds
     // regardless of what the client sends (a TA cannot bypass the UI to exceed it).
@@ -909,6 +940,16 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
         });
       }
     }
+
+    let refFinalObtained = null;
+    let refBreakdownComputed = [];
+    if (refGradingEnabled) {
+      const refMarkDoc = refDocsByStudent.get(studentIdStr);
+      const computed = computeReferencedMarks({ ownMarks: ownParsedObtained, ownTotal: parsedTotal, isAbsent, isBypassed: isBypass, refs: gradingRefs, refMarkDoc, vivaMarks: parsedViva, hasViva: vivaEnabled });
+      refFinalObtained = Math.min(computed.finalObtained, parsedTotal);
+      refBreakdownComputed = computed.breakdown || [];
+    }
+    const parsedObtained = (refGradingEnabled && refFinalObtained !== null) ? refFinalObtained : ownParsedObtained;
 
     if (markDoc) {
       const existingItems = markDoc[standardKey];
@@ -1036,6 +1077,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
     }
   }
 
+  docsToSave.forEach((doc) => refreshLabDocGrade(labroom, doc));
   await Promise.all(docsToSave.map(d => d.save()));
   if (replacedFileIds.length) {
     const stillReferenced = docsToSave.flatMap((doc) => publicIdsFromMarkDoc(doc));
@@ -1183,7 +1225,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
   }
 
   try {
-    await recalcDependentRefs({ model: LabMark, roomField: 'labroom', roomId: labroomId, sourceCategoryKey: standardKey, sourceTitle: cleanTitle });
+    await recalcDependentRefs({ model: LabMark, roomField: 'labroom', roomId: labroomId, sourceCategoryKey: standardKey, sourceTitle: cleanTitle, beforeSave: (doc) => refreshLabDocGrade(labroom, doc) });
   } catch (e) { console.warn('Ref recalc (labroom) failed:', e.message); }
 
   res.status(200).json({
@@ -1233,17 +1275,29 @@ exports.updateSingleStudentLabMark = catchAsync(async (req, res, next) => {
   const cleanTitle = itemTitle.trim();
 
   const currentTotal = totalMarks !== undefined ? Number(totalMarks) : 10;
-  const rawVal = String(obtainedMarks).trim();
-  const isAbsent = rawVal.toUpperCase() === 'A';
-  const isBypass = !isAbsent && rawVal.toUpperCase() === BYPASS_SENTINEL;
-  const currentObtained = (isAbsent || isBypass) ? 0 : Math.max(0, Number(rawVal) || 0);
-  const fileData = file && typeof file === 'object' && (file.url || file.public_id) ? file : null;
 
   // Only notify the student when their grade actually changes.
   const existingItems = markDoc[standardKey];
   const existingItem = Array.isArray(existingItems)
     ? existingItems.find(i => i.title && i.title.toLowerCase() === cleanTitle.toLowerCase())
     : (existingItems && existingItems.title && existingItems.title.toLowerCase() === cleanTitle.toLowerCase() ? existingItems : null);
+
+  const rawVal = obtainedMarks !== undefined
+    ? String(obtainedMarks).trim()
+    : (existingItem ? String(existingItem.obtainedMarks ?? 0).trim() : '');
+  const parsedInput = parseMarkInput(rawVal);
+  const isAbsent = Boolean(req.body.isAbsent) || parsedInput.absent;
+  const isBypass = !isAbsent && (parsedInput.bypass || Boolean(req.body.isBypassed));
+  if (!isAbsent && !parsedInput.valid) {
+    return next(new AppError('Obtained marks must be a number, "A", or a bypass such as "4.5 B".', 400));
+  }
+  const existingOwn = existingItem ? Math.max(0, Number(existingItem.obtainedMarks) || 0) : 0;
+  const currentObtained = isAbsent
+    ? 0
+    : (parsedInput.hasValue
+        ? Math.max(0, parsedInput.value)
+        : (isBypass ? existingOwn : (obtainedMarks !== undefined ? 0 : existingOwn)));
+  const fileData = file && typeof file === 'object' && (file.url || file.public_id) ? file : null;
 
   // Single-row edit falls back to whatever the row already had, so nudging one
   // student's score does not blank their viva - and a blank (or a gate that is
@@ -1315,8 +1369,20 @@ exports.updateSingleStudentLabMark = catchAsync(async (req, res, next) => {
     }
   }
 
+  refreshLabDocGrade(labroom, markDoc);
   await markDoc.save();
   if (oldIds.length) await safeDestroyPublicIds(oldIds, publicIdsFromMarkDoc(markDoc));
+
+  try {
+    await recalcDependentRefs({
+      model: LabMark,
+      roomField: 'labroom',
+      roomId: labroomId,
+      sourceCategoryKey: standardKey,
+      sourceTitle: cleanTitle,
+      beforeSave: (doc) => refreshLabDocGrade(labroom, doc)
+    });
+  } catch (e) { console.warn('Ref recalc (labroom single) failed:', e.message); }
 
   const studentEmail = student.personalNotificationEmail || student.email;
   if (marksChanged && studentEmail && !studentEmail.includes('@temp.pucit.edu.pk')) {
@@ -1445,7 +1511,7 @@ exports.deleteEvaluationEntry = catchAsync(async (req, res, next) => {
   // Recompute activities that reference the deleted one, so their final marks
   // no longer count a source that has gone away.
   try {
-    await recalcDependentRefs({ model: LabMark, roomField: 'labroom', roomId: labroomId, sourceCategoryKey: standardKey, sourceTitle: cleanTitle });
+    await recalcDependentRefs({ model: LabMark, roomField: 'labroom', roomId: labroomId, sourceCategoryKey: standardKey, sourceTitle: cleanTitle, beforeSave: (doc) => refreshLabDocGrade(labroom, doc) });
   } catch (e) { console.warn('Ref recalc after delete (labroom) failed:', e.message); }
 
   // And remove its counterpart from the linked classroom as well.
@@ -1511,16 +1577,23 @@ exports.autoBypassLabCategory = catchAsync(async (req, res, next) => {
     return next(new AppError('This category needs at least two evaluations before one can be bypassed.', 400));
   }
 
-  const target = Math.min(requested, roomItems.length - 1);
+  const limit = getBypassLimit(labroom, standardKey);
+  if (limit <= 0) {
+    return next(new AppError(`Bypassing is disabled for "${standardKey}". Enable it in Bypass Limit settings first.`, 400));
+  }
+
+  // Never bypass the last real evaluation or exceed the configured bypass cap.
+  const target = Math.min(requested, limit, roomItems.length - 1);
   const docs = await LabMark.find({ labroom: labroomId });
   let studentsTouched = 0;
   let rowsTouched = 0;
+  const changedSources = new Set();
 
   for (const doc of docs) {
     const items = Array.isArray(doc[standardKey]) ? doc[standardKey].filter((item) => item && item.title) : [];
     if (items.length < 2) continue;
 
-    const perStudentTarget = Math.min(target, items.length - 1);
+    const perStudentTarget = Math.min(target, limit, items.length - 1);
     let bypassed = items.filter((item) => item.isBypassed).length;
     if (bypassed >= perStudentTarget) continue;
 
@@ -1546,6 +1619,8 @@ exports.autoBypassLabCategory = catchAsync(async (req, res, next) => {
       candidate.item.isBypassed = true;
       candidate.item.lastUpdatedBy = req.user._id;
       candidate.item.lastUpdatedByName = req.user.name || '';
+      const sourceTitle = String(candidate.item.title || '').trim();
+      if (sourceTitle) changedSources.add(sourceTitle);
       bypassed += 1;
       added += 1;
     }
@@ -1557,15 +1632,24 @@ exports.autoBypassLabCategory = catchAsync(async (req, res, next) => {
     // LabMark has no pre-save hook, so bypassing an activity must refresh the
     // cached weighted grade here as well; otherwise the transcript keeps
     // counting an evaluation the leaderboard has already excluded.
-    const { percentage } = computeLabWeightedPercentage(labroom, doc);
-    const graded = getGradeAndGpa(percentage);
-    doc.studentLabPercentage = percentage;
-    doc.letterGrade = graded.grade;
-    doc.gradePoint = graded.gradePoint;
-    doc.isFailing = graded.isFailing;
+    refreshLabDocGrade(labroom, doc);
     await doc.save();
     studentsTouched += 1;
     rowsTouched += added;
+  }
+
+  // Flipping a source's bypass flag changes any activity that references it.
+  for (const sourceTitle of changedSources) {
+    try {
+      await recalcDependentRefs({
+        model: LabMark,
+        roomField: 'labroom',
+        roomId: labroomId,
+        sourceCategoryKey: standardKey,
+        sourceTitle,
+        beforeSave: (doc) => refreshLabDocGrade(labroom, doc)
+      });
+    } catch (e) { console.warn('Ref recalc after auto-bypass (labroom) failed:', e.message); }
   }
 
   res.status(200).json({
@@ -1645,13 +1729,72 @@ exports.updateLabBypassLimits = catchAsync(async (req, res, next) => {
     limits[key] = n;
   }
 
+  const oldLimitKeys = Object.keys(toPlainBypassLimits(labroom.bypassLimits));
   labroom.bypassLimits = limits;
   await labroom.save();
+
+  // Turning a category off clears every bypass flag in it; lowering a limit
+  // keeps the worst/priority N currently-bypassed activities and un-bypasses
+  // the excess. Marks themselves are untouched so changing the threshold is
+  // fully reversible without re-entering scores.
+  const categoryKeys = new Set([
+    ...VALID_STANDARD_CATEGORIES,
+    ...oldLimitKeys,
+    ...Object.keys(limits)
+  ]);
+
+  const docs = await LabMark.find({ labroom: labroomId });
+  let reconciledDocs = 0;
+  const changedSources = new Set();
+  for (const doc of docs) {
+    let changed = false;
+    for (const key of categoryKeys) {
+      const items = Array.isArray(doc[key]) ? doc[key].filter((item) => item && item.title) : [];
+      if (items.length === 0) continue;
+      const limit = getBypassLimit(labroom, key);
+      const beforeFlags = items.map((item) => Boolean(item && item.isBypassed));
+      const result = applyBypassLimitToItems(items, limit);
+      if (result.changed) {
+        changed = true;
+        items.forEach((item, idx) => {
+          if (item && Boolean(item.isBypassed) !== beforeFlags[idx]) {
+            const title = String(item.title || '').trim();
+            if (title) changedSources.add(`${key}\u0000${title}`);
+          }
+        });
+      }
+    }
+    if (!changed) continue;
+    doc.lastUpdatedBy = req.user._id;
+    doc.lastUpdatedByName = req.user.name || '';
+    refreshLabDocGrade(labroom, doc);
+    await doc.save();
+    reconciledDocs += 1;
+  }
+
+  // Bypass flags on a source activity feed every referenced activity, so
+  // recompute dependents after reconciliation to keep marks reversible too.
+  for (const entry of changedSources) {
+    const sep = entry.indexOf('\u0000');
+    if (sep < 0) continue;
+    const sourceCategoryKey = entry.slice(0, sep);
+    const sourceTitle = entry.slice(sep + 1);
+    try {
+      await recalcDependentRefs({
+        model: LabMark,
+        roomField: 'labroom',
+        roomId: labroomId,
+        sourceCategoryKey,
+        sourceTitle,
+        beforeSave: (doc) => refreshLabDocGrade(labroom, doc)
+      });
+    } catch (e) { console.warn('Ref recalc after bypass limit update (labroom) failed:', e.message); }
+  }
 
   res.status(200).json({
     status: 'success',
     message: 'Bypass limits updated.',
-    data: { limits: toPlainBypassLimits(labroom.bypassLimits) }
+    data: { limits: toPlainBypassLimits(labroom.bypassLimits), reconciledDocuments: reconciledDocs }
   });
 });
 

@@ -48,8 +48,10 @@ export const refItemMeta = (item) => {
   const total = Number(item.totalMarks) || 0;
   const absent = !!item.isAbsent;
   const bypassed = !!item.isBypassed;
-  if (bypassed || total <= 0) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
+  if (total <= 0) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
   if (absent) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
+  // Bypassed sources still report their actual percentage for display, but
+  // their contribution is excluded by the !meta.bypassed guard below.
   const obtained = Number(item.refGradingEnabled
     ? item.obtainedMarks
     : (item.vivaAdjustedMarks ?? item.obtainedMarks ?? 0));
@@ -65,7 +67,6 @@ export const computeRefPreview = ({
   ownMarks = 0,
   ownTotal = 0,
   isAbsent = false,
-  isBypassed = false,
   refs = [],
   refDoc = null,
   vivaEnabled = false,
@@ -104,7 +105,10 @@ export const computeRefPreview = ({
     : 100 - refs.reduce((s, r) => s + (Number(r.weightage) || 0), 0)));
 
   let ownContribution = 0;
-  if (!isAbsent && !isBypassed && total > 0) {
+  // A bypassed row keeps its actual computed marks (own marks plus eligible
+  // references) just like the backend stores them; exclusion happens in the
+  // weighted totals, never by zeroing the marks.
+  if (!isAbsent && total > 0) {
     const rawOwn = Math.max(0, Number(ownMarks) || 0);
     const ownEffective = vivaEnabled ? applyVivaMultiplier(rawOwn, vivaMarks) : rawOwn;
     const ownPct = Math.max(0, Math.min(100, (ownEffective / total) * 100));

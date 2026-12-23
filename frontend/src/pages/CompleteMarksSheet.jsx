@@ -17,9 +17,15 @@ import { CompleteSheetSkeleton } from '../components/LoadingScreen';
 import { withActorRole } from '../utils/actorRole';
 import { sortActivitiesDescending } from '../utils/activitySort';
 import { useSmartBack } from '../utils/navigation';
-
-const UNGRADED_MARK = '-99';
-const BYPASS_MARK = 'B';
+import {
+  parseBypassInput,
+  formatBypassHydrated,
+  formatBypassCsvCell,
+  UNGRADED_MARK,
+  BYPASS_MARK,
+  BYPASS_CSV_MARKER,
+} from '../utils/bypassInput';
+import { downloadCsvText } from '../utils/exportCsv';
 
 const normKey = (value = '') => String(value || '').trim().toLowerCase();
 
@@ -48,14 +54,16 @@ const getCategoryItems = (source, categoryKey, isLab) => {
 
 const rowToInput = (row, isLab) => {
   if (!row) return '';
-  if (row.isBypassed) return BYPASS_MARK;
-  if (row.isAbsent) return 'A';
-
-  if (isLab && !isLabRowGraded(row)) return '';
-
   const rawStored = row.refGradingEnabled && row.ownObtainedMarks !== null && row.ownObtainedMarks !== undefined && String(row.ownObtainedMarks).trim() !== ''
     ? row.ownObtainedMarks
     : row.obtainedMarks;
+
+  // A bypassed row keeps its actual score and is shown as "4.5 B" so staff can
+  // read the mark while seeing it is excluded from totals.
+  if (row.isBypassed) return formatBypassHydrated(rawStored);
+  if (row.isAbsent) return 'A';
+
+  if (isLab && !isLabRowGraded(row)) return '';
 
   if (rawStored === undefined || rawStored === null || String(rawStored).trim() === '') return '';
   if (Number(rawStored) === -99) return '';
@@ -254,15 +262,17 @@ const CompleteMarksSheet = () => {
 
     items.forEach((item) => {
       const raw = String(cells[item.key] ?? '').trim();
-      if (raw.toUpperCase() === BYPASS_MARK) return;
+      const parsed = parseBypassInput(raw);
+      // Bypassed activities are excluded from both totals and never counted.
+      if (parsed.bypass) return;
       max += item.totalMarks;
-      if (raw === '' || raw === UNGRADED_MARK) return;
-      if (raw.toUpperCase() === 'A') {
+      if (parsed.ungraded) return;
+      if (parsed.absent) {
         graded += 1;
         return;
       }
-      const num = Number(raw);
-      if (!Number.isFinite(num)) return;
+      if (!parsed.valid || !parsed.hasValue) return;
+      const num = parsed.value;
       graded += 1;
 
       const row = storedRows[item.key] || null;
@@ -329,10 +339,15 @@ const CompleteMarksSheet = () => {
             return;
           }
 
-          const upper = current.toUpperCase();
+          const parsedCell = parseBypassInput(current);
+          const isAbsentCell = parsedCell.absent;
+          const isBypassCell = !isAbsentCell && parsedCell.bypass;
           let parsed = current;
-          if (upper !== 'A' && upper !== BYPASS_MARK) {
-            const num = Number(current);
+          if (!isAbsentCell && !(isBypassCell && !parsedCell.hasValue)) {
+            if (!parsedCell.valid || !parsedCell.hasValue) {
+              throw new Error(`Invalid mark "${current}" for ${student.name || 'student'} in ${item.title}.`);
+            }
+            const num = parsedCell.value;
             if (!Number.isFinite(num) || num < 0) {
               throw new Error(`Invalid mark "${current}" for ${student.name || 'student'} in ${item.title}.`);
             }
@@ -345,11 +360,12 @@ const CompleteMarksSheet = () => {
           const entry = {
             studentId: sid,
             obtainedMarks: parsed,
-            isAbsent: upper === 'A',
+            isAbsent: isAbsentCell,
+            isBypassed: isBypassCell,
             file: null,
           };
           if (item.hasViva) entry.vivaMarks = row?.vivaMarks ?? undefined;
-          if (item.refGradingEnabled && upper !== 'A' && upper !== BYPASS_MARK) {
+          if (item.refGradingEnabled && !isAbsentCell && !isBypassCell) {
             entry.ownObtainedMarks = parsed;
           }
           marksData.push(entry);
@@ -401,6 +417,7 @@ const CompleteMarksSheet = () => {
       const header = ['Roll Number', 'Student Name', ...items.map((i) => `${i.title} (/${i.totalMarks})`), 'Total Obtained', 'Total Marks', 'Percentage'];
       if (allocatedMarks > 0) header.push(`Solid Marks (/${allocatedMarks})`);
       const lines = [header.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(',')];
+      let hasBypassed = false;
 
       students.forEach((student) => {
         const sid = String(student._id);
@@ -409,7 +426,15 @@ const CompleteMarksSheet = () => {
         const values = [
           student.rollNo || '',
           student.name || '',
-          ...items.map((item) => String(cells[item.key] ?? '')),
+          ...items.map((item) => {
+            const raw = String(cells[item.key] ?? '').trim();
+            const parsed = parseBypassInput(raw);
+            if (parsed.bypass && !parsed.absent) {
+              hasBypassed = true;
+              return formatBypassCsvCell(parsed.hasValue ? parsed.value : raw);
+            }
+            return raw;
+          }),
           summary.obtained,
           summary.max,
           `${summary.percentage.toFixed(2)}%`,
@@ -418,13 +443,12 @@ const CompleteMarksSheet = () => {
         lines.push(values.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
       });
 
-      const csv = `data:text/csv;charset=utf-8,${encodeURIComponent(lines.join('\r\n'))}`;
-      const link = document.createElement('a');
-      link.setAttribute('href', csv);
-      link.setAttribute('download', `${room?.className || room?.labName || 'Room'}_${displayCategory}_Complete_Marks.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      if (hasBypassed) {
+        lines.push('');
+        lines.push(`"Legend: ${BYPASS_CSV_MARKER} yellow-marked entries are bypassed for that student (actual marks retained, excluded from totals)."`);
+      }
+
+      downloadCsvText(`${room?.className || room?.labName || 'Room'}_${displayCategory}_Complete_Marks.csv`, lines.join('\r\n'));
       showToast('Complete marksheet CSV downloaded.');
     } catch {
       showToast('Failed to export CSV.');
@@ -536,7 +560,7 @@ const CompleteMarksSheet = () => {
 
           <div className="lm-inset flex flex-wrap items-center gap-2 p-3 text-[10px] font-mono text-slate-400">
             <span className="lm-badge max-w-full whitespace-normal break-words border-red-500/40 text-red-300">A = Absent</span>
-            <span className="lm-badge max-w-full whitespace-normal break-words border-stone-500/50 text-stone-300">B = Bypassed (excluded from totals)</span>
+            <span className="lm-badge max-w-full whitespace-normal break-words border-amber-400/60 bg-amber-500/10 text-yellow-200">4.5 B = Bypassed (actual mark kept, excluded from totals)</span>
             <span className="lm-badge max-w-full whitespace-normal break-words text-slate-500">blank = Ungraded</span>
             <span className="lm-badge max-w-full whitespace-normal break-words text-slate-500">0 = Scored zero</span>
             {allocatedMarks > 0 && (
@@ -602,13 +626,14 @@ const CompleteMarksSheet = () => {
 
                         {items.map((item) => {
                           const raw = String(cells[item.key] ?? '');
-                          const upper = raw.trim().toUpperCase();
+                          const parsedCell = parseBypassInput(raw);
                           const row = rowsByStudent[sid]?.[item.key] || null;
                           const initialRaw = String(initialCellsRef.current[sid]?.[item.key] ?? '');
                           const changed = raw.trim() !== initialRaw.trim();
-                          const cellTone = upper === BYPASS_MARK
-                            ? 'border-stone-400/60 bg-stone-800/60 text-stone-100'
-                            : upper === 'A'
+                          const isBypassCell = !parsedCell.absent && parsedCell.bypass;
+                          const cellTone = isBypassCell
+                            ? 'lm-mark-bypass border-amber-300/80 bg-amber-900/40 text-yellow-50'
+                            : parsedCell.absent
                               ? 'border-red-500/50 bg-red-950/40 text-red-200'
                               : changed
                                 ? 'border-amber-400/60 bg-amber-950/20 text-amber-100'
@@ -626,7 +651,7 @@ const CompleteMarksSheet = () => {
                                   value={raw}
                                   onChange={(e) => handleCellChange(sid, item.key, e.target.value)}
                                   aria-label={`${student.name} ${item.title}`}
-                                  className={`lm-field w-20 min-w-[72px] text-center text-xs font-mono ${cellTone}`}
+                                  className={`lm-field w-24 min-w-[84px] text-center text-xs font-mono ${cellTone}`}
                                 />
                               ) : (
                                 <span className={`inline-flex min-w-[48px] justify-center rounded-lg px-2 py-1 text-xs font-mono font-semibold ${cellTone || (raw.trim() === '' ? 'text-slate-500' : 'text-slate-100')}`}>

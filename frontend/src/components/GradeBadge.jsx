@@ -43,15 +43,17 @@ export default function GradeBadge({ grade, gradePoint, showGpaLabel = true, com
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-lg border font-bold whitespace-nowrap ${style} ${
+      className={`inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-lg border font-bold ${style} ${
         compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-1 text-[11px] sm:text-xs'
       }`}
       title={isInProgress ? 'No exam has been graded yet' : `Grade ${grade} - Grade Point ${safeGp.toFixed(2)} of 4.00`}
     >
-      <span className="uppercase tracking-wide">Grade</span>
-      <span className="font-mono font-black">{grade}</span>
+      <span className="shrink-0 uppercase tracking-wide">Grade</span>
+      <span className={`min-w-0 font-mono font-black ${isInProgress ? 'whitespace-normal break-words' : 'whitespace-nowrap'}`}>
+        {grade}
+      </span>
       {!isInProgress && (
-        <span className="font-mono font-black text-slate-100/90">
+        <span className="whitespace-nowrap font-mono font-black text-slate-100/90">
           {showGpaLabel && <span className="text-[9px] sm:text-[10px] font-bold text-slate-400 mr-0.5">GPA</span>}
           {safeGp.toFixed(2)}
         </span>

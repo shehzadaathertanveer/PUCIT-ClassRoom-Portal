@@ -24,11 +24,14 @@ import RefGradingPanel from '../components/RefGradingPanel';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { withActorRole } from '../utils/actorRole';
 import { useSmartBack } from '../utils/navigation';
-
-const UNGRADED_MARK = '-99';
-// "B" bypasses this activity: the backend drops it from BOTH the earned and the
-// possible total, so it counts for nothing rather than counting as zero.
-const BYPASS_MARK = 'B';
+import {
+  parseBypassInput,
+  formatBypassHydrated,
+  formatBypassCsvCell,
+  UNGRADED_MARK,
+  BYPASS_MARK,
+} from '../utils/bypassInput';
+import { downloadCsvText } from '../utils/exportCsv';
 
 // Lab categories a reference may point at. Only categories that already hold
 // activities are offered, so the reference builder never shows an empty target.
@@ -283,8 +286,14 @@ const LabMarksSheet = () => {
             // rows written before that flag existed. Guessing from the value
             // alone (treating 0 as "ungraded") erased legitimate zero scores.
             const hasScore = isRowGraded({ ...item, obtainedMarks: rawStored });
+            const hasStored = rawStored !== undefined && rawStored !== null &&
+              String(rawStored).trim() !== '' && String(rawStored).trim() !== UNGRADED_MARK;
             isBypassed = !!item.isBypassed;
-            obtained = isBypassed ? BYPASS_MARK : (item.isAbsent ? 'A' : (hasScore ? rawStored : UNGRADED_MARK));
+            // A bypassed lab row keeps its actual score: show "4.5 B" so staff
+            // still see the mark while it is visibly flagged as excluded.
+            obtained = isBypassed
+              ? formatBypassHydrated(hasStored ? rawStored : null)
+              : (item.isAbsent ? 'A' : (hasScore ? rawStored : UNGRADED_MARK));
             isAbsent = !!item.isAbsent;
             // Blank (not 0) for a never-viva-scored row, so an outstanding viva is
             // visibly outstanding rather than looking like a deliberate zero.
@@ -329,9 +338,7 @@ const LabMarksSheet = () => {
   }, [labroomId, category, itemId, fetchSheetData]);
 
   const handleInputChange = (studentId, value) => {
-    const upper = value.trim().toUpperCase();
-    const isAbs = upper === 'A';
-    const isByp = upper === BYPASS_MARK;
+    const parsed = parseBypassInput(value);
 
     setErrorStudentIds(prev => {
       if (!prev.size || !prev.has(studentId)) return prev;
@@ -346,8 +353,8 @@ const LabMarksSheet = () => {
         ...prev[studentId],
         obtainedMarks: value,
         // A and B are mutually exclusive states.
-        isAbsent: isAbs,
-        isBypassed: isByp
+        isAbsent: parsed.absent,
+        isBypassed: parsed.bypass
       }
     }));
   };
@@ -363,6 +370,8 @@ const LabMarksSheet = () => {
       const val = String(current.obtainedMarks ?? '').trim();
       // '0' is deliberately NOT cleared: it is a legitimate score, and wiping
       // it on focus silently turned real zeros back into ungraded on save.
+      // A standalone 'B' is cleared so a bare bypassed box can be overwritten;
+      // "4.5 B" stays intact because it carries the actual mark.
       if (val === UNGRADED_MARK || val.toUpperCase() === BYPASS_MARK) {
         return {
           ...prev,
@@ -511,21 +520,22 @@ const LabMarksSheet = () => {
       // "Graded" means a real score that is neither absent nor bypassed - only
       // those rows need a viva once the gate is on.
       const isGradedRow = (data) => {
-        const rawVal = String(data.obtainedMarks ?? '').trim();
-        if (rawVal === '' || rawVal === UNGRADED_MARK) return false;
-        if (rawVal.toUpperCase() === 'A') return false;
-        if (rawVal.toUpperCase() === BYPASS_MARK) return false;
-        return true;
+        const parsed = parseBypassInput(data.obtainedMarks);
+        if (parsed.ungraded || parsed.absent || parsed.bypass) return false;
+        return parsed.valid && parsed.hasValue;
       };
 
       const invalidIds = new Set();
       Object.entries(markInputs).forEach(([studentId, data]) => {
-        const rawVal = String(data.obtainedMarks ?? '').trim();
-        if (rawVal === '' || rawVal === UNGRADED_MARK) return; // ungraded is allowed
-        if (rawVal.toUpperCase() === 'A') return; // absent is allowed
-        if (rawVal.toUpperCase() === BYPASS_MARK) return; // bypassed is allowed
-        const num = Number(rawVal);
-        if (isNaN(num) || num < 0 || num > parsedTotalMarks) {
+        const parsed = parseBypassInput(data.obtainedMarks);
+        if (parsed.ungraded || parsed.absent) return; // ungraded / absent is allowed
+        if (parsed.bypass && !parsed.hasValue) return; // bare B preserves the stored mark
+        if (!parsed.valid || !parsed.hasValue) {
+          invalidIds.add(studentId);
+          return;
+        }
+        const num = parsed.value;
+        if (!Number.isFinite(num) || num < 0 || num > parsedTotalMarks) {
           invalidIds.add(studentId);
         }
       });
@@ -557,16 +567,18 @@ const LabMarksSheet = () => {
         })
         .map(([studentId, data]) => {
           const rawVal = String(data.obtainedMarks).trim();
-          const upper = rawVal.toUpperCase();
-          const isAbs = data.isAbsent || upper === 'A';
-          const isByp = !isAbs && (data.isBypassed || upper === BYPASS_MARK);
+          const parsed = parseBypassInput(rawVal);
+          const isAbs = data.isAbsent || parsed.absent;
+          const isByp = !isAbs && (parsed.bypass || data.isBypassed);
           const viva = normalizeVivaScore(vivaInputs[studentId]);
+          // "4.5 B" submits its numeric value plus isBypassed; a bare "B" sends
+          // the literal sentinel so the server keeps the score already stored.
+          const numeric = parsed.hasValue ? parsed.value : null;
           return {
             studentId,
-            // 'B' is sent as the literal sentinel - the server decides whether the
-            // bypass is allowed and rejects it when the limit is already met.
-            obtainedMarks: isAbs ? 'A' : (isByp ? BYPASS_MARK : Number(rawVal)),
+            obtainedMarks: isAbs ? 'A' : (numeric !== null ? numeric : BYPASS_MARK),
             isAbsent: isAbs,
+            isBypassed: isByp,
             // Viva scores travel even while the multiplier is OFF, so the server
             // keeps them stored: switching the gate off hides the column but must
             // never erase the scores - flipping it back on restores them.
@@ -702,19 +714,25 @@ const LabMarksSheet = () => {
         const roll = student.rollNo || 'N/A';
         const name = `"${(student.name || '').replace(/"/g, '""')}"`;
         const rawMark = String(inputData.obtainedMarks ?? '').trim();
-        const isUngraded = rawMark === '' || rawMark === UNGRADED_MARK;
-        const isBypassed = !isUngraded && (inputData.isBypassed || rawMark.toUpperCase() === BYPASS_MARK);
-        const score = inputData.isAbsent ? 'Absent' : (isBypassed ? 'Bypassed' : (isUngraded ? 'Ungraded' : rawMark));
-        const status = inputData.isAbsent ? 'Absent' : (isBypassed ? 'Bypassed' : (isUngraded ? 'Ungraded' : 'Graded'));
+        const parsedMark = parseBypassInput(rawMark);
+        const isUngraded = parsedMark.ungraded;
+        const isAbsentRow = !!inputData.isAbsent || parsedMark.absent;
+        const isBypassed = !isUngraded && !isAbsentRow && (parsedMark.bypass || !!inputData.isBypassed);
+        const numericMark = parsedMark.hasValue ? parsedMark.value : null;
+        const displayMark = numericMark !== null ? numericMark : rawMark;
+        // CSV cells cannot carry a real fill, so a yellow marker retains the
+        // actual mark and makes the bypass unmistakable in the exported file.
+        const score = isAbsentRow ? 'Absent' : (isBypassed ? formatBypassCsvCell(displayMark) : (isUngraded ? 'Ungraded' : rawMark));
+        const status = isAbsentRow ? 'Absent' : (isBypassed ? 'Bypassed (excluded from totals)' : (isUngraded ? 'Ungraded' : 'Graded'));
 
         // Carry the viva and the adjusted figure so the exported sheet explains
         // the grade rather than just restating it.
         const vivaValue = normalizeVivaScore(vivaInputs[studentId]);
         const refPreview = refGradingEnabled
           ? computeRefPreview({
-              ownMarks: rawMark,
+              ownMarks: numericMark !== null ? numericMark : rawMark,
               ownTotal: totalMarks,
-              isAbsent: inputData.isAbsent,
+              isAbsent: isAbsentRow,
               isBypassed,
               refs: refRows,
               refDoc: refDocsByStudent[studentId] || null,
@@ -724,10 +742,10 @@ const LabMarksSheet = () => {
             })
           : null;
         const finalValue = refGradingEnabled
-          ? (inputData.isAbsent || isBypassed || isUngraded ? null : refPreview.finalObtained)
+          ? (isAbsentRow || isBypassed || isUngraded ? null : refPreview.finalObtained)
           : rowFinalMarks({
-              obtainedMarks: rawMark,
-              isAbsent: inputData.isAbsent,
+              obtainedMarks: numericMark !== null ? numericMark : rawMark,
+              isAbsent: isAbsentRow,
               isBypassed,
               isUngraded,
               vivaEnabled: hasViva,
@@ -740,13 +758,8 @@ const LabMarksSheet = () => {
         csvContent += `${vivaCols}${roll},${name},${score},${totalMarks},${status}\r\n`;
       });
 
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement("a");
-      link.setAttribute("href", encodedUri);
-      link.setAttribute("download", `${labroom?.labName || 'Lab'}_${itemTitle || itemId}_Marks.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      csvContent += '\r\n"Legend: 🟨 yellow-marked entries are bypassed for that student (actual marks retained, excluded from totals)."\r\n';
+      downloadCsvText(`${labroom?.labName || 'Lab'}_${itemTitle || itemId}_Marks.csv`, csvContent);
       showToast('Excel/CSV sheet downloaded successfully!');
     } catch {
       showToast('Failed to export spreadsheet.');
@@ -765,14 +778,16 @@ const LabMarksSheet = () => {
       const id = student._id.toString();
       const input = markInputs[id] || {};
       const raw = String(input.obtainedMarks ?? '').trim();
-      const isUngraded = raw === UNGRADED_MARK || raw === '';
-      const isAbsent = !!input.isAbsent || raw.toUpperCase() === 'A';
-      const isBypassed = !!input.isBypassed || raw.toUpperCase() === BYPASS_MARK;
+      const parsed = parseBypassInput(raw);
+      const isUngraded = parsed.ungraded;
+      const isAbsent = !!input.isAbsent || parsed.absent;
+      const isBypassed = !isAbsent && !isUngraded && (parsed.bypass || !!input.isBypassed);
+      const numeric = parsed.hasValue ? parsed.value : null;
       const marks = refGradingEnabled
-        ? (isAbsent || isBypassed || isUngraded
+        ? (isAbsent || isBypassed || isUngraded || numeric === null
             ? null
             : computeRefPreview({
-                ownMarks: raw,
+                ownMarks: numeric,
                 ownTotal: totalMarks,
                 isAbsent,
                 isBypassed,
@@ -783,7 +798,7 @@ const LabMarksSheet = () => {
                 ownWeightage,
               }).finalObtained)
         : rowFinalMarks({
-            obtainedMarks: raw,
+            obtainedMarks: numeric !== null ? numeric : raw,
             isAbsent,
             isBypassed,
             isUngraded,
@@ -1048,7 +1063,7 @@ const LabMarksSheet = () => {
             <div className="lm-inset flex flex-wrap items-center gap-2 p-3 sm:p-3.5 text-[10px] font-mono text-slate-400">
               <span className="lm-badge border-dashed border-amber-500/40 text-amber-300">-99 = Ungraded</span>
               <span className="lm-badge border-red-500/40 text-red-300">A = Absent</span>
-      <span className="lm-badge border-stone-500/50 text-stone-300">B = Bypassed (excluded from grade)</span>
+              <span className="lm-badge border-amber-400/60 bg-amber-500/10 text-yellow-200">4.5 B = Bypassed (actual mark kept, excluded from totals)</span>
               <span className="lm-badge text-slate-500">0 = Scored zero</span>
               {hasViva && (
                 <span className="lm-badge border-emerald-500/40 text-emerald-300">Final = marks × viva ÷ 10, rounded up</span>
@@ -1096,15 +1111,17 @@ const LabMarksSheet = () => {
                       const inputData = markInputs[studentId] || { obtainedMarks: UNGRADED_MARK, isAbsent: false, isBypassed: false, file: {} };
 
                       const rawMarkValue = String(inputData.obtainedMarks ?? '').trim();
-                      const isUngradedDisplay = rawMarkValue === UNGRADED_MARK;
+                      const parsedMark = parseBypassInput(rawMarkValue);
+                      const isUngradedDisplay = parsedMark.ungraded;
                       const isBypassDisplay = !inputData.isAbsent && !isUngradedDisplay &&
-                        (inputData.isBypassed || rawMarkValue.toUpperCase() === BYPASS_MARK);
+                        (parsedMark.bypass || !!inputData.isBypassed);
+                      const numericMarkValue = parsedMark.hasValue ? parsedMark.value : null;
 
-                      // Bypassed boxes glow brown so they read as "excluded from the
-                      // grade" rather than "scored zero", and stay distinct from
-                      // absent (red) and ungraded (amber).
+                      // Bypassed boxes glow yellow/amber so they read as "excluded
+                      // from the grade, actual mark retained", and stay distinct from
+                      // absent (red) and ungraded (amber outline).
                       const markCellClass = isBypassDisplay
-                        ? 'lm-mark-bypass border-stone-400/70 text-stone-100 bg-stone-800/60 font-semibold'
+                        ? 'lm-mark-bypass border-amber-300/80 text-yellow-50 bg-amber-900/40 font-semibold'
                         : inputData.isAbsent
                           ? 'border-red-500/70 text-red-300 bg-red-950/40'
                           : isUngradedDisplay
@@ -1122,7 +1139,7 @@ const LabMarksSheet = () => {
                       const refRowInactive = isUngradedDisplay || inputData.isAbsent || isBypassDisplay;
                       const refPreview = refGradingEnabled
                         ? computeRefPreview({
-                            ownMarks: rawMarkValue,
+                            ownMarks: numericMarkValue !== null ? numericMarkValue : rawMarkValue,
                             ownTotal: totalMarks,
                             isAbsent: inputData.isAbsent,
                             isBypassed: isBypassDisplay,
@@ -1136,7 +1153,7 @@ const LabMarksSheet = () => {
                       const finalValue = refGradingEnabled
                         ? (refRowInactive ? null : refPreview.finalObtained)
                         : rowFinalMarks({
-                            obtainedMarks: rawMarkValue,
+                            obtainedMarks: numericMarkValue !== null ? numericMarkValue : rawMarkValue,
                             isAbsent: inputData.isAbsent,
                             isBypassed: isBypassDisplay,
                             isUngraded: isUngradedDisplay,

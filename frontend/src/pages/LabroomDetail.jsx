@@ -1627,6 +1627,9 @@ const LabroomDetail = () => {
     const studentsInLab = activeStudents.find(s => (s._id || s)?.toString() === studentId?.toString());
 
     const categPcts = calculateStudentPercentages(marksDoc);
+    const hasBypassed = Object.values(marksDoc || {}).some(
+      (entries) => Array.isArray(entries) && entries.some((e) => e?.isBypassed)
+    );
     setProfileStudent({
       _id: student?._id || studentId,
       name: student?.name || studentsInLab?.name || 'Unknown Student',
@@ -1639,6 +1642,7 @@ const LabroomDetail = () => {
       letterGrade: found?.letterGrade || marksDoc.letterGrade || '',
       gradePoint: Number(found?.gradePoint ?? marksDoc.gradePoint ?? 0) || 0,
       categories: categPcts.categories,
+      hasBypassed,
       marksDoc
     });
     setIsStudentProfileModalOpen(true);
@@ -2535,7 +2539,9 @@ const LabroomDetail = () => {
                     return (
                       <div
                         key={idx}
-                        className="lm-card-flat hover:border-white/20 hover:-translate-y-px p-4 sm:p-5 space-y-4 transition-all flex flex-col justify-between"
+                        className={`lm-card-flat hover:border-white/20 hover:-translate-y-px p-4 sm:p-5 space-y-4 transition-all flex flex-col justify-between ${
+                          user?.role === 'STUDENT' && studentItemScore?.isBypassed ? 'lm-card-bypassed' : ''
+                        }`}
                       >
                         <div className="space-y-3">
                           <div className="flex items-center justify-between gap-3">
@@ -2596,8 +2602,8 @@ const LabroomDetail = () => {
                                     </span>
                                   )}
                                   {studentItemScore?.isBypassed && (
-                                    <span className="block text-[9px] sm:text-[10px] text-amber-300/80 font-normal leading-snug">
-                                      Not counted towards your final result. Your entered marks are preserved.
+                                    <span className="block text-[10px] sm:text-[11px] text-emerald-200 font-semibold leading-snug rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-2 py-1.5 mt-1">
+                                      The marks of this {cat} activity have been dropped for you and will not count toward your final sessional weightage. Your actual marks ({obtained} / {total}) remain shown above.
                                     </span>
                                   )}
                                   {gradedBy && (
@@ -2615,12 +2621,11 @@ const LabroomDetail = () => {
                                 <div>
                                   <span className="text-[10px] sm:text-xs text-slate-400 uppercase block font-extrabold tracking-wider">Your %</span>
                                   <span className="font-mono text-blue-400 font-black text-sm break-words">
-                                    {/* Absent is a real 0%, not missing data - showing "N/A" hid a genuine zero. */}
-                                     {studentItemScore
-                                        ? studentItemScore.isBypassed
-                                          ? 'Bypassed'
-                                          : `${studentPercentage}%`
-                                        : 'Pending'}
+                                    {/* Absent is a real 0%, not missing data - showing "N/A" hid a genuine zero.
+                                        Bypassed marks stay visible as-is; the notice above explains they are excluded. */}
+                                    {studentItemScore
+                                       ? `${studentPercentage}%`
+                                       : 'Pending'}
                                   </span>
                                 </div>
                                 <div className="pt-1 border-t border-white/5 space-y-1">
@@ -2849,6 +2854,11 @@ const LabroomDetail = () => {
                 <PencilSquareIcon className="w-4 h-4 text-orange-300 shrink-0" />
                 Marks in All Activities
               </h5>
+              {profileStudent.hasBypassed && (
+                <p className="mb-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[10px] leading-snug text-amber-200">
+                  Yellow-highlighted marks are bypassed for this student (actual marks retained, excluded from totals).
+                </p>
+              )}
               <div className="space-y-3 max-h-[32vh] overflow-y-auto pr-1">
                 {sessionalActivitiesList.map((act) => {
                   const targetKey = getCategoryTargetKey(act.category);
@@ -2868,6 +2878,7 @@ const LabroomDetail = () => {
                       {itemsList.map((item, idx) => {
                         const score = (Array.isArray(catScores) ? catScores : []).find(s => s.title?.trim().toLowerCase() === item.title?.trim().toLowerCase());
                         const obtained = score && !score.isAbsent ? effectiveMarks(score) : null;
+                        const isBypassedRow = !!score?.isBypassed;
                         const total = Number(item.totalMarks || 0);
                         const vivaNote = score?.hasViva && !score.isAbsent
                           ? ` (${score.obtainedMarks} raw × viva ${score.vivaMarks}/10)`
@@ -2881,8 +2892,9 @@ const LabroomDetail = () => {
                         return (
                           <div key={idx} className="flex items-center justify-between gap-2 text-xs">
                             <span className="text-slate-300 truncate min-w-0">{item.title}</span>
-                            <span className={`font-mono font-bold shrink-0 ml-2 ${obtained === null ? 'text-slate-600' : score.isAbsent ? 'text-amber-400' : 'text-emerald-400'}`}>
+                            <span className={`font-mono font-bold shrink-0 ml-2 ${isBypassedRow ? 'text-amber-300' : obtained === null ? 'text-slate-600' : score.isAbsent ? 'text-amber-400' : 'text-emerald-400'}`}>
                               {score && score.isAbsent ? 'ABSENT' : obtained === null ? 'Ungraded' : `${obtained} / ${total}`}
+                              {isBypassedRow && <span className="block text-[9px] text-amber-300/90 font-normal leading-snug">Bypassed · excluded from totals</span>}
                               {vivaNote && <span className="block text-[9px] text-slate-400 font-normal leading-snug">{vivaNote.trim()}</span>}
                               {refNote && <span className="block text-[9px] text-slate-400 font-normal leading-snug whitespace-normal max-w-[16rem]">{refNote.trim()}</span>}
                             </span>

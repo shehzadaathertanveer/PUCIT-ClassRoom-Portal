@@ -31,8 +31,11 @@ function itemPercentage(item) {
   const total = Number(item.totalMarks) || 0;
   const absent = !!item.isAbsent;
   const bypassed = !!item.isBypassed;
-  if (bypassed || total <= 0) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
+  if (total <= 0) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
   if (absent) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
+  // A bypassed source keeps its actual percentage so a bypassed dependent
+  // activity can still display its real marks; the contribution itself is
+  // excluded by the !meta.bypassed guard below.
   const obtained = Number(item.vivaAdjustedMarks ?? item.obtainedMarks ?? 0);
   const pct = Math.max(0, Math.min(100, (obtained / total) * 100));
   return { pct, obtained, total, missing: false, absent, bypassed };
@@ -48,7 +51,6 @@ function computeReferencedMarks(args = {}) {
   const refs = Array.isArray(args.refs) ? args.refs : [];
   const total = Number(args.ownTotal ?? args.totalMarks ?? 0);
   const ownIsAbsent = !!(args.isAbsent ?? args.ownIsAbsent);
-  const ownIsBypassed = !!args.isBypassed || !!args.ownIsBypassed;
   const hasViva = !!args.hasViva;
   const vivaMarks = args.vivaMarks;
   const refMarkDoc = args.refMarkDoc || (args.refDocsByStudent && args.studentId ? args.refDocsByStudent.get(String(args.studentId)) : null);
@@ -75,6 +77,8 @@ function computeReferencedMarks(args = {}) {
       contribution: Number(contribution.toFixed(4)),
       isFuture: !!ref.isFuture,
       missing,
+      absent: meta.absent,
+      bypassed: meta.bypassed,
     });
   }
 
@@ -82,7 +86,9 @@ function computeReferencedMarks(args = {}) {
   let ownContribution = 0;
   let ownObtained = 0;
   const ownWeightage = Math.max(0, Math.min(100, Number(args.ownWeightage ?? (100 - refs.reduce((s,r)=>s+(Number(r.weightage)||0),0))) || 0));
-  if (!ownIsAbsent && !ownIsBypassed) {
+  // A bypassed row still computes its own slice normally; only the final
+  // weighting excludes the activity.
+  if (!ownIsAbsent) {
     const rawOwn = Number(args.ownMarks ?? args.ownRaw ?? args.ownObtained ?? 0);
     ownObtained = Math.max(0, rawOwn);
     const ownEffective = hasViva ? applyVivaMultiplier(ownObtained, vivaMarks) : ownObtained;
@@ -96,7 +102,7 @@ function computeReferencedMarks(args = {}) {
   return { finalObtained, breakdown, ownContribution: Number(ownContribution.toFixed(4)), ownObtained, ownWeightage };
 }
 
-async function recalcDependentRefs({ model, roomField, roomId, sourceCategoryKey, sourceTitle }) {
+async function recalcDependentRefs({ model, roomField, roomId, sourceCategoryKey, sourceTitle, beforeSave }) {
   const srcKey = normKey(sourceCategoryKey);
   const srcTitle = norm(sourceTitle);
   if (!srcKey || !srcTitle || !roomId) return 0;
@@ -109,7 +115,7 @@ async function recalcDependentRefs({ model, roomField, roomId, sourceCategoryKey
     const visit = (item) => {
       if (!item || !item.refGradingEnabled || !Array.isArray(item.gradingRefs) || item.gradingRefs.length === 0) return;
       const depends = item.gradingRefs.some((r) => normKey(r.categoryKey) === srcKey && norm(r.itemTitle) === srcTitle);
-      if (!depends || item.isBypassed) return;
+      if (!depends) return;
       const own = Number(item.ownObtainedMarks);
       if (!Number.isFinite(own) && !item.isAbsent) return; // legacy row without split; avoid guessing
       const ownMarks = Number.isFinite(own) ? own : 0;
@@ -134,7 +140,14 @@ async function recalcDependentRefs({ model, roomField, roomId, sourceCategoryKey
     for (const cat of (doc.customActivities || [])) {
       for (const item of (cat.items || [])) visit(item);
     }
-    if (dirty) { doc.markModified('customActivities'); await doc.save(); changedCount++; }
+    if (dirty) {
+      // Models without a grade pre-save hook (LabMark) refresh their cached
+      // weighted grade here, before the recalculated marks are persisted.
+      if (typeof beforeSave === 'function') beforeSave(doc);
+      doc.markModified('customActivities');
+      await doc.save();
+      changedCount++;
+    }
   }
   return changedCount;
 }
