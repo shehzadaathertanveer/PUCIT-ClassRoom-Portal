@@ -26,11 +26,15 @@ import { useSmartBack } from '../utils/navigation';
 import {
   parseBypassInput,
   formatBypassHydrated,
-  formatBypassCsvCell,
   UNGRADED_MARK,
   BYPASS_MARK,
 } from '../utils/bypassInput';
-import { downloadCsvText } from '../utils/exportCsv';
+import {
+  buildXlsxWorkbook,
+  computeXlsxWidths,
+  estimateTextRowHeight,
+  downloadXlsx,
+} from '../utils/xlsxExport';
 
 // Categories a classroom reference can point at. Only ones that already hold
 // activities are offered, so the reference builder never presents a dead end.
@@ -707,18 +711,37 @@ const MarksSheet = () => {
 
   const handleExportToExcel = () => {
     try {
-      let csvContent = "data:text/csv;charset=utf-8,";
-      // The viva and final columns only exist when the gate is on, so a plain
-      // sheet exports exactly what it always did.
-      if (hasViva) csvContent += "Viva (0-10 / A),";
-      if (hasViva || refGradingEnabled) csvContent += `Final Marks (after ${refGradingEnabled ? 'refs' : 'viva'}),`;
-      csvContent += "Roll Number,Student Name,Marks Obtained,Total Marks,Status\r\n";
+      const showViva = hasViva;
+      const showFinal = hasViva || refGradingEnabled;
+      const { roll: rollWidth, nameHalf, nameTotal } = computeXlsxWidths(
+        students,
+        (s) => s.rollNo || ''
+      );
+
+      const headerCells = [
+        { value: 'Roll Number', style: 'header' },
+        { value: 'Student Name', style: 'header', colSpan: 2 },
+      ];
+      if (showViva) headerCells.push({ value: 'Viva (0-10 / A)', style: 'header' });
+      if (showFinal) {
+        headerCells.push({
+          value: `Final Marks (after ${refGradingEnabled ? 'refs' : 'viva'})`,
+          style: 'header',
+        });
+      }
+      headerCells.push(
+        { value: 'Marks Obtained', style: 'header' },
+        { value: 'Total Marks', style: 'header' },
+        { value: 'Status', style: 'header' }
+      );
+      const totalColumns = headerCells.reduce((sum, c) => sum + (c.colSpan || 1), 0);
+      const rows = [headerCells];
+      let hasBypassedRows = false;
 
       students.forEach(student => {
         const studentId = student._id.toString();
         const inputData = markInputs[studentId] || { obtainedMarks: '', isAbsent: false };
         const roll = student.rollNo || 'N/A';
-        const name = `"${(student.name || '').replace(/"/g, '""')}"`;
         const rawMark = String(inputData.obtainedMarks ?? '').trim();
         const parsedMark = parseBypassInput(rawMark);
         const isUngraded = parsedMark.ungraded;
@@ -726,10 +749,10 @@ const MarksSheet = () => {
         const isBypassed = !isUngraded && !isAbsentRow && (parsedMark.bypass || !!inputData.isBypassed);
         const numericMark = parsedMark.hasValue ? parsedMark.value : null;
         const displayMark = numericMark !== null ? numericMark : rawMark;
-        // CSV cells cannot carry a real fill, so a yellow marker retains the
-        // actual mark and makes the bypass unmistakable in the exported file.
-        const score = isAbsentRow ? 'Absent' : (isBypassed ? formatBypassCsvCell(displayMark) : (isUngraded ? 'Ungraded' : rawMark));
-        const status = isAbsentRow ? 'Absent' : (isBypassed ? 'Bypassed (excluded from totals)' : (isUngraded ? 'Ungraded' : 'Graded'));
+        if (isBypassed) hasBypassedRows = true;
+        const status = isAbsentRow
+          ? 'Absent'
+          : (isBypassed ? 'Bypassed (excluded from totals)' : (isUngraded ? 'Ungraded' : 'Graded'));
 
         // Export the raw marks AND the viva-adjusted figure, so the spreadsheet
         // explains the grade instead of just restating it.
@@ -757,16 +780,59 @@ const MarksSheet = () => {
               vivaEnabled: hasViva,
               vivaMarks: vivaValue
             });
-        const vivaCells = hasViva ? `${vivaValue === null ? '' : vivaValue},` : '';
-        const finalCell = (hasViva || refGradingEnabled) ? `${finalValue === null ? '' : finalValue},` : '';
-        const vivaCols = `${vivaCells}${finalCell}`;
 
-        csvContent += `${vivaCols}${roll},${name},${score},${totalMarks},${status}\r\n`;
+        const cells = [
+          { value: roll, style: 'text' },
+          { value: student.name || '', style: 'name', colSpan: 2 },
+        ];
+        if (showViva) cells.push({ value: vivaValue === null ? '' : vivaValue, style: 'center' });
+        if (showFinal) cells.push({ value: finalValue === null ? '' : finalValue, style: 'center' });
+        if (isAbsentRow) {
+          cells.push({ value: 'Absent', style: 'center' });
+        } else if (isBypassed) {
+          // Whole-cell yellow fill replaces the old emoji marker; the actual mark
+          // is retained, matching the on-screen marksheet.
+          cells.push({ value: displayMark, style: 'bypass' });
+        } else {
+          cells.push({ value: isUngraded ? 'Ungraded' : rawMark, style: 'center' });
+        }
+        cells.push(
+          { value: totalMarks, style: 'center' },
+          { value: status, style: 'text' }
+        );
+        rows.push({
+          cells,
+          height: estimateTextRowHeight(student.name || '', nameTotal),
+        });
       });
 
-      csvContent += '\r\n"Legend: 🟨 yellow-marked entries are bypassed for that student (actual marks retained, excluded from totals)."\r\n';
-      downloadCsvText(`${classroom?.className || 'Class'}_${itemTitle || itemId}_Marks.csv`, csvContent);
-      showToast('Excel/CSV sheet downloaded successfully!');
+      if (hasBypassedRows) {
+        rows.push(null);
+        rows.push([{
+          value: 'Legend: Yellow cells are bypassed for that student (actual marks retained, excluded from totals).',
+          style: 'legend',
+          colSpan: totalColumns,
+        }]);
+      }
+
+      const columns = [
+        { width: rollWidth },
+        { width: nameHalf },
+        { width: nameHalf },
+        ...(showViva ? [{ width: 14 }] : []),
+        ...(showFinal ? [{ width: 18 }] : []),
+        { width: 16 },
+        { width: 12 },
+        { width: 30 },
+      ];
+
+      const workbook = buildXlsxWorkbook({
+        sheetName: itemTitle || itemId || 'Marksheet',
+        columns,
+        rows,
+      });
+      downloadXlsx(`${classroom?.className || 'Class'}_${itemTitle || itemId}_Marks.xlsx`, workbook);
+      showToast('Excel sheet downloaded successfully!');
     } catch {
       showToast('Failed to export spreadsheet.');
     }
@@ -939,9 +1005,10 @@ const MarksSheet = () => {
             </div>
 
             {/* Evaluation meta + top actions */}
-            <div className="flex flex-col lg:flex-row items-stretch lg:items-end justify-between gap-4">
-              <div className="w-full lg:w-1/3 min-w-0">
-                <label className="block lm-eyebrow text-orange-300 mb-1.5">Evaluation Title</label>
+            <div className="flex flex-col gap-4 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-end gap-4 min-w-0">
+                <div className="w-full sm:flex-1 sm:min-w-[12rem] min-w-0">
+                  <label className="block lm-eyebrow text-orange-300 mb-1.5">Evaluation Title</label>
                 <input
                   type="text"
                   value={itemTitle}
@@ -951,7 +1018,7 @@ const MarksSheet = () => {
                   className="lm-field w-full min-w-0 text-xs sm:text-sm"
                 />
               </div>
-              <div className="w-full lg:w-1/4 min-w-0">
+              <div className="w-full sm:w-36 min-w-0">
                 <label className="block lm-eyebrow text-orange-300 mb-1.5">Total Marks</label>
                 <input
                   type="number"
@@ -966,7 +1033,7 @@ const MarksSheet = () => {
               {/* Toggle lives on the sheet too, so a teacher can turn the viva on
                   for an activity created before this feature existed without
                   having to delete and recreate it. */}
-              <div className="w-full lg:w-1/4 min-w-0">
+              <div className="w-full sm:w-44 min-w-0">
                 <label className="block lm-eyebrow text-orange-300 mb-1.5">Viva Multiplier</label>
                 <button
                   type="button"
@@ -982,7 +1049,7 @@ const MarksSheet = () => {
                   </span>
                 </button>
               </div>
-              <div className="w-full lg:w-1/4 min-w-0">
+              <div className="w-full sm:w-48 min-w-0">
                 <label className="block lm-eyebrow text-orange-300 mb-1.5">Referenced Grading</label>
                 <button type="button" role="switch" aria-checked={refGradingEnabled} disabled={!isEditing}
                   onClick={() => { if(!isEditing) return; setRefGradingEnabled(v=>!v); }}
@@ -991,7 +1058,8 @@ const MarksSheet = () => {
                   <span className="text-[10px] text-slate-400 hidden sm:inline">{refGradingEnabled ? `${ownWeightage}% own + refs` : 'normal grading'}</span>
                 </button>
               </div>
-              <div className="w-full lg:w-auto min-w-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              </div>
+              <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 min-w-0">
                 {!isEditing ? (
                   <button
                     type="button"

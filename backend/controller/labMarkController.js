@@ -14,7 +14,8 @@ const { deleteAssignmentById } = require('./assignmentController');
 const { syncAutoAttendanceForRoom } = require('./attendanceController');
 const { computeReferencedMarks, recalcDependentRefs } = require('../utils/refGrading');
 const { syncMarksToLinked, clearSyncedFromLinked, renamePairTitle, removePairedActivity } = require('../utils/linking');
-const { partitionRoster, csvCell, csvPad, rosterWidths, blankRow } = require('../utils/exportCsv');
+const { partitionRoster } = require('../utils/exportCsv');
+const { buildXlsxWorkbook, computeXlsxWidths, estimateTextRowHeight } = require('../utils/xlsxExport');
 const { applyVivaMultiplier, normalizeVivaScore, withVivaAdjusted, effectiveMarks, VIVA_MAX } = require('../utils/viva');
 
 const VALID_STANDARD_CATEGORIES = [
@@ -526,7 +527,7 @@ exports.getLabroomAnalytics = catchAsync(async (req, res, next) => {
 });
 
 // =============================================================================
-// 1.4 EXPORT COMPLETE LAB RESULT SHEET AS CSV FILE DOWNLOAD
+// 1.4 EXPORT COMPLETE LAB RESULT SHEET AS XLSX WORKBOOK DOWNLOAD
 // =============================================================================
 exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
   const { labroomId } = req.params;
@@ -569,25 +570,42 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
   // Roster mode needs nothing but the two identity columns.
   if (mode === 'roster') {
     const { regular, addDrop } = partitionRoster(students, labroom.sectionPrefix, getStudentId);
-    const widths = rosterWidths([...regular, ...addDrop], getStudentId);
-    const rows = [
-      `${csvCell('Roll / Reg No')},${csvCell('Student Name')}`
-    ];
+    const { roll: rollWidth, nameHalf, nameTotal } = computeXlsxWidths(
+      [...regular, ...addDrop],
+      getStudentId
+    );
+    const rows = [[
+      { value: 'Roll / Reg No', style: 'header' },
+      { value: 'Student Name', style: 'header', colSpan: 2 },
+    ]];
     const emit = (list) => {
       list.forEach((st) => {
-        rows.push(
-          `${csvPad(st.rollNo || st.registrationNo || 'N/A', widths.roll)},${csvPad(st.name || 'Unknown', widths.name)}`
-        );
+        rows.push({
+          cells: [
+            { value: st.rollNo || st.registrationNo || 'N/A', style: 'text' },
+            { value: st.name || 'Unknown', style: 'name', colSpan: 2 },
+          ],
+          height: estimateTextRowHeight(st.name || 'Unknown', nameTotal),
+        });
       });
     };
     emit(regular);
     if (addDrop.length > 0) {
-      rows.push('');
+      rows.push(null);
       emit(addDrop);
     }
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename=${safeName}_Roster.csv`);
-    return res.status(200).send(rows.join('\n'));
+    const workbook = buildXlsxWorkbook({
+      sheetName: `${labroom.labName || 'Lab'} Roster`,
+      columns: [
+        { width: rollWidth },
+        { width: nameHalf },
+        { width: nameHalf },
+      ],
+      rows,
+    });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}_Roster.xlsx"`);
+    return res.status(200).send(workbook);
   }
 
   // "current" mode keeps only activities with marks actually entered, so a
@@ -601,26 +619,42 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
   const configuredActivities =
     mode === 'current' ? allActivities.filter((a) => hasEntered(a.targetKey)) : allActivities;
 
-  const csvRows = [];
-  const headerRow = ['Roll / Reg No', 'Student Name'];
+  const xlsxRows = [];
+  const headerCells = [
+    { value: 'Roll / Reg No', style: 'header' },
+    { value: 'Student Name', style: 'header', colSpan: 2 },
+  ];
 
   // Group 1: the raw marks behind every activity item.
   configuredActivities.forEach(({ category, items }) => {
     items.forEach(item => {
-      headerRow.push(`"${category}: ${item.title} (${item.totalMarks || 10})"`);
+      headerCells.push({
+        value: `${category}: ${item.title} (${item.totalMarks || 10})`,
+        style: 'header',
+      });
     });
   });
-  headerRow.push('');
+  headerCells.push({ value: '', style: 'header' });
   // Group 2: each activity resolved against its share of the lab total. A lab
   // activity's weight is a PERCENTAGE of the total, not marks, so its marks are
   // pct/100 * weight% * total.
   configuredActivities.forEach(({ category, weight }) => {
-    headerRow.push(`"${category} %"`, `"${category} Marks (wt ${weight}% of ${labTotal})"`, `"${category} Wt"`);
+    headerCells.push(
+      { value: `${category} %`, style: 'header' },
+      { value: `${category} Marks (wt ${weight}% of ${labTotal})`, style: 'header' },
+      { value: `${category} Wt`, style: 'header' }
+    );
   });
-  headerRow.push('');
+  headerCells.push({ value: '', style: 'header' });
   // Group 3: the result.
-  headerRow.push('"Total %"', `"Total Obtained (of ${labTotal})"`, '"Grade"', '"Grade Point"');
-  csvRows.push(headerRow.join(','));
+  headerCells.push(
+    { value: 'Total %', style: 'header' },
+    { value: `Total Obtained (of ${labTotal})`, style: 'header' },
+    { value: 'Grade', style: 'header' },
+    { value: 'Grade Point', style: 'header' }
+  );
+  const totalColumns = headerCells.reduce((sum, cell) => sum + (cell.colSpan || 1), 0);
+  xlsxRows.push(headerCells);
 
   // Resolves a percentage inside a weighted block into the marks it contributes,
   // mirroring marksFromPct on the classroom export. For a lab the weight is a
@@ -632,95 +666,124 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
   // Regular students first in ascending identifier order, add/drop students last
   // behind a blank separator so the two groups are never read as one roster.
   const { regular, addDrop } = partitionRoster(students, labroom.sectionPrefix, getStudentId);
-  const widths = rosterWidths([...regular, ...addDrop], getStudentId);
-  const totalColumns = headerRow.length;
+  const { roll: rollWidth, nameHalf, nameTotal } = computeXlsxWidths([...regular, ...addDrop], getStudentId);
+  let hasBypassedRows = false;
 
   const emitRows = (list) => {
-    list.forEach(st => {
-    const doc = markDocMap.get(st._id.toString()) || {};
-    const identifier = st.rollNo || st.registrationNo || 'N/A';
-    let rowData = [
-      csvPad(identifier, widths.roll),
-      csvPad(st.name || 'Unknown', widths.name)
-    ];
+    list.forEach((st) => {
+      const doc = markDocMap.get(st._id.toString()) || {};
+      const identifier = st.rollNo || st.registrationNo || 'N/A';
+      const rowData = [
+        { value: identifier, style: 'text' },
+        { value: st.name || 'Unknown', style: 'name', colSpan: 2 },
+      ];
 
-    configuredActivities.forEach(({ targetKey, items }) => {
-      const entries = entriesFor(doc, targetKey);
+      configuredActivities.forEach(({ targetKey, items }) => {
+        const entries = entriesFor(doc, targetKey);
 
-      items.forEach(item => {
-        const match = entries.find(
-          s => s?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()
-        );
-        // Absent, bypassed and not-yet-graded are three different states and used
-        // to all export as 0, so a sheet could not tell a real zero from an activity
-        // that never happened or was never entered.
-        if (!match) { rowData.push(''); return; }
-        // VIVA-ADJUSTED, not the raw score. The overall % further down these rows is
-        // computed from the adjusted marks, so exporting raw marks here would print
-        // components that do not add up to the total beside them.
-        const actualMark = match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? '');
-        if (match.isBypassed) {
-          // CSV has no cell fill; a clear yellow marker preserves the actual mark
-          // and makes the bypass visible.
-          rowData.push(csvCell(`🟨 ${actualMark} (Bypassed)`));
-          return;
-        }
-        if (match.isAbsent) { rowData.push('Absent(0)'); return; }
-        rowData.push(actualMark);
+        items.forEach(item => {
+          const match = entries.find(
+            s => s?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()
+          );
+          // Absent, bypassed and not-yet-graded are three different states and used
+          // to all export as 0, so a sheet could not tell a real zero from an activity
+          // that never happened or was never entered.
+          if (!match) { rowData.push({ value: '', style: 'center' }); return; }
+          // VIVA-ADJUSTED, not the raw score. The overall % further down these rows is
+          // computed from the adjusted marks, so exporting raw marks here would print
+          // components that do not add up to the total beside them.
+          const actualMark = match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? '');
+          if (match.isBypassed) {
+            hasBypassedRows = true;
+            // Whole-cell yellow fill marks the bypass; actual mark stays visible.
+            rowData.push({ value: actualMark, style: 'bypass' });
+            return;
+          }
+          if (match.isAbsent) { rowData.push({ value: 'Absent(0)', style: 'center' }); return; }
+          rowData.push({ value: actualMark, style: 'center' });
+        });
       });
-    });
 
-    rowData.push('');
+      rowData.push({ value: '', style: 'center' });
 
-    // The exported "Overall %" must be the SAME weighted percentage the leaderboard
-    // shows. This used to pool raw marks across every activity
-    // (totalObtAll / totalPossAll), which ignores the teacher's allocated weights
-    // entirely - so the sheet reported something closer to the sessional mark
-    // distribution and disagreed with the app's own overall.
-    const weighted = computeLabWeightedPercentage(labroom, doc);
+      // The exported "Overall %" must be the SAME weighted percentage the leaderboard
+      // shows. This used to pool raw marks across every activity
+      // (totalObtAll / totalPossAll), which ignores the teacher's allocated weights
+      // entirely - so the sheet reported something closer to the sessional mark
+      // distribution and disagreed with the app's own overall.
+      const weighted = computeLabWeightedPercentage(labroom, doc);
 
-    // Group 2 values: each configured activity's own percentage and the marks it
-    // contributes. categoryPercentages comes from the same helper that produced the
-    // overall figure, so the columns always reconcile with the total below them.
-    configuredActivities.forEach(({ targetKey, weight }) => {
-      const catPct = Number(weighted.categoryPercentages[targetKey] || 0);
+      // Group 2 values: each configured activity's own percentage and the marks it
+      // contributes. categoryPercentages comes from the same helper that produced the
+      // overall figure, so the columns always reconcile with the total below them.
+      configuredActivities.forEach(({ targetKey, weight }) => {
+        const catPct = Number(weighted.categoryPercentages[targetKey] || 0);
+        rowData.push(
+          { value: `${catPct.toFixed(2)}%`, style: 'center' },
+          { value: marksFromPct(catPct, weight).toFixed(2), style: 'center' },
+          { value: `${weight}%`, style: 'center' }
+        );
+      });
+
+      rowData.push({ value: '', style: 'center' });
+
+      // Group 3: the result. Grade and grade point come from the shared scale, so the
+      // sheet matches the app's leaderboard and the stored transcript. The old
+      // hand-written thresholds here used A+/A/B+ and had no grade points.
+      const graded = getGradeAndGpa(weighted.percentage);
       rowData.push(
-        `"${catPct.toFixed(2)}%"`,
-        `"${marksFromPct(catPct, weight).toFixed(2)}"`,
-        `"${weight}%"`
+        { value: `${weighted.percentage.toFixed(2)}%`, style: 'center' },
+        { value: weighted.finalMarks.toFixed(2), style: 'center' },
+        { value: graded.grade, style: 'center' },
+        { value: graded.gradePoint.toFixed(2), style: 'center' }
       );
-    });
-
-    rowData.push('');
-
-    // Group 3: the result. Grade and grade point come from the shared scale, so the
-    // sheet matches the app's leaderboard and the stored transcript. The old
-    // hand-written thresholds here used A+/A/B+ and had no grade points.
-    const graded = getGradeAndGpa(weighted.percentage);
-    rowData.push(
-      `"${weighted.percentage.toFixed(2)}%"`,
-      `"${weighted.finalMarks.toFixed(2)}"`,
-      `"${graded.grade}"`,
-      `"${graded.gradePoint.toFixed(2)}"`
-    );
-    csvRows.push(rowData.join(','));
+      xlsxRows.push({
+        cells: rowData,
+        height: estimateTextRowHeight(st.name || 'Unknown', nameTotal),
+      });
     });
   };
 
   emitRows(regular);
   if (addDrop.length > 0) {
-    csvRows.push(blankRow(totalColumns).join(','));
+    xlsxRows.push(null);
     emitRows(addDrop);
   }
+  if (hasBypassedRows) {
+    xlsxRows.push(null);
+    xlsxRows.push([{
+      value: 'Legend: Yellow cells are bypassed for that student (excluded from totals; actual marks retained).',
+      style: 'legend',
+      colSpan: totalColumns,
+    }]);
+  }
 
-  csvRows.push('');
-  csvRows.push(csvCell('Legend: 🟨 yellow-highlighted marks are bypassed for that student (excluded from totals; actual marks retained).'));
-
-  const csvString = csvRows.join('\n');
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  const columns = [
+    { width: rollWidth },
+    { width: nameHalf },
+    { width: nameHalf },
+    ...configuredActivities.flatMap(({ items }) => items.map(() => ({ width: 18 }))),
+    { width: 3 },
+    ...configuredActivities.flatMap(() => [
+      { width: 14 },
+      { width: 20 },
+      { width: 11 },
+    ]),
+    { width: 3 },
+    { width: 12 },
+    { width: 16 },
+    { width: 9 },
+    { width: 11 },
+  ];
   const suffix = mode === 'current' ? 'Current_Results' : 'Results';
-  res.setHeader('Content-Disposition', `attachment; filename=${safeName}_${suffix}.csv`);
-  return res.status(200).send(csvString);
+  const workbook = buildXlsxWorkbook({
+    sheetName: `${safeName}_${suffix}`,
+    columns,
+    rows: xlsxRows,
+  });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}_${suffix}.xlsx"`);
+  return res.status(200).send(workbook);
 });
 
 // =============================================================================

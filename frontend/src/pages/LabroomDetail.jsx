@@ -1253,9 +1253,11 @@ const LabroomDetail = () => {
       const match = disposition.match(/filename="?([^";]+)"?/i);
       const fileName = match
         ? match[1]
-        : `${labroom?.labName || 'Lab'}_${labroom?.sectionPrefix || ''}_Result_Sheet.csv`;
+        : `${labroom?.labName || 'Lab'}_${labroom?.sectionPrefix || ''}_Result_Sheet.xlsx`;
 
-      const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv;charset=utf-8;' }));
+      const url = URL.createObjectURL(new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }));
       const link = document.createElement('a');
       link.setAttribute('href', url);
       link.setAttribute('download', fileName);

@@ -20,12 +20,14 @@ import { useSmartBack } from '../utils/navigation';
 import {
   parseBypassInput,
   formatBypassHydrated,
-  formatBypassCsvCell,
   UNGRADED_MARK,
-  BYPASS_MARK,
-  BYPASS_CSV_MARKER,
 } from '../utils/bypassInput';
-import { downloadCsvText } from '../utils/exportCsv';
+import {
+  buildXlsxWorkbook,
+  computeXlsxWidths,
+  estimateTextRowHeight,
+  downloadXlsx,
+} from '../utils/xlsxExport';
 
 const normKey = (value = '') => String(value || '').trim().toLowerCase();
 
@@ -414,44 +416,89 @@ const CompleteMarksSheet = () => {
 
   const handleExportCsv = () => {
     try {
-      const header = ['Roll Number', 'Student Name', ...items.map((i) => `${i.title} (/${i.totalMarks})`), 'Total Obtained', 'Total Marks', 'Percentage'];
-      if (allocatedMarks > 0) header.push(`Solid Marks (/${allocatedMarks})`);
-      const lines = [header.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(',')];
+      const { roll: rollWidth, nameHalf, nameTotal } = computeXlsxWidths(
+        students,
+        (s) => s.rollNo || ''
+      );
+
+      const headerCells = [
+        { value: 'Roll Number', style: 'header' },
+        { value: 'Student Name', style: 'header', colSpan: 2 },
+        ...items.map((i) => ({ value: `${i.title} (/${i.totalMarks})`, style: 'header' })),
+        { value: 'Total Obtained', style: 'header' },
+        { value: 'Total Marks', style: 'header' },
+        { value: 'Percentage', style: 'header' },
+      ];
+      if (allocatedMarks > 0) {
+        headerCells.push({ value: `Solid Marks (/${allocatedMarks})`, style: 'header' });
+      }
+      const totalColumns = headerCells.reduce((sum, c) => sum + (c.colSpan || 1), 0);
+      const rows = [headerCells];
       let hasBypassed = false;
 
       students.forEach((student) => {
         const sid = String(student._id);
         const cells = edits[sid] || {};
         const summary = rowSummary(sid);
-        const values = [
-          student.rollNo || '',
-          student.name || '',
+        const rowCells = [
+          { value: student.rollNo || '', style: 'text' },
+          { value: student.name || '', style: 'name', colSpan: 2 },
           ...items.map((item) => {
             const raw = String(cells[item.key] ?? '').trim();
             const parsed = parseBypassInput(raw);
             if (parsed.bypass && !parsed.absent) {
               hasBypassed = true;
-              return formatBypassCsvCell(parsed.hasValue ? parsed.value : raw);
+              // Whole-cell yellow fill replaces the old emoji marker, with the
+              // actual mark retained in the cell.
+              return {
+                value: parsed.hasValue ? parsed.value : raw,
+                style: 'bypass',
+              };
             }
-            return raw;
+            return { value: raw, style: 'center' };
           }),
-          summary.obtained,
-          summary.max,
-          `${summary.percentage.toFixed(2)}%`,
+          { value: summary.obtained, style: 'center' },
+          { value: summary.max, style: 'center' },
+          { value: `${summary.percentage.toFixed(2)}%`, style: 'center' },
         ];
-        if (allocatedMarks > 0) values.push(summary.solidObtained.toFixed(2));
-        lines.push(values.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+        if (allocatedMarks > 0) {
+          rowCells.push({ value: summary.solidObtained.toFixed(2), style: 'center' });
+        }
+        rows.push({
+          cells: rowCells,
+          height: estimateTextRowHeight(student.name || '', nameTotal),
+        });
       });
 
       if (hasBypassed) {
-        lines.push('');
-        lines.push(`"Legend: ${BYPASS_CSV_MARKER} yellow-marked entries are bypassed for that student (actual marks retained, excluded from totals)."`);
+        rows.push(null);
+        rows.push([{
+          value: 'Legend: Yellow cells are bypassed for that student (actual marks retained, excluded from totals).',
+          style: 'legend',
+          colSpan: totalColumns,
+        }]);
       }
 
-      downloadCsvText(`${room?.className || room?.labName || 'Room'}_${displayCategory}_Complete_Marks.csv`, lines.join('\r\n'));
-      showToast('Complete marksheet CSV downloaded.');
+      const columns = [
+        { width: rollWidth },
+        { width: nameHalf },
+        { width: nameHalf },
+        ...items.map(() => ({ width: 18 })),
+        { width: 14 },
+        { width: 12 },
+        { width: 12 },
+        ...(allocatedMarks > 0 ? [{ width: 16 }] : []),
+      ];
+
+      const workbook = buildXlsxWorkbook({
+        sheetName: displayCategory || 'Complete Marksheet',
+        columns,
+        rows,
+      });
+      downloadXlsx(`${room?.className || room?.labName || 'Room'}_${displayCategory}_Complete_Marks.xlsx`, workbook);
+      showToast('Complete marksheet exported as Excel.');
     } catch {
-      showToast('Failed to export CSV.');
+      showToast('Failed to export spreadsheet.');
     }
   };
 
@@ -513,7 +560,7 @@ const CompleteMarksSheet = () => {
             <div className="flex items-center gap-2 shrink-0">
               <button type="button" onClick={handleExportCsv} className="lm-btn-ghost shrink-0 text-cyan-300 hover:text-cyan-200">
                 <ChartBarIcon className="w-4 h-4" />
-                Export CSV
+                Export Excel
               </button>
             </div>
           </div>
@@ -523,8 +570,8 @@ const CompleteMarksSheet = () => {
 
       <main className="relative z-10 w-full max-w-[1400px] mx-auto my-5 sm:my-6 flex-grow min-w-0">
         <section className="lm-card p-4 sm:p-6 space-y-5 min-w-0">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3.5">
-            <div className="min-w-0 text-xs text-slate-400 leading-relaxed">
+          <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3.5 min-w-0">
+            <div className="flex-1 min-w-0 text-xs text-slate-400 leading-relaxed">
               {isEditing ? (
                 <span className="flex items-start gap-2 text-emerald-200">
                   <LockOpenIcon className="h-4 w-4 shrink-0 text-emerald-300" />
@@ -538,7 +585,7 @@ const CompleteMarksSheet = () => {
               )}
             </div>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto lg:shrink-0 min-w-0">
               {!isEditing ? (
                 <button type="button" onClick={handleEnableEdit} className="lm-btn w-full sm:w-auto bg-emerald-600 hover:bg-emerald-500">
                   <PencilSquareIcon className="w-4 h-4" />

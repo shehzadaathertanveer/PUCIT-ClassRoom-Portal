@@ -49,8 +49,13 @@ import RefGradingPanel from '../components/RefGradingPanel';
 import { getGradeAndGpa } from '../utils/gradeScale';
 import { withActorRole } from '../utils/actorRole';
 import { sortActivitiesDescending } from '../utils/activitySort';
-import { partitionRoster, csvPad, rosterWidths, blankRow, downloadCsvText } from '../utils/exportCsv';
-import { BYPASS_CSV_MARKER } from '../utils/bypassInput';
+import { partitionRoster } from '../utils/exportCsv';
+import {
+  buildXlsxWorkbook,
+  computeXlsxWidths,
+  estimateTextRowHeight,
+  downloadXlsx,
+} from '../utils/xlsxExport';
 import { effectiveMarks } from '../utils/viva';
 import {
   getItemMarkStats,
@@ -1088,27 +1093,45 @@ const ClassroomDetail = () => {
 
       const getId = (s) => s?.rollNo || s?.registrationNo || '';
       const { regular, addDrop } = partitionRoster(rankings, classroom.sectionPrefix, (r) => getId(r.student));
-      const { roll: rollW, name: nameW } = rosterWidths(
+      const { roll: rollW, nameHalf, nameTotal } = computeXlsxWidths(
         [...regular, ...addDrop].map((r) => r.student || {}),
         getId
       );
 
-      const rows = [`Roll Number${' '.repeat(Math.max(0, rollW - 11))},Student Name`];
+      const rows = [[
+        { value: 'Roll Number', style: 'header' },
+        { value: 'Student Name', style: 'header', colSpan: 2 },
+      ]];
       const emit = (list) => {
         list.forEach((r) => {
           const s = r.student || {};
-          rows.push(`${csvPad(s.rollNo || 'N/A', rollW)},${csvPad(s.name || 'Unknown', nameW)}`);
+          rows.push({
+            cells: [
+              { value: s.rollNo || 'N/A', style: 'text' },
+              { value: s.name || 'Unknown', style: 'name', colSpan: 2 },
+            ],
+            height: estimateTextRowHeight(s.name || '', nameTotal),
+          });
         });
       };
       emit(regular);
       // A blank line marks where the add/drop block starts so the two groups are
       // never read as one continuous, unordered roster.
       if (addDrop.length > 0) {
-        rows.push('');
+        rows.push(null);
         emit(addDrop);
       }
 
-      downloadCsvText(`${classroom.className}_Roster.csv`, rows.join('\n'));
+      const workbook = buildXlsxWorkbook({
+        sheetName: `${classroom.className || 'Class'} Roster`,
+        columns: [
+          { width: rollW },
+          { width: nameHalf },
+          { width: nameHalf },
+        ],
+        rows,
+      });
+      downloadXlsx(`${classroom.className}_Roster.xlsx`, workbook);
       showToast('Blank roster downloaded.');
     } catch (err) {
       console.error(err);
@@ -1181,18 +1204,22 @@ const ClassroomDetail = () => {
       shownHeaders.push('');
       shownHeaders.push('Overall %', 'Total Obtained (of 100)', 'Grade', 'Grade Point');
 
-      let csvRows = [shownHeaders.join(',')];
+      const totalColumns = shownHeaders.length + 1;
+      const xlsxRows = [shownHeaders.map((header) => (
+        header === 'Student Name'
+          ? { value: header, style: 'header', colSpan: 2 }
+          : { value: header, style: 'header' }
+      ))];
       let hasBypassedRows = false;
 
       // Regular students first in ascending roll order, then add/drop students
       // behind a blank separator line, so the two groups are never mixed up.
       const getStudentId = (s) => s?.rollNo || s?.registrationNo || '';
       const { regular, addDrop } = partitionRoster(rankings, classroom.sectionPrefix, (r) => getStudentId(r.student));
-      const widths = rosterWidths(
+      const widths = computeXlsxWidths(
         [...regular, ...addDrop].map((r) => r.student || {}),
         getStudentId
       );
-      const totalColumns = shownHeaders.length;
 
       // One activity's own percentage, used both for its "%" column and to resolve
       // the marks it contributes. Bypassed entries are dropped from both sides,
@@ -1223,8 +1250,8 @@ const ClassroomDetail = () => {
           const student = r.student || {};
           const marksDoc = r.marksDoc || r;
           const row = [
-            csvPad(student.rollNo || 'N/A', widths.roll),
-            csvPad(student.name || 'Unknown', widths.name)
+            { value: student.rollNo || 'N/A', style: 'text' },
+            { value: student.name || 'Unknown', style: 'name', colSpan: 2 },
           ];
 
           const activityPcts = {};
@@ -1239,36 +1266,40 @@ const ClassroomDetail = () => {
               const match = entries.find(
                 e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()
               );
-              if (!match) { row.push(''); return; }
+              if (!match) { row.push({ value: '', style: 'center' }); return; }
               if (match.isBypassed) {
                 hasBypassedRows = true;
                 const actualMark = match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? '');
-                row.push(`${BYPASS_CSV_MARKER} ${actualMark} (Bypassed)`);
+                // Whole-cell yellow fill marks the bypass; actual mark stays visible.
+                row.push({ value: actualMark, style: 'bypass' });
                 return;
               }
-              if (match.isAbsent) { row.push('Absent(0)'); return; }
+              if (match.isAbsent) { row.push({ value: 'Absent(0)', style: 'center' }); return; }
               // Report what the student actually earned once the viva is applied,
               // otherwise the report shows full marks for a student whose viva
               // halved them.
-              row.push(match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? ''));
+              row.push({
+                value: match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? ''),
+                style: 'center',
+              });
             });
           });
 
-          row.push('');
+          row.push({ value: '', style: 'center' });
 
           shownActivities.forEach(({ category, weight }) => {
-            row.push(`${Number(activityPcts[category] || 0).toFixed(2)}%`);
-            row.push(marksFromPct(activityPcts[category], weight).toFixed(2));
-            row.push(weight);
+            row.push({ value: `${Number(activityPcts[category] || 0).toFixed(2)}%`, style: 'center' });
+            row.push({ value: marksFromPct(activityPcts[category], weight).toFixed(2), style: 'center' });
+            row.push({ value: weight, style: 'center' });
           });
 
-          row.push('');
+          row.push({ value: '', style: 'center' });
 
           const sessPct = Number(r.sessionalPercentage || 0);
-          row.push(`${sessPct.toFixed(2)}%`);
-          row.push(marksFromPct(sessPct, sWeight).toFixed(2));
+          row.push({ value: `${sessPct.toFixed(2)}%`, style: 'center' });
+          row.push({ value: marksFromPct(sessPct, sWeight).toFixed(2), style: 'center' });
 
-          row.push('');
+          row.push({ value: '', style: 'center' });
 
           if (includeExams) {
             const midsMatch = marksDoc.mids || r.mids;
@@ -1283,39 +1314,62 @@ const ClassroomDetail = () => {
               ? (finalsMatch.isAbsent ? 0 : (effectiveMarks(finalsMatch) / Number(finalsMatch.totalMarks)) * 100)
               : 0;
 
-            row.push(`${Number(midsPct).toFixed(2)}%`);
-            row.push(marksFromPct(midsPct, mWeight).toFixed(2));
-            row.push(`${Number(finalsPct).toFixed(2)}%`);
-            row.push(marksFromPct(finalsPct, fWeight).toFixed(2));
+            row.push({ value: `${Number(midsPct).toFixed(2)}%`, style: 'center' });
+            row.push({ value: marksFromPct(midsPct, mWeight).toFixed(2), style: 'center' });
+            row.push({ value: `${Number(finalsPct).toFixed(2)}%`, style: 'center' });
+            row.push({ value: marksFromPct(finalsPct, fWeight).toFixed(2), style: 'center' });
           }
 
-          row.push('');
+          row.push({ value: '', style: 'center' });
 
           const overallPct = Number(r.overallPercentage || 0);
           const { grade, gradePoint } = gradeForRow(r, overallPct);
-          row.push(`${overallPct.toFixed(2)}%`);
+          row.push({ value: `${overallPct.toFixed(2)}%`, style: 'center' });
           // A course is worth a fixed 100 solid marks, so the total obtained is the
           // overall percentage resolved against 100.
-          row.push(Number(r.overallMarks ?? overallPct).toFixed(2));
-          row.push(`"${grade}"`);
-          row.push(gradePoint.toFixed(2));
+          row.push({ value: Number(r.overallMarks ?? overallPct).toFixed(2), style: 'center' });
+          row.push({ value: grade, style: 'center' });
+          row.push({ value: gradePoint.toFixed(2), style: 'center' });
 
-          csvRows.push(row.join(','));
+          xlsxRows.push({
+            cells: row,
+            height: estimateTextRowHeight(student.name || '', widths.nameTotal),
+          });
         });
       };
 
       emitRows(regular);
       if (addDrop.length > 0) {
-        csvRows.push(blankRow(totalColumns).join(','));
+        xlsxRows.push(null);
         emitRows(addDrop);
       }
       if (hasBypassedRows) {
-        csvRows.push('');
-        csvRows.push(`"Legend: ${BYPASS_CSV_MARKER} yellow-highlighted marks are bypassed for that student (excluded from totals; actual marks retained)."`);
+        xlsxRows.push(null);
+        xlsxRows.push([{
+          value: 'Legend: Yellow cells are bypassed for that student (excluded from totals; actual marks retained).',
+          style: 'legend',
+          colSpan: totalColumns,
+        }]);
       }
 
-      downloadCsvText(`${classroom.className}_Marks_Report.csv`, csvRows.join('\n'));
-      showToast('Excel/CSV report downloaded successfully!');
+      const columns = [
+        { width: widths.roll },
+        { width: widths.nameHalf },
+        { width: widths.nameHalf },
+        ...shownHeaders.slice(2).map((header) => {
+          if (header === '') return { width: 3 };
+          if (header === 'Grade') return { width: 9 };
+          if (header === 'Grade Point') return { width: 11 };
+          return { width: 16 };
+        }),
+      ];
+      const workbook = buildXlsxWorkbook({
+        sheetName: `${classroom.className || 'Class'} Result`,
+        columns,
+        rows: xlsxRows,
+      });
+      downloadXlsx(`${classroom.className}_Marks_Report.xlsx`, workbook);
+      showToast('Excel report downloaded successfully!');
     } catch (err) {
       console.error(err);
       showToast('Failed to generate export report.', 'error');
