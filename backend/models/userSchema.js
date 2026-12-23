@@ -78,9 +78,23 @@ const userSchema = new mongoose.Schema(
     passwordChangedAt: {
       type: Date,
     },
+    // Single timestamp used by the admin Activity Log. Defaults to account
+    // creation day on new accounts and is refreshed whenever the user logs in
+    // or uses any protected part of the portal.
+    lastActive: {
+      type: Date,
+      default: Date.now,
+      index: true,
+    },
   },
   { timestamps: true }
 );
+
+userSchema.pre("save", function () {
+  if (this.isNew) {
+    this.lastActive = this.createdAt || this.lastActive || new Date();
+  }
+});
 
 userSchema.pre("save", async function () {
   if (!this.isModified("password")) return;

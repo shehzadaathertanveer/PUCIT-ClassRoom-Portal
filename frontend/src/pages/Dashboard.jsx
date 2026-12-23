@@ -69,6 +69,47 @@ const formatLabroomList = (labrooms = []) =>
     className: lab.labName || lab.name || 'Untitled Lab'
   }));
 
+const ACTIVE_WINDOW_MINUTES = 5;
+
+const formatLastActive = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+const formatRelativeLastActive = (value, now = Date.now()) => {
+  if (!value) return 'Never';
+  const timestamp = new Date(value).getTime();
+  if (Number.isNaN(timestamp)) return 'Never';
+  const diff = now - timestamp;
+  if (diff <= 0) return 'Just now';
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hr${hours === 1 ? '' : 's'} ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} day${days === 1 ? '' : 's'} ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? '' : 's'} ago`;
+  const years = Math.floor(days / 365);
+  return `${years} year${years === 1 ? '' : 's'} ago`;
+};
+
+const isUserCurrentlyActive = (u, now = Date.now(), windowMinutes = ACTIVE_WINDOW_MINUTES) => {
+  const timestamp = new Date(u?.lastActive || u?.createdAt).getTime();
+  if (Number.isNaN(timestamp)) return false;
+  return now - timestamp <= windowMinutes * 60 * 1000;
+};
+
 const PendingWorkList = ({ items }) => {
   const navigate = useNavigate();
   const now = useTick();
@@ -146,6 +187,22 @@ const Dashboard = () => {
   );
   const [viewingUser, setViewingUser] = useState(null);
   const [isViewUserModalOpen, setIsViewUserModalOpen] = useState(false);
+
+  // Admin Activity Log modal state
+  const [isActivityLogOpen, setIsActivityLogOpen] = useState(false);
+  const [activityLogUsers, setActivityLogUsers] = useState([]);
+  const [activityLogLoading, setActivityLogLoading] = useState(false);
+  const [activityLogError, setActivityLogError] = useState('');
+  const [activityServerMeta, setActivityServerMeta] = useState({
+    totalUsers: 0,
+    activeWindowMinutes: ACTIVE_WINDOW_MINUTES,
+  });
+  const [activityRoleFilter, setActivityRoleFilter] = useState('ALL'); // 'ALL' | 'STUDENT' | 'TEACHER' | 'TA' | 'ADMIN' | 'PENDING_TEACHER'
+  const [activitySearchQuery, setActivitySearchQuery] = useState('');
+  const [activityDateAfter, setActivityDateAfter] = useState('');
+  const [activityDateBefore, setActivityDateBefore] = useState('');
+  const [activityActiveOnly, setActivityActiveOnly] = useState(false);
+  const [activityNow, setActivityNow] = useState(() => Date.now());
 
   // Delete User Confirmation State
   const [userToDelete, setUserToDelete] = useState(null);
@@ -449,6 +506,44 @@ const Dashboard = () => {
     fetchDashboardData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coursesCacheKey]);
+
+  // Admin: load the full Activity Log (lastActive timestamps) for local filtering
+  const fetchActivityLog = async () => {
+    setActivityLogLoading(true);
+    setActivityLogError('');
+    try {
+      const res = await API.get('/auth/admin/activity-log');
+      const data = res.data?.data || {};
+      const users = Array.isArray(data.users) ? data.users : [];
+      setActivityLogUsers(users);
+      setActivityServerMeta({
+        totalUsers: data.totalUsers ?? users.length,
+        activeWindowMinutes: data.activeWindowMinutes ?? ACTIVE_WINDOW_MINUTES,
+      });
+      setActivityNow(Date.now());
+    } catch (err) {
+      setActivityLogError(err.response?.data?.message || 'Could not load the activity log. Please try again.');
+    } finally {
+      setActivityLogLoading(false);
+    }
+  };
+
+  const handleOpenActivityLog = () => {
+    setActivityRoleFilter('ALL');
+    setActivitySearchQuery('');
+    setActivityDateAfter('');
+    setActivityDateBefore('');
+    setActivityActiveOnly(false);
+    setIsActivityLogOpen(true);
+    fetchActivityLog();
+  };
+
+  useEffect(() => {
+    if (!isActivityLogOpen) return undefined;
+    setActivityNow(Date.now());
+    const timer = setInterval(() => setActivityNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, [isActivityLogOpen]);
 
   const handleToggleFresherMode = async () => {
     if (togglingFresherMode) return;
@@ -1172,6 +1267,67 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     });
   }, [detailedAnalyticsData.users, userRoleFilter, userAssignmentFilter, userSearchQuery, assignedUserIds, classEnrolledStudentIds, labEnrolledStudentIds]);
 
+  const activityRoleCounts = useMemo(() => {
+    const counts = { ALL: activityLogUsers.length, STUDENT: 0, TEACHER: 0, TA: 0, ADMIN: 0, PENDING_TEACHER: 0 };
+    activityLogUsers.forEach((u) => {
+      if (counts[u.role] !== undefined) counts[u.role] += 1;
+    });
+    return counts;
+  }, [activityLogUsers]);
+
+  const activityActiveCount = useMemo(
+    () => activityLogUsers.filter((u) => isUserCurrentlyActive(u, activityNow, activityServerMeta.activeWindowMinutes)).length,
+    [activityLogUsers, activityNow, activityServerMeta.activeWindowMinutes]
+  );
+
+  const filteredActivityLog = useMemo(() => {
+    const q = activitySearchQuery.trim().toLowerCase();
+    const afterTs = activityDateAfter ? new Date(`${activityDateAfter}T00:00:00`).getTime() : null;
+    const beforeTs = activityDateBefore ? new Date(`${activityDateBefore}T23:59:59.999`).getTime() : null;
+    const activeWindowMs = (activityServerMeta.activeWindowMinutes || ACTIVE_WINDOW_MINUTES) * 60 * 1000;
+
+    return activityLogUsers
+      .filter((u) => {
+        if (activityRoleFilter !== 'ALL' && u.role !== activityRoleFilter) return false;
+        const lastActiveTs = new Date(u.lastActive || u.createdAt).getTime();
+        if (Number.isNaN(lastActiveTs)) return false;
+        if (activityActiveOnly && activityNow - lastActiveTs > activeWindowMs) return false;
+        if (afterTs !== null && lastActiveTs < afterTs) return false;
+        if (beforeTs !== null && lastActiveTs > beforeTs) return false;
+        if (q) {
+          return (u.name || '').toLowerCase().includes(q)
+            || (u.email || '').toLowerCase().includes(q)
+            || (u.rollNo || '').toLowerCase().includes(q)
+            || (u.registrationNo || '').toLowerCase().includes(q);
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.lastActive || b.createdAt).getTime() - new Date(a.lastActive || a.createdAt).getTime());
+  }, [
+    activityLogUsers,
+    activityRoleFilter,
+    activitySearchQuery,
+    activityDateAfter,
+    activityDateBefore,
+    activityActiveOnly,
+    activityNow,
+    activityServerMeta.activeWindowMinutes,
+  ]);
+
+  const activityFiltersDirty = activityRoleFilter !== 'ALL'
+    || activitySearchQuery.trim() !== ''
+    || activityDateAfter !== ''
+    || activityDateBefore !== ''
+    || activityActiveOnly;
+
+  const resetActivityFilters = () => {
+    setActivityRoleFilter('ALL');
+    setActivitySearchQuery('');
+    setActivityDateAfter('');
+    setActivityDateBefore('');
+    setActivityActiveOnly(false);
+  };
+
   const quickTiles = isStudent
     ? [
         {
@@ -1439,6 +1595,15 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               >
                 <UserPlusIcon className="w-4 h-4" />
                 Fresher Reg: {fresherMode === null ? '…' : fresherMode ? 'ON' : 'OFF'}
+              </button>
+
+              <button
+                onClick={handleOpenActivityLog}
+                title="View which users are active and when they were last active"
+                className="lm-btn-ghost w-full text-emerald-200 hover:text-emerald-100 lg:w-auto"
+              >
+                <ClockIcon className="w-4 h-4" />
+                Active Log
               </button>
 
               <button
@@ -2248,6 +2413,203 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
       )}
 
 
+      {/* ADMIN ACTIVITY LOG MODAL */}
+      {isAdmin && isActivityLogOpen && (
+        <div className="lm-scrim">
+          <div className="lm-modal lm-modal-wide p-4 sm:p-6 space-y-5">
+            <div className="flex items-start justify-between gap-3 pb-4 border-b border-white/10">
+              <div className="min-w-0">
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-100 uppercase tracking-wide flex items-center gap-2 min-w-0">
+                  <ClockIcon className="w-5 h-5 text-emerald-300 shrink-0" />
+                  Active Log
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                  Last active updates whenever a user logs in or opens the portal. New accounts start at their account creation date.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsActivityLogOpen(false)}
+                className="inline-flex items-center justify-center w-10 h-10 shrink-0 -mr-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/[0.07] transition-colors text-sm cursor-pointer"
+                aria-label="Close"
+                title="Close"
+              >
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div className="lm-inset p-3">
+                <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Total Users</p>
+                <p className="text-xl font-black text-slate-100 lm-num leading-tight">{activityServerMeta.totalUsers}</p>
+              </div>
+              <div className="lm-inset p-3 border-emerald-500/25">
+                <p className="text-[10px] font-mono uppercase tracking-wider text-emerald-300/90">Currently Active</p>
+                <p className="text-xl font-black text-emerald-300 lm-num leading-tight">{activityActiveCount}</p>
+                <p className="text-[9px] text-slate-500 uppercase font-bold tracking-wider">
+                  Last {activityServerMeta.activeWindowMinutes} min
+                </p>
+              </div>
+              <div className="lm-inset p-3 col-span-2 sm:col-span-1 border-orange-500/20">
+                <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Showing</p>
+                <p className="text-xl font-black text-orange-300 lm-num leading-tight">{filteredActivityLog.length}</p>
+              </div>
+            </div>
+
+            {activityLogError && (
+              <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-3 py-2 text-xs text-red-200 flex items-center justify-between gap-2">
+                <span className="break-words">{activityLogError}</span>
+                <button type="button" onClick={fetchActivityLog} className="lm-btn-ghost !py-1 !px-2.5 shrink-0">
+                  <ArrowPathIcon className={`w-3.5 h-3.5 ${activityLogLoading ? 'animate-spin' : ''}`} />
+                  Retry
+                </button>
+              </div>
+            )}
+
+            <div className="lm-scroll-x -mx-4 px-4 sm:mx-0 sm:px-0">
+              <div className="flex flex-wrap items-center gap-1.5 lm-inset p-2 min-w-max">
+                <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2">Role:</span>
+                {[
+                  { key: 'ALL', label: 'All Users' },
+                  { key: 'STUDENT', label: 'Students' },
+                  { key: 'TEACHER', label: 'Teachers' },
+                  { key: 'TA', label: 'TAs' },
+                  { key: 'ADMIN', label: 'Admins' },
+                  { key: 'PENDING_TEACHER', label: 'Pending' },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setActivityRoleFilter(opt.key)}
+                    className={`lm-chip ${activityRoleFilter === opt.key ? 'lm-chip-active' : ''}`}
+                  >
+                    {opt.label} ({activityRoleCounts[opt.key] ?? 0})
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 lm-inset p-2">
+              <span className="text-[10px] sm:text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2">Filters:</span>
+              <button
+                type="button"
+                onClick={() => setActivityActiveOnly((prev) => !prev)}
+                className={`lm-chip ${activityActiveOnly ? 'lm-chip-active' : ''}`}
+              >
+                <span className={`inline-block h-1.5 w-1.5 rounded-full ${activityActiveOnly ? 'bg-emerald-300' : 'bg-slate-500'}`} />
+                Currently Active Only
+              </button>
+              {activityFiltersDirty && (
+                <button type="button" onClick={resetActivityFilters} className="lm-chip">
+                  <XMarkIcon className="w-3.5 h-3.5" />
+                  Reset Filters
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={fetchActivityLog}
+                disabled={activityLogLoading}
+                className="lm-chip disabled:opacity-50"
+                title="Refresh activity log"
+              >
+                <ArrowPathIcon className={`w-3.5 h-3.5 ${activityLogLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last Active After</span>
+                <input
+                  type="date"
+                  value={activityDateAfter}
+                  onChange={(e) => setActivityDateAfter(e.target.value)}
+                  className="lm-field text-xs px-3 py-2"
+                />
+              </label>
+              <label className="flex flex-col gap-1 min-w-0">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last Active Before</span>
+                <input
+                  type="date"
+                  value={activityDateBefore}
+                  onChange={(e) => setActivityDateBefore(e.target.value)}
+                  className="lm-field text-xs px-3 py-2"
+                />
+              </label>
+            </div>
+
+            <div className="relative">
+              <MagnifyingGlassIcon className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={activitySearchQuery}
+                onChange={(e) => setActivitySearchQuery(e.target.value)}
+                placeholder="Search students/users by name, email, roll no or registration no..."
+                className="lm-field pl-10 pr-10"
+              />
+              {activitySearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setActivitySearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-100 transition-colors p-1 cursor-pointer"
+                  aria-label="Clear search"
+                  title="Clear search"
+                >
+                  <XMarkIcon className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2 max-h-[42vh] overflow-y-auto pr-1">
+              {activityLogLoading && activityLogUsers.length === 0 ? (
+                <div className="lm-inset text-center py-6 px-3">
+                  <p className="text-slate-400 text-xs">Loading activity log…</p>
+                </div>
+              ) : filteredActivityLog.length === 0 ? (
+                <div className="lm-inset text-center py-6 px-3">
+                  <p className="text-slate-400 text-xs italic">No users match the current activity filters.</p>
+                </div>
+              ) : (
+                filteredActivityLog.map((u) => {
+                  const activeNow = isUserCurrentlyActive(u, activityNow, activityServerMeta.activeWindowMinutes);
+                  return (
+                    <div
+                      key={u._id}
+                      className={`lm-inset p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${activeNow ? 'border-emerald-500/25' : ''}`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-slate-100 font-bold text-sm break-words">{u.name}</h4>
+                          <span className="text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg lm-badge text-purple-300 border-purple-400/25">
+                            {u.role}
+                          </span>
+                          {activeNow && (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg lm-badge text-emerald-300 border-emerald-400/30">
+                              <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                              Active Now
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-400 break-words mt-0.5">
+                          {u.email} • <span className="font-mono text-orange-300">{u.rollNo || u.registrationNo || 'No RollNo'}</span>
+                        </p>
+                      </div>
+                      <div className="text-left sm:text-right shrink-0">
+                        <p className={`text-xs font-bold ${activeNow ? 'text-emerald-300' : 'text-slate-200'}`}>
+                          {formatRelativeLastActive(u.lastActive, activityNow)}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-500">
+                          Last active: {formatLastActive(u.lastActive)}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* VIEW USER PROFILE POPUP (ADMIN) */}
       {isViewUserModalOpen && viewingUser && (
         <div className="lm-scrim">
@@ -2306,6 +2668,15 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-slate-400 uppercase tracking-wider font-bold">User Since</span>
                   <span className="font-mono text-slate-300">{viewingUser.createdAt ? new Date(viewingUser.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-400 uppercase tracking-wider font-bold">Last Active</span>
+                  <span className="font-mono text-slate-300 text-right">
+                    {formatLastActive(viewingUser.lastActive || viewingUser.createdAt)}
+                    {isUserCurrentlyActive(viewingUser) && (
+                      <span className="ml-1.5 text-emerald-300 font-bold">• Active</span>
+                    )}
+                  </span>
                 </div>
               </div>
 

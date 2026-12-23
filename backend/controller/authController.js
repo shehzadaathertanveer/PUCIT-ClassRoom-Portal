@@ -878,6 +878,11 @@ exports.login = catchAsync(async (req, res, next) => {
     await syncStudentEnrollment(user);
   }
 
+  // Stamp last activity on every successful login.
+  const loginTime = new Date();
+  user.lastActive = loginTime;
+  await User.updateOne({ _id: user._id }, { $set: { lastActive: loginTime } });
+
   user.password = undefined;
   user.otpCode = undefined;
   user.otpExpiresAt = undefined;
@@ -1422,13 +1427,137 @@ exports.getAdminAnalytics = catchAsync(async (req, res, next) => {
 // =============================================================================
 exports.getAllUsersAdmin = catchAsync(async (req, res, next) => {
   const users = await User.find().select("-password").sort({ createdAt: -1 }).lean();
-  
+
   res.status(200).json({
     status: "success",
     count: users.length,
     data: {
-      users
+      users: users.map((u) => ({
+        ...u,
+        lastActive: u.lastActive || u.createdAt,
+      })),
+    },
+  });
+});
+
+// =============================================================================
+// 16b. ADMIN: ACTIVITY LOG (who is active / when were they last active)
+// Supports: role filter, search (name/email/roll/registration), last-active
+// date range (before/after), and activeOnly (active within the last 5 minutes).
+// =============================================================================
+const ACTIVE_WINDOW_MINUTES = 5;
+
+exports.getActivityLog = catchAsync(async (req, res, next) => {
+  const { role, q, before, after, activeOnly } = req.query;
+  const match = {};
+
+  if (role && String(role).toUpperCase() !== "ALL") {
+    const allowedRoles = ["STUDENT", "TEACHER", "TA", "ADMIN", "PENDING_TEACHER"];
+    const normalizedRole = String(role).toUpperCase();
+    if (!allowedRoles.includes(normalizedRole)) {
+      return next(new AppError("Invalid role filter.", 400));
     }
+    match.role = normalizedRole;
+  }
+
+  const rawQuery = String(q || "").trim();
+  if (rawQuery) {
+    const escaped = rawQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escaped, "i");
+    match.$or = [
+      { name: regex },
+      { email: regex },
+      { rollNo: regex },
+      { registrationNo: regex },
+    ];
+  }
+
+  const parseDateParam = (value, label, endOfDay = false) => {
+    if (!value) return null;
+    const raw = String(value).trim();
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) {
+      throw new AppError(`Invalid ${label} date.`, 400);
+    }
+    // A bare YYYY-MM-DD "before" date should include the whole day.
+    if (endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      date.setUTCHours(23, 59, 59, 999);
+    }
+    return date;
+  };
+
+  let beforeDate;
+  let afterDate;
+  try {
+    beforeDate = parseDateParam(before, "before", true);
+    afterDate = parseDateParam(after, "after", false);
+  } catch (err) {
+    return next(err);
+  }
+
+  const activeSince = new Date(Date.now() - ACTIVE_WINDOW_MINUTES * 60 * 1000);
+  const lastActiveMatch = {};
+
+  const lowerBounds = [];
+  if (activeOnly === "true" || activeOnly === "1") lowerBounds.push(activeSince);
+  if (afterDate) lowerBounds.push(afterDate);
+  if (lowerBounds.length > 0) {
+    lastActiveMatch.$gte = lowerBounds.reduce((latest, d) => (d > latest ? d : latest));
+  }
+  if (beforeDate) lastActiveMatch.$lte = beforeDate;
+
+  const pipeline = [
+    { $match: match },
+    {
+      $addFields: {
+        effectiveLastActive: { $ifNull: ["$lastActive", "$createdAt"] },
+      },
+    },
+  ];
+  if (Object.keys(lastActiveMatch).length > 0) {
+    pipeline.push({ $match: { effectiveLastActive: lastActiveMatch } });
+  }
+  pipeline.push(
+    { $sort: { effectiveLastActive: -1, createdAt: -1 } },
+    {
+      $project: {
+        name: 1,
+        email: 1,
+        rollNo: 1,
+        registrationNo: 1,
+        role: 1,
+        isEmailVerified: 1,
+        isUniversityEmailVerified: 1,
+        createdAt: 1,
+        lastActive: "$effectiveLastActive",
+      },
+    }
+  );
+
+  const [users, totalUsers, activeAgg] = await Promise.all([
+    User.aggregate(pipeline),
+    User.countDocuments(),
+    User.aggregate([
+      {
+        $addFields: {
+          effectiveLastActive: { $ifNull: ["$lastActive", "$createdAt"] },
+        },
+      },
+      { $match: { effectiveLastActive: { $gte: activeSince } } },
+      { $count: "count" },
+    ]),
+  ]);
+
+  res.status(200).json({
+    status: "success",
+    count: users.length,
+    data: {
+      users,
+      totalUsers,
+      currentlyActive: activeAgg[0]?.count || 0,
+      activeWindowMinutes: ACTIVE_WINDOW_MINUTES,
+      serverTime: new Date(),
+    },
   });
 });
 

@@ -75,6 +75,21 @@ exports.protect = catchAsync(async (req, res, next) => {
     );
   }
 
+  // Track last activity for the admin Activity Log. Writes are throttled so
+  // normal browsing does not write to MongoDB on every single request.
+  const ACTIVE_WRITE_THROTTLE_MS = 60 * 1000;
+  const nowMs = Date.now();
+  const lastActiveMs = currentUser.lastActive
+    ? new Date(currentUser.lastActive).getTime()
+    : 0;
+  if (!lastActiveMs || nowMs - lastActiveMs > ACTIVE_WRITE_THROTTLE_MS) {
+    currentUser.lastActive = new Date(nowMs);
+    User.updateOne(
+      { _id: currentUser._id },
+      { $set: { lastActive: currentUser.lastActive } }
+    ).catch(() => {});
+  }
+
   // Attach user object to req for downstream controllers
   req.user = currentUser;
   next();

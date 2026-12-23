@@ -39,7 +39,10 @@ router.patch('/update-rollno', authController.updateFresherRollNo);
 // ADMIN ANALYTICS & MAINTENANCE CONTROL ROUTES (Admin Only)
 // =============================================================================
 router.get('/admin/analytics', restrictTo('ADMIN'), authController.getAdminAnalytics);
-router.get('/admin/users', restrictTo('ADMIN'), authController.getAllUsersAdmin); 
+router.get('/admin/users', restrictTo('ADMIN'), authController.getAllUsersAdmin);
+
+// Admin: Activity Log — last active timestamps with role/search/date/active-now filters
+router.get('/admin/activity-log', restrictTo('ADMIN'), authController.getActivityLog);
 
 // Admin User Deletion Control Route
 router.delete('/admin/users/:userId', restrictTo('ADMIN'), authController.adminDeleteUser);
