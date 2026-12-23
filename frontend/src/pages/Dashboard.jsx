@@ -1241,6 +1241,35 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     };
   }, [classroomsList, user?._id]);
 
+  // Students assigned as TAs on any active classroom/lab keep role STUDENT.
+  // Build a TA identity directory so role filters and the Active Log can show
+  // them under "TAs" too without changing their permanent role.
+  const taDirectory = useMemo(() => {
+    const ids = new Set();
+    const rolls = new Set();
+    classroomsList.forEach((c) => {
+      (c.tas || []).forEach((ta) => {
+        const id = ta?._id || ta;
+        if (id) ids.add(String(id));
+        const roll = String(ta?.rollNo || '').trim().toUpperCase();
+        if (roll) rolls.add(roll);
+      });
+      (c.taRollNumbers || []).forEach((r) => {
+        const roll = String(r || '').trim().toUpperCase();
+        if (roll) rolls.add(roll);
+      });
+    });
+    return { ids, rolls };
+  }, [classroomsList]);
+
+  const isEffectiveTA = (u) => {
+    if (!u) return false;
+    if (u.role === 'TA' || u.isTA === true) return true;
+    if (u._id && taDirectory.ids.has(String(u._id))) return true;
+    const roll = String(u.rollNo || '').trim().toUpperCase();
+    return Boolean(roll && taDirectory.rolls.has(roll));
+  };
+
   const unassignedUsersCount = useMemo(
     () => detailedAnalyticsData.users.filter(u => !assignedUserIds.has(String(u._id))).length,
     [detailedAnalyticsData.users, assignedUserIds]
@@ -1254,7 +1283,11 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
   const filteredAnalyticsUsers = useMemo(() => {
     const q = userSearchQuery.trim().toLowerCase();
     return detailedAnalyticsData.users.filter(u => {
-      if (userRoleFilter !== 'ALL' && u.role !== userRoleFilter) return false;
+      if (userRoleFilter === 'TA') {
+        if (!isEffectiveTA(u)) return false;
+      } else if (userRoleFilter !== 'ALL' && u.role !== userRoleFilter) {
+        return false;
+      }
       if (userAssignmentFilter === 'UNASSIGNED_USERS' && assignedUserIds.has(String(u._id))) return false;
       if (userAssignmentFilter === 'UNASSIGNED_STUDENTS' && (u.role !== 'STUDENT' || classEnrolledStudentIds.has(String(u._id)) || labEnrolledStudentIds.has(String(u._id)))) return false;
       if (q) {
@@ -1265,15 +1298,16 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
       }
       return true;
     });
-  }, [detailedAnalyticsData.users, userRoleFilter, userAssignmentFilter, userSearchQuery, assignedUserIds, classEnrolledStudentIds, labEnrolledStudentIds]);
+  }, [detailedAnalyticsData.users, userRoleFilter, userAssignmentFilter, userSearchQuery, assignedUserIds, classEnrolledStudentIds, labEnrolledStudentIds, taDirectory]);
 
   const activityRoleCounts = useMemo(() => {
     const counts = { ALL: activityLogUsers.length, STUDENT: 0, TEACHER: 0, TA: 0, ADMIN: 0, PENDING_TEACHER: 0 };
     activityLogUsers.forEach((u) => {
       if (counts[u.role] !== undefined) counts[u.role] += 1;
+      if (isEffectiveTA(u)) counts.TA += 1;
     });
     return counts;
-  }, [activityLogUsers]);
+  }, [activityLogUsers, taDirectory]);
 
   const activityActiveCount = useMemo(
     () => activityLogUsers.filter((u) => isUserCurrentlyActive(u, activityNow, activityServerMeta.activeWindowMinutes)).length,
@@ -1288,7 +1322,11 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
 
     return activityLogUsers
       .filter((u) => {
-        if (activityRoleFilter !== 'ALL' && u.role !== activityRoleFilter) return false;
+        if (activityRoleFilter === 'TA') {
+          if (!isEffectiveTA(u)) return false;
+        } else if (activityRoleFilter !== 'ALL' && u.role !== activityRoleFilter) {
+          return false;
+        }
         const lastActiveTs = new Date(u.lastActive || u.createdAt).getTime();
         if (Number.isNaN(lastActiveTs)) return false;
         if (activityActiveOnly && activityNow - lastActiveTs > activeWindowMs) return false;
@@ -1312,6 +1350,7 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
     activityActiveOnly,
     activityNow,
     activityServerMeta.activeWindowMinutes,
+    taDirectory,
   ]);
 
   const activityFiltersDirty = activityRoleFilter !== 'ALL'
@@ -2289,6 +2328,14 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                         <span className="text-[10px] font-mono font-bold uppercase px-2.5 py-1 rounded-lg lm-badge text-purple-300">
                           {u.role}
                         </span>
+                        {isEffectiveTA(u) && u.role !== 'TA' && (
+                          <span
+                            className="text-[10px] font-mono font-bold uppercase px-2.5 py-1 rounded-lg lm-badge text-sky-300 border-sky-400/30"
+                            title="Assigned as TA in a classroom or lab"
+                          >
+                            TA
+                          </span>
+                        )}
                         <button 
                           onClick={() => { setViewingUser(u); setIsViewUserModalOpen(true); }}
                           className="lm-btn-ghost"
@@ -2582,6 +2629,14 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
                           <span className="text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg lm-badge text-purple-300 border-purple-400/25">
                             {u.role}
                           </span>
+                          {isEffectiveTA(u) && u.role !== 'TA' && (
+                            <span
+                              className="text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg lm-badge text-sky-300 border-sky-400/30"
+                              title="Assigned as TA in a classroom or lab"
+                            >
+                              TA
+                            </span>
+                          )}
                           {activeNow && (
                             <span className="inline-flex items-center gap-1 text-[9px] font-mono font-bold uppercase px-2 py-0.5 rounded-lg lm-badge text-emerald-300 border-emerald-400/30">
                               <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-300" />
@@ -2637,8 +2692,18 @@ sectionPrefix: newClassData.sectionPrefix.trim().toUpperCase(),
               <div className="lm-inset p-4 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-slate-400 uppercase tracking-wider font-bold">Role</span>
-                  <span className="font-mono font-bold px-2.5 py-0.5 rounded-lg lm-badge text-purple-300 uppercase">{viewingUser.role}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="font-mono font-bold px-2.5 py-0.5 rounded-lg lm-badge text-purple-300 uppercase">{viewingUser.role}</span>
+                    {isEffectiveTA(viewingUser) && viewingUser.role !== 'TA' && (
+                      <span className="font-mono font-bold px-2.5 py-0.5 rounded-lg lm-badge text-sky-300 border-sky-400/30 uppercase">TA</span>
+                    )}
+                  </span>
                 </div>
+                {isEffectiveTA(viewingUser) && viewingUser.role !== 'TA' && (
+                  <p className="text-[10px] text-sky-300/90 leading-snug">
+                    Currently assigned as a Teaching Assistant (role stays {viewingUser.role}).
+                  </p>
+                )}
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-slate-400 uppercase tracking-wider font-bold">Roll No</span>
                   <span className="font-mono text-orange-300 break-all text-right">{viewingUser.rollNo || '—'}</span>

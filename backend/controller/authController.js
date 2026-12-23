@@ -61,6 +61,46 @@ const FRESHER_BATCH_CODE = (process.env.VITE_FRESHER_BATCH || 'f26').trim().toUp
 // being registered as a "personal notification email".
 const PUCIT_EMAIL_RE = /@pucit\.edu\.pk$/i;
 
+// =============================================================================
+// EFFECTIVE TA DETECTION
+// Many TAs simply have role "STUDENT" and are assigned as a TA on active
+// classrooms/labs (the `tas` array) or listed by roll number (`taRollNumbers`).
+// The admin console must recognise them as TAs without changing their role.
+// =============================================================================
+const getTAIdentitySets = async () => {
+  const [classrooms, labrooms] = await Promise.all([
+    Classroom.find({ isActive: true }).select("tas taRollNumbers").lean(),
+    Labroom.find({ isActive: true }).select("tas taRollNumbers").lean(),
+  ]);
+
+  const ids = new Set();
+  const rolls = new Set();
+
+  for (const room of [...classrooms, ...labrooms]) {
+    (room.tas || []).forEach((id) => {
+      if (id) ids.add(String(id));
+    });
+    (room.taRollNumbers || []).forEach((roll) => {
+      const normalized = String(roll || "").trim().toUpperCase();
+      if (normalized) rolls.add(normalized);
+    });
+  }
+
+  return { ids, rolls };
+};
+
+const isUserAssignedTA = (user, taSets) => {
+  if (!user) return false;
+  if (String(user.role || "").toUpperCase() === "TA") return true;
+  if (!taSets) return false;
+
+  const id = user._id ? String(user._id) : "";
+  if (id && taSets.ids.has(id)) return true;
+
+  const roll = String(user.rollNo || "").trim().toUpperCase();
+  return Boolean(roll && taSets.rolls.has(roll));
+};
+
 // Helper: Generates signed JWT authentication token
 const signToken = (id, role) => {
   return jwt.sign({ id, role }, process.env.JWT_SECRET, {
@@ -1426,7 +1466,10 @@ exports.getAdminAnalytics = catchAsync(async (req, res, next) => {
 // 16. ADMIN: GET ALL USERS FOR ANALYTICS VAULT
 // =============================================================================
 exports.getAllUsersAdmin = catchAsync(async (req, res, next) => {
-  const users = await User.find().select("-password").sort({ createdAt: -1 }).lean();
+  const [users, taSets] = await Promise.all([
+    User.find().select("-password").sort({ createdAt: -1 }).lean(),
+    getTAIdentitySets(),
+  ]);
 
   res.status(200).json({
     status: "success",
@@ -1435,6 +1478,9 @@ exports.getAllUsersAdmin = catchAsync(async (req, res, next) => {
       users: users.map((u) => ({
         ...u,
         lastActive: u.lastActive || u.createdAt,
+        // True when the account is a TA either by role or by being assigned
+        // as a TA on any active classroom/lab (often while role is STUDENT).
+        isTA: isUserAssignedTA(u, taSets),
       })),
     },
   });
@@ -1449,15 +1495,19 @@ const ACTIVE_WINDOW_MINUTES = 5;
 
 exports.getActivityLog = catchAsync(async (req, res, next) => {
   const { role, q, before, after, activeOnly } = req.query;
-  const match = {};
+  const normalizedRoleFilter = role && String(role).toUpperCase() !== "ALL"
+    ? String(role).toUpperCase()
+    : "ALL";
+  const allowedRoles = ["STUDENT", "TEACHER", "TA", "ADMIN", "PENDING_TEACHER"];
+  if (normalizedRoleFilter !== "ALL" && !allowedRoles.includes(normalizedRoleFilter)) {
+    return next(new AppError("Invalid role filter.", 400));
+  }
 
-  if (role && String(role).toUpperCase() !== "ALL") {
-    const allowedRoles = ["STUDENT", "TEACHER", "TA", "ADMIN", "PENDING_TEACHER"];
-    const normalizedRole = String(role).toUpperCase();
-    if (!allowedRoles.includes(normalizedRole)) {
-      return next(new AppError("Invalid role filter.", 400));
-    }
-    match.role = normalizedRole;
+  const match = {};
+  // "TA" is resolved in memory after loading TA identities, because students
+  // assigned as TAs keep role STUDENT. Other roles filter directly in Mongo.
+  if (normalizedRoleFilter !== "ALL" && normalizedRoleFilter !== "TA") {
+    match.role = normalizedRoleFilter;
   }
 
   const rawQuery = String(q || "").trim();
@@ -1534,7 +1584,7 @@ exports.getActivityLog = catchAsync(async (req, res, next) => {
     }
   );
 
-  const [users, totalUsers, activeAgg] = await Promise.all([
+  const [rawUsers, totalUsers, activeAgg, taSets] = await Promise.all([
     User.aggregate(pipeline),
     User.countDocuments(),
     User.aggregate([
@@ -1546,7 +1596,17 @@ exports.getActivityLog = catchAsync(async (req, res, next) => {
       { $match: { effectiveLastActive: { $gte: activeSince } } },
       { $count: "count" },
     ]),
+    getTAIdentitySets(),
   ]);
+
+  let users = rawUsers.map((u) => ({
+    ...u,
+    isTA: isUserAssignedTA(u, taSets),
+  }));
+
+  if (normalizedRoleFilter === "TA") {
+    users = users.filter((u) => u.isTA);
+  }
 
   res.status(200).json({
     status: "success",
