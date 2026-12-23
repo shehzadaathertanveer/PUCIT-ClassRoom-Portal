@@ -48,7 +48,7 @@ import CurrentMarksCard from '../components/CurrentMarksCard';
 import RefGradingPanel from '../components/RefGradingPanel';
 import { getGradeAndGpa } from '../utils/gradeScale';
 import { withActorRole } from '../utils/actorRole';
-import { sortActivitiesDescending } from '../utils/activitySort';
+import { sortActivitiesAscending } from '../utils/activitySort';
 import { partitionRoster } from '../utils/exportCsv';
 import {
   buildXlsxWorkbook,
@@ -1153,7 +1153,7 @@ const ClassroomDetail = () => {
       const activityItems = sessionalActivitiesList.map(act => ({
         category: act.category,
         weight: Number(act.allocatedMarks) || 0,
-        items: getItemsForCategory(act.category)
+        items: sortActivitiesAscending(getItemsForCategory(act.category))
       }));
 
       const sWeight = Number(classroom.gradingScheme?.sessionalWeight) || 25;
@@ -1211,6 +1211,7 @@ const ClassroomDetail = () => {
           : { value: header, style: 'header' }
       ))];
       let hasBypassedRows = false;
+      let hasAbsentRows = false;
 
       // Regular students first in ascending roll order, then add/drop students
       // behind a blank separator line, so the two groups are never mixed up.
@@ -1274,7 +1275,12 @@ const ClassroomDetail = () => {
                 row.push({ value: actualMark, style: 'bypass' });
                 return;
               }
-              if (match.isAbsent) { row.push({ value: 'Absent(0)', style: 'center' }); return; }
+              if (match.isAbsent) {
+                hasAbsentRows = true;
+                // Absent marks show as 0 in a light red cell rather than text.
+                row.push({ value: 0, style: 'absent' });
+                return;
+              }
               // Report what the student actually earned once the viva is applied,
               // otherwise the report shows full marks for a student whose viva
               // halved them.
@@ -1343,10 +1349,17 @@ const ClassroomDetail = () => {
         xlsxRows.push(null);
         emitRows(addDrop);
       }
-      if (hasBypassedRows) {
+      if (hasBypassedRows || hasAbsentRows) {
+        const legendParts = [];
+        if (hasBypassedRows) {
+          legendParts.push('Yellow cells are bypassed for that student (excluded from totals; actual marks retained).');
+        }
+        if (hasAbsentRows) {
+          legendParts.push('Light red cells are absent (shown as 0).');
+        }
         xlsxRows.push(null);
         xlsxRows.push([{
-          value: 'Legend: Yellow cells are bypassed for that student (excluded from totals; actual marks retained).',
+          value: `Legend: ${legendParts.join(' ')}`,
           style: 'legend',
           colSpan: totalColumns,
         }]);
@@ -2913,7 +2926,7 @@ const studentBreakdownItems = [
           const cat = act.category;
           if (resolvedTab !== cat.toLowerCase()) return null;
           const targetKey = getCategoryTargetKey(cat);
-          const itemsList = sortActivitiesDescending(getItemsForCategory(cat));
+          const itemsList = sortActivitiesAscending(getItemsForCategory(cat));
 
           return (
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4 min-w-0">
@@ -3316,7 +3329,7 @@ const studentBreakdownItems = [
               <div className="space-y-3 max-h-[32vh] overflow-y-auto pr-1">
                 {sessionalActivitiesList.map((act) => {
                   const targetKey = getCategoryTargetKey(act.category);
-                  const itemsList = sortActivitiesDescending(getItemsForCategory(act.category));
+                  const itemsList = sortActivitiesAscending(getItemsForCategory(act.category));
                   if (itemsList.length === 0) return null;
                   const mdoc = profileStudent.marksDoc || {};
                   const catScores = mdoc[targetKey] || [];

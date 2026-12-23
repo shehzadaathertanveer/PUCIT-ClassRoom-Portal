@@ -731,6 +731,7 @@ const LabMarksSheet = () => {
       const totalColumns = headerCells.reduce((sum, c) => sum + (c.colSpan || 1), 0);
       const rows = [headerCells];
       let hasBypassedRows = false;
+      let hasAbsentRows = false;
 
       students.forEach(student => {
         const studentId = student._id.toString();
@@ -744,6 +745,7 @@ const LabMarksSheet = () => {
         const numericMark = parsedMark.hasValue ? parsedMark.value : null;
         const displayMark = numericMark !== null ? numericMark : rawMark;
         if (isBypassed) hasBypassedRows = true;
+        if (isAbsentRow) hasAbsentRows = true;
         const status = isAbsentRow
           ? 'Absent'
           : (isBypassed ? 'Bypassed (excluded from totals)' : (isUngraded ? 'Ungraded' : 'Graded'));
@@ -782,7 +784,9 @@ const LabMarksSheet = () => {
         if (showViva) cells.push({ value: vivaValue === null ? '' : vivaValue, style: 'center' });
         if (showFinal) cells.push({ value: finalValue === null ? '' : finalValue, style: 'center' });
         if (isAbsentRow) {
-          cells.push({ value: 'Absent', style: 'center' });
+          // Absent marks are shown as 0 in a light red cell so the spreadsheet
+          // totals stay numeric and the absence is still obvious at a glance.
+          cells.push({ value: 0, style: 'absent' });
         } else if (isBypassed) {
           // Whole-cell yellow fill replaces the old emoji marker; the actual mark
           // is retained, matching the on-screen marksheet.
@@ -800,10 +804,17 @@ const LabMarksSheet = () => {
         });
       });
 
-      if (hasBypassedRows) {
+      if (hasBypassedRows || hasAbsentRows) {
+        const legendParts = [];
+        if (hasBypassedRows) {
+          legendParts.push('Yellow cells are bypassed for that student (actual marks retained, excluded from totals).');
+        }
+        if (hasAbsentRows) {
+          legendParts.push('Light red cells are absent (shown as 0).');
+        }
         rows.push(null);
         rows.push([{
-          value: 'Legend: Yellow cells are bypassed for that student (actual marks retained, excluded from totals).',
+          value: `Legend: ${legendParts.join(' ')}`,
           style: 'legend',
           colSpan: totalColumns,
         }]);

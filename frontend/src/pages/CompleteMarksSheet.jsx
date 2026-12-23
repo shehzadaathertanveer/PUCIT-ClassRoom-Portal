@@ -15,7 +15,7 @@ import { useUI } from '../context/UIContext';
 import { applyVivaMultiplier, effectiveMarks } from '../utils/viva';
 import { CompleteSheetSkeleton } from '../components/LoadingScreen';
 import { withActorRole } from '../utils/actorRole';
-import { sortActivitiesDescending } from '../utils/activitySort';
+import { sortActivitiesAscending } from '../utils/activitySort';
 import { useSmartBack } from '../utils/navigation';
 import {
   parseBypassInput,
@@ -180,7 +180,7 @@ const CompleteMarksSheet = () => {
       });
     });
 
-    return sortActivitiesDescending(map.values());
+    return sortActivitiesAscending(map.values());
   }, [room, existingMarks, categoryKey, isLab]);
 
   const rowsByStudent = useMemo(() => {
@@ -435,6 +435,7 @@ const CompleteMarksSheet = () => {
       const totalColumns = headerCells.reduce((sum, c) => sum + (c.colSpan || 1), 0);
       const rows = [headerCells];
       let hasBypassed = false;
+      let hasAbsent = false;
 
       students.forEach((student) => {
         const sid = String(student._id);
@@ -446,6 +447,11 @@ const CompleteMarksSheet = () => {
           ...items.map((item) => {
             const raw = String(cells[item.key] ?? '').trim();
             const parsed = parseBypassInput(raw);
+            if (parsed.absent) {
+              hasAbsent = true;
+              // Absent marks show as 0 with a light red cell fill.
+              return { value: 0, style: 'absent' };
+            }
             if (parsed.bypass && !parsed.absent) {
               hasBypassed = true;
               // Whole-cell yellow fill replaces the old emoji marker, with the
@@ -470,10 +476,17 @@ const CompleteMarksSheet = () => {
         });
       });
 
-      if (hasBypassed) {
+      if (hasBypassed || hasAbsent) {
+        const legendParts = [];
+        if (hasBypassed) {
+          legendParts.push('Yellow cells are bypassed for that student (actual marks retained, excluded from totals).');
+        }
+        if (hasAbsent) {
+          legendParts.push('Light red cells are absent (shown as 0).');
+        }
         rows.push(null);
         rows.push([{
-          value: 'Legend: Yellow cells are bypassed for that student (actual marks retained, excluded from totals).',
+          value: `Legend: ${legendParts.join(' ')}`,
           style: 'legend',
           colSpan: totalColumns,
         }]);

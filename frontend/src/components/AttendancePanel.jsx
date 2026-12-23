@@ -11,6 +11,12 @@ import {
 } from '@heroicons/react/24/outline';
 import API from '../api/axios';
 import { AttendanceBodySkeleton, ListModalSkeleton } from './LoadingScreen';
+import {
+  buildXlsxWorkbook,
+  computeXlsxWidths,
+  estimateTextRowHeight,
+  downloadXlsx,
+} from '../utils/xlsxExport';
 
 const DAY_NAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 
@@ -67,19 +73,6 @@ function DateInputDDMMYYYY({ value, onChange, disabled = false, ariaLabel = 'Dat
       />
     </div>
   );
-}
-
-function downloadCsv(filename, rows) {
-  const esc = (v) => {
-    const s = v == null ? '' : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s;
-  };
-  const csv = rows.map((r) => r.map(esc).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
 }
 
 export default function AttendancePanel({
@@ -425,25 +418,75 @@ export default function AttendancePanel({
 
   const exportDay = () => {
     if (!sheet) return;
-    const rows = [
-      [`Attendance - ${roomName || ''}`, `Date: ${formatDateDDMMYYYY(sheet.date)}`, `Section: ${sectionPrefix || ''}`],
-      [],
-      ['#', 'Roll No', 'Name', 'Status'],
-      ...sheet.records.map((r, i) => [i+1, r.student?.rollNo || r.student?.registrationNo || '', r.student?.name || '', r.status === 'P' ? 'Present' : 'Absent'])
+    const records = sheet.records || [];
+    const getId = (student) => student?.rollNo || student?.registrationNo || '';
+    const { roll: rollWidth, nameHalf, nameTotal } = computeXlsxWidths(
+      records.map((r) => r.student || {}),
+      getId
+    );
+    const headerCells = [
+      { value: '#', style: 'header' },
+      { value: 'Roll No', style: 'header' },
+      { value: 'Student Name', style: 'header', colSpan: 2 },
+      { value: 'Status', style: 'header' },
     ];
-    const present = sheet.records.filter(r=>r.status==='P').length;
-    rows.push([]);
-    rows.push(['Present', present, 'Absent', sheet.records.length - present, 'Total', sheet.records.length]);
-    downloadCsv(`attendance_${sectionPrefix || roomType}_${formatDateDDMMYYYY(sheet.date).replace(/\//g, '-')}.csv`, rows);
+    const rows = [
+      [{ value: `Attendance - ${roomName || ''}`, style: 'legend', colSpan: 5 }],
+      [{ value: `Date: ${formatDateDDMMYYYY(sheet.date)} · Section: ${sectionPrefix || ''}`, style: 'legend', colSpan: 5 }],
+      null,
+      headerCells,
+      ...records.map((r, i) => ({
+        cells: [
+          { value: i + 1, style: 'center' },
+          { value: r.student?.rollNo || r.student?.registrationNo || '', style: 'text' },
+          { value: r.student?.name || '', style: 'name', colSpan: 2 },
+          { value: r.status === 'P' ? 'Present' : 'Absent', style: 'center' },
+        ],
+        height: estimateTextRowHeight(r.student?.name || '', nameTotal),
+      })),
+    ];
+    const present = records.filter((r) => r.status === 'P').length;
+    rows.push(null);
+    rows.push([{
+      value: `Present: ${present} · Absent: ${records.length - present} · Total: ${records.length}`,
+      style: 'legend',
+      colSpan: 5,
+    }]);
+    const workbook = buildXlsxWorkbook({
+      sheetName: `Attendance ${formatDateDDMMYYYY(sheet.date)}`,
+      columns: [
+        { width: 5 },
+        { width: rollWidth },
+        { width: nameHalf },
+        { width: nameHalf },
+        { width: 12 },
+      ],
+      rows,
+    });
+    downloadXlsx(`attendance_${sectionPrefix || roomType}_${formatDateDDMMYYYY(sheet.date).replace(/\//g, '-')}.xlsx`, workbook);
   };
 
   const exportFull = () => {
     if (!full) return;
-    const header = ['#','Roll No','Name', ...full.dates.map(formatDateDDMMYYYY), 'Present','Total','Percentage'];
+    const getId = (student) => student?.rollNo || student?.registrationNo || '';
+    const { roll: rollWidth, nameHalf, nameTotal } = computeXlsxWidths(
+      full.rows.map((r) => r.student || {}),
+      getId
+    );
+    const headerCells = [
+      { value: '#', style: 'header' },
+      { value: 'Roll No', style: 'header' },
+      { value: 'Student Name', style: 'header', colSpan: 2 },
+      ...full.dates.map((d) => ({ value: formatDateDDMMYYYY(d), style: 'header' })),
+      { value: 'Present', style: 'header' },
+      { value: 'Total', style: 'header' },
+      { value: 'Percentage', style: 'header' },
+    ];
+    const totalColumns = headerCells.reduce((sum, c) => sum + (c.colSpan || 1), 0);
     const rows = [
-      [`Full Attendance - ${roomName || ''}`, `Section: ${sectionPrefix || ''}`],
-      [],
-      header,
+      [{ value: `Full Attendance - ${roomName || ''} · Section: ${sectionPrefix || ''}`, style: 'legend', colSpan: totalColumns }],
+      null,
+      headerCells,
       ...full.rows.map((r, i) => {
         const sid = String(r.student?._id || r.student);
         // While editing, export the draft so unsaved toggles are included.
@@ -452,23 +495,65 @@ export default function AttendancePanel({
         ));
         const present = statuses.filter((s) => s === 'P').length;
         const pct = full.dates.length ? ((present / full.dates.length) * 100).toFixed(2) : '0.00';
-        return [i+1, r.student?.rollNo || r.student?.registrationNo || '', r.student?.name || '', ...statuses, present, full.dates.length, `${pct}%`];
-      })
+        return {
+          cells: [
+            { value: i + 1, style: 'center' },
+            { value: r.student?.rollNo || r.student?.registrationNo || '', style: 'text' },
+            { value: r.student?.name || '', style: 'name', colSpan: 2 },
+            ...statuses.map((st) => ({ value: st, style: 'center' })),
+            { value: present, style: 'center' },
+            { value: full.dates.length, style: 'center' },
+            { value: `${pct}%`, style: 'center' },
+          ],
+          height: estimateTextRowHeight(r.student?.name || '', nameTotal),
+        };
+      }),
     ];
-    downloadCsv(`attendance_full_${sectionPrefix || roomType}.csv`, rows);
+    const workbook = buildXlsxWorkbook({
+      sheetName: `Full Attendance ${sectionPrefix || roomType || ''}`,
+      columns: [
+        { width: 5 },
+        { width: rollWidth },
+        { width: nameHalf },
+        { width: nameHalf },
+        ...full.dates.map(() => ({ width: 11 })),
+        { width: 9 },
+        { width: 8 },
+        { width: 11 },
+      ],
+      rows,
+    });
+    downloadXlsx(`attendance_full_${sectionPrefix || roomType}.xlsx`, workbook);
   };
 
   const exportMy = () => {
     if (!my) return;
     const rows = [
-      [`My Attendance - ${roomName || ''}`],
-      [],
-      ['Date','Status'],
-      ... (my.records || []).map(r => [formatDateDDMMYYYY(r.date), r.status === 'P' ? 'Present' : 'Absent']),
-      [],
-      ['Present', my.present, 'Total', my.total, 'Percentage', `${my.percentage}%`]
+      [{ value: `My Attendance - ${roomName || ''}`, style: 'legend', colSpan: 2 }],
+      null,
+      [
+        { value: 'Date', style: 'header' },
+        { value: 'Status', style: 'header' },
+      ],
+      ...(my.records || []).map((r) => ({
+        cells: [
+          { value: formatDateDDMMYYYY(r.date), style: 'text' },
+          { value: r.status === 'P' ? 'Present' : 'Absent', style: 'center' },
+        ],
+      })),
+      null,
+      [{
+        value: `Present: ${my.present} · Total: ${my.total} · Percentage: ${my.percentage}%`,
+        style: 'legend',
+        colSpan: 2,
+      }],
     ];
-    downloadCsv(`my_attendance_${sectionPrefix || roomType}.csv`, rows);
+    const workbook = buildXlsxWorkbook({
+      sheetName: `My Attendance ${sectionPrefix || roomType || ''}`,
+      columns: [{ width: 14 }, { width: 12 }],
+      rows,
+    });
+    downloadXlsx(`my_attendance_${sectionPrefix || roomType}.xlsx`, workbook);
   };
 
   const pctColor = (p) => p >= 75 ? 'text-emerald-300' : p >= 60 ? 'text-amber-300' : 'text-rose-300';
@@ -519,7 +604,7 @@ export default function AttendancePanel({
               <button type="button" onClick={isStaff ? loadFull : loadMy} className="lm-card p-5 text-left hover:border-cyan-400/40 transition-colors">
                 <ArrowDownTrayIcon className="w-6 h-6 text-orange-300 mb-2" />
                 <p className="font-bold text-slate-100">{isStaff ? 'Full Attendance Sheet' : 'My Attendance'}</p>
-                <p className="text-xs text-slate-400 mt-1">{isStaff ? 'All dates with percentages. Export to CSV.' : 'Your attendance record and percentage.'}</p>
+                <p className="text-xs text-slate-400 mt-1">{isStaff ? 'All dates with percentages. Export to Excel.' : 'Your attendance record and percentage.'}</p>
               </button>
 
               {isTeacherOrAdmin && (
@@ -719,7 +804,7 @@ export default function AttendancePanel({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {isStaff && (
-                    <button type="button" onClick={exportDay} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
+                    <button type="button" onClick={exportDay} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export Excel</button>
                   )}
                   {!sheet.canEdit && !editEnabled && (
                     <span className="lm-badge border-white/10 text-slate-400"><LockClosedIcon className="w-3.5 h-3.5" />Read-only</span>
@@ -818,7 +903,7 @@ export default function AttendancePanel({
                       </button>
                     </>
                   )}
-                  <button type="button" onClick={exportFull} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
+                  <button type="button" onClick={exportFull} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export Excel</button>
                 </div>
               </div>
               {loading ? <AttendanceBodySkeleton rows={6} status="Loading attendance summary…" /> : full.dates.length === 0 ? (
@@ -910,7 +995,7 @@ export default function AttendancePanel({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button type="button" onClick={()=>setMode('menu')} className="text-xs text-cyan-300 hover:underline">&larr; Back</button>
-                <button type="button" onClick={exportMy} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export CSV</button>
+                <button type="button" onClick={exportMy} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export Excel</button>
               </div>
               {my.records.length === 0 ? <p className="text-sm text-slate-400">No attendance marked yet.</p> : (
                 <div className="lm-scroll-x rounded-2xl border border-white/[0.06] shadow-chrome">

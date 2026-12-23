@@ -548,6 +548,9 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
   const mode = String(req.query.mode || 'final').toLowerCase();
   const safeName = String(labroom.labName || 'Labroom').replace(/[^A-Za-z0-9 _-]/g, '').trim();
 
+  const compareActivityTitles = (a, b) => String(a?.title ?? a ?? '').trim()
+    .localeCompare(String(b?.title ?? b ?? '').trim(), undefined, { numeric: true, sensitivity: 'base' });
+
   // Only the activities the teacher actually configured get columns. Iterating
   // VALID_STANDARD_CATEGORIES instead meant every schema slot appeared in the sheet
   // whether or not the room used it, so a lab with two activities exported fourteen.
@@ -557,9 +560,9 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
       const weight = Number(act.allocatedMarks || 0);
       if (!targetKey || weight <= 0) return null;
       const raw = labroom[targetKey];
-      const items = Array.isArray(raw)
-        ? raw
-        : (raw && raw.title ? [raw] : []);
+      const items = (Array.isArray(raw) ? raw : (raw && raw.title ? [raw] : []))
+        .slice()
+        .sort(compareActivityTitles);
       return { category: act.category, targetKey, weight, items };
     })
     .filter(Boolean);
@@ -668,6 +671,7 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
   const { regular, addDrop } = partitionRoster(students, labroom.sectionPrefix, getStudentId);
   const { roll: rollWidth, nameHalf, nameTotal } = computeXlsxWidths([...regular, ...addDrop], getStudentId);
   let hasBypassedRows = false;
+  let hasAbsentRows = false;
 
   const emitRows = (list) => {
     list.forEach((st) => {
@@ -699,7 +703,12 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
             rowData.push({ value: actualMark, style: 'bypass' });
             return;
           }
-          if (match.isAbsent) { rowData.push({ value: 'Absent(0)', style: 'center' }); return; }
+          if (match.isAbsent) {
+            hasAbsentRows = true;
+            // Absent marks show as 0 in a light red cell rather than text.
+            rowData.push({ value: 0, style: 'absent' });
+            return;
+          }
           rowData.push({ value: actualMark, style: 'center' });
         });
       });
@@ -749,10 +758,17 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
     xlsxRows.push(null);
     emitRows(addDrop);
   }
-  if (hasBypassedRows) {
+  if (hasBypassedRows || hasAbsentRows) {
+    const legendParts = [];
+    if (hasBypassedRows) {
+      legendParts.push('Yellow cells are bypassed for that student (excluded from totals; actual marks retained).');
+    }
+    if (hasAbsentRows) {
+      legendParts.push('Light red cells are absent (shown as 0).');
+    }
     xlsxRows.push(null);
     xlsxRows.push([{
-      value: 'Legend: Yellow cells are bypassed for that student (excluded from totals; actual marks retained).',
+      value: `Legend: ${legendParts.join(' ')}`,
       style: 'legend',
       colSpan: totalColumns,
     }]);
