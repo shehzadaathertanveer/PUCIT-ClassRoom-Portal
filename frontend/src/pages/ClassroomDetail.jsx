@@ -48,7 +48,7 @@ import CurrentMarksCard from '../components/CurrentMarksCard';
 import RefGradingPanel from '../components/RefGradingPanel';
 import { getGradeAndGpa } from '../utils/gradeScale';
 import { withActorRole } from '../utils/actorRole';
-import { sortActivitiesAscending } from '../utils/activitySort';
+import { sortActivitiesAscending, sortActivitiesDescending } from '../utils/activitySort';
 import { partitionRoster } from '../utils/exportCsv';
 import {
   buildXlsxWorkbook,
@@ -2926,7 +2926,9 @@ const studentBreakdownItems = [
           const cat = act.category;
           if (resolvedTab !== cat.toLowerCase()) return null;
           const targetKey = getCategoryTargetKey(cat);
-          const itemsList = sortActivitiesAscending(getItemsForCategory(cat));
+          // The activity cards in the sessional tab are intentionally newest /
+          // highest first (Quiz 3, Quiz 2, Quiz 1). Marksheets stay ascending.
+          const itemsList = sortActivitiesDescending(getItemsForCategory(cat));
 
           return (
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4 min-w-0">

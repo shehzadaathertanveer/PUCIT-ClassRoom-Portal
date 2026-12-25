@@ -55,7 +55,7 @@ import StatRangeBubbles from '../components/StatRangeBubbles';
 import { DEFAULT_ROOM_COLOR } from '../utils/roomColors';
 import { effectiveMarks } from '../utils/viva';
 import { withActorRole } from '../utils/actorRole';
-import { sortActivitiesAscending } from '../utils/activitySort';
+import { sortActivitiesAscending, sortActivitiesDescending } from '../utils/activitySort';
 import {
   getItemMarkStats,
   getCategoryMarkStats,
@@ -2466,7 +2466,9 @@ const LabroomDetail = () => {
           const cat = act.category;
           if (resolvedTab !== cat.toLowerCase()) return null;
           const targetKey = getCategoryTargetKey(cat);
-          const itemsList = sortActivitiesAscending(labroom[targetKey] || []);
+          // The activity cards in the sessional tab are intentionally newest /
+          // highest first (Quiz 3, Quiz 2, Quiz 1). Marksheets stay ascending.
+          const itemsList = sortActivitiesDescending(labroom[targetKey] || []);
 
           return (
             <div key={cat} className="lm-card p-4 sm:p-6 space-y-4 min-w-0">
