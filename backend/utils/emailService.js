@@ -691,7 +691,7 @@ const sendViaGmail = async (to, subject, htmlContent) => {
   return { ok: true, via: "Gmail SMTP" };
 };
 
-const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode, importance = "normal", critical = false, kind = "", actionUrl = "", actionLabel = "View details" }) => {
+const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode, importance = "normal", critical = false, kind = "", actionUrl = "", actionLabel = "View details", notify = true }) => {
   if (!to) return false;
 
   if (!critical && !otpCode && wasSentRecently(to, subject)) {
@@ -743,9 +743,11 @@ const sendStyledEmail = async ({ to, subject, title, bodyText, details, otpCode,
     }
   };
 
-  dispatchNotification().catch((err) => {
-    console.warn(`[emailService] Notification trigger failed for "${subject}" -> ${to}: ${err?.message || err}`);
-  });
+  if (notify) {
+    dispatchNotification().catch((err) => {
+      console.warn(`[emailService] Notification trigger failed for "${subject}" -> ${to}: ${err?.message || err}`);
+    });
+  }
 
   const isImportant = importance === "important";
   const { sent, config } = await getQuotaSnapshot();

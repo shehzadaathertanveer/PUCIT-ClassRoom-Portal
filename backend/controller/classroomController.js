@@ -5,6 +5,7 @@ const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const { publicIdsFromAttachment, publicIdsFromNotice, publicIdsFromMarkDoc, publicIdsFromMarkRows, safeDestroyPublicIds } = require('../utils/cloudinaryCleanup');
 const sendStyledEmail = require('../utils/emailService');
+const { notifyRoomStaff } = require('../utils/roomStaffNotifications');
 const { normaliseRoomColor } = require('../utils/roomColors');
 const { actorRoleLabel, formatActor } = require('../utils/actorRole');
 const { recalculateClassroomGrades, activitiesChanged } = require('../utils/recalculateGrades');
@@ -874,6 +875,17 @@ exports.submitComplaint = catchAsync(async (req, res, next) => {
 
   classroom.complaints.push({ message: message.trim() });
   await classroom.save();
+
+  // Anonymous feedback should reach the instructor and TAs right away, even
+  // when they are away from the portal. Push + in-app only; no email is sent
+  // and the student's identity is never included.
+  await notifyRoomStaff(classroom, {
+    title: 'New anonymous feedback',
+    body: `A student submitted anonymous feedback in ${classroom.className || 'your classroom'}. Tap to review it.`,
+    url: `/classroom/${classroom._id}`,
+    kind: 'feedback',
+    excludeUserId: req.user._id,
+  });
 
   res.status(201).json({
     status: 'success',

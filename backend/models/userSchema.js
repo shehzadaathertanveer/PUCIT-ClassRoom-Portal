@@ -78,12 +78,15 @@ const userSchema = new mongoose.Schema(
     passwordChangedAt: {
       type: Date,
     },
-    // Single timestamp used by the admin Activity Log. Defaults to account
-    // creation day on new accounts and is refreshed whenever the user logs in
-    // or uses any protected part of the portal.
+    // Single timestamp used by the admin Activity Log. Initialised to the
+    // account creation day on new accounts (see pre-save hook below) and
+    // refreshed whenever the user logs in or uses any protected part of the
+    // portal. Deliberately has no schema default: Mongoose applies defaults
+    // when hydrating query results, which would make a legacy document without
+    // this field look "active right now" on every request instead of being
+    // updated in the database.
     lastActive: {
       type: Date,
-      default: Date.now,
       index: true,
     },
   },

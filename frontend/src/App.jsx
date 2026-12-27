@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "./context/AuthContext";
 import NotificationBanners from "./components/NotificationBanners";
+import ActivityHeartbeat from "./components/ActivityHeartbeat";
 import ScrollManager from "./components/ScrollManager";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { RouteLoading } from "./components/LoadingScreen";
@@ -190,6 +191,7 @@ function App() {
           </Routes>
         </Suspense>
       </ErrorBoundary>
+      <ActivityHeartbeat />
       <NotificationBanners />
     </BrowserRouter>
   );

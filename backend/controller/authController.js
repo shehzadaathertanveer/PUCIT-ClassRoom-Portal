@@ -449,6 +449,19 @@ exports.getMe = catchAsync(async (req, res, next) => {
   });
 });
 
+// Lightweight presence heartbeat. The protected middleware has already
+// refreshed `lastActive` for this request, so this simply acknowledges and
+// returns the server clock for the client's activity timeline.
+exports.recordActivity = catchAsync(async (req, res) => {
+  res.status(200).json({
+    status: "success",
+    data: {
+      serverTime: new Date(),
+      lastActive: req.user?.lastActive || new Date(),
+    },
+  });
+});
+
 // =============================================================================
 // 2. INITIATE REGISTRATION (Supports Freshers with Reg No & Temporary Prefix / Roll No)
 // =============================================================================

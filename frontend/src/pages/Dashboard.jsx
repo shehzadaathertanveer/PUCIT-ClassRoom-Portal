@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AcademicCapIcon,
@@ -203,6 +203,10 @@ const Dashboard = () => {
   const [activityDateBefore, setActivityDateBefore] = useState('');
   const [activityActiveOnly, setActivityActiveOnly] = useState(false);
   const [activityNow, setActivityNow] = useState(() => Date.now());
+  // Offset between the server clock and this browser's clock. Relative times
+  // and the "Active Now" window must be measured against server time so a
+  // skewed device clock never makes users look active/inactive incorrectly.
+  const activityClockOffsetRef = useRef(0);
 
   // Delete User Confirmation State
   const [userToDelete, setUserToDelete] = useState(null);
@@ -508,25 +512,34 @@ const Dashboard = () => {
   }, [coursesCacheKey]);
 
   // Admin: load the full Activity Log (lastActive timestamps) for local filtering
-  const fetchActivityLog = async () => {
-    setActivityLogLoading(true);
-    setActivityLogError('');
+  const fetchActivityLog = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setActivityLogLoading(true);
+      setActivityLogError('');
+    }
     try {
       const res = await API.get('/auth/admin/activity-log');
       const data = res.data?.data || {};
       const users = Array.isArray(data.users) ? data.users : [];
+      const serverTimeMs = new Date(data.serverTime).getTime();
+      if (!Number.isNaN(serverTimeMs)) {
+        activityClockOffsetRef.current = serverTimeMs - Date.now();
+      }
       setActivityLogUsers(users);
       setActivityServerMeta({
         totalUsers: data.totalUsers ?? users.length,
         activeWindowMinutes: data.activeWindowMinutes ?? ACTIVE_WINDOW_MINUTES,
       });
-      setActivityNow(Date.now());
+      setActivityNow(Date.now() + activityClockOffsetRef.current);
+      if (silent) setActivityLogError('');
     } catch (err) {
-      setActivityLogError(err.response?.data?.message || 'Could not load the activity log. Please try again.');
+      if (!silent) {
+        setActivityLogError(err.response?.data?.message || 'Could not load the activity log. Please try again.');
+      }
     } finally {
-      setActivityLogLoading(false);
+      if (!silent) setActivityLogLoading(false);
     }
-  };
+  }, []);
 
   const handleOpenActivityLog = () => {
     setActivityRoleFilter('ALL');
@@ -540,10 +553,15 @@ const Dashboard = () => {
 
   useEffect(() => {
     if (!isActivityLogOpen) return undefined;
-    setActivityNow(Date.now());
-    const timer = setInterval(() => setActivityNow(Date.now()), 30000);
+    setActivityNow(Date.now() + activityClockOffsetRef.current);
+    // Keep the open log live: advance the relative clock and silently pull
+    // fresh lastActive timestamps every 30 seconds.
+    const timer = setInterval(() => {
+      setActivityNow(Date.now() + activityClockOffsetRef.current);
+      fetchActivityLog({ silent: true });
+    }, 30000);
     return () => clearInterval(timer);
-  }, [isActivityLogOpen]);
+  }, [isActivityLogOpen, fetchActivityLog]);
 
   const handleToggleFresherMode = async () => {
     if (togglingFresherMode) return;

@@ -5,6 +5,7 @@ const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const { publicIdsFromAttachment, publicIdsFromNotice, publicIdsFromMarkDoc, publicIdsFromMarkRows, safeDestroyPublicIds } = require('../utils/cloudinaryCleanup');
 const sendStyledEmail = require('../utils/emailService');
+const { notifyRoomStaff } = require('../utils/roomStaffNotifications');
 const { normaliseRoomColor } = require('../utils/roomColors');
 const { formatActor } = require('../utils/actorRole');
 const { recalculateLabGrades, activitiesChanged } = require('../utils/recalculateGrades');
@@ -1426,6 +1427,16 @@ exports.submitLabComplaint = catchAsync(async (req, res, next) => {
 
   labroom.complaints.push({ message: message.trim() });
   await labroom.save();
+
+  // Anonymous lab feedback goes straight to the instructor and TAs as an
+  // in-app notification + Web Push (no email, no student identity).
+  await notifyRoomStaff(labroom, {
+    title: 'New anonymous lab feedback',
+    body: `A student submitted anonymous feedback in ${labroom.labName || 'your lab'}. Tap to review it.`,
+    url: `/labrooms/${labroom._id}`,
+    kind: 'feedback',
+    excludeUserId: req.user._id,
+  });
 
   res.status(201).json({
     status: 'success',

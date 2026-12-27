@@ -7,6 +7,8 @@ const User = require('../models/userSchema');
 const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 const sendStyledEmail = require('../utils/emailService');
+const { createInAppNotification } = require('../utils/notificationService');
+const { sendWebPushToUser } = require('../utils/webPushService');
 const { formatActor } = require('../utils/actorRole');
 const { applyVivaToDoc } = require('../utils/viva');
 const {
@@ -183,27 +185,29 @@ const findAssignedStaff = async (item, doc, room) => {
     const id = candidate.id;
     if (!id || seen.has(String(id))) continue;
     seen.add(String(id));
-    const user = await User.findById(id).select('name email personalNotificationEmail').lean();
+    const user = await User.findById(id).select('name email personalNotificationEmail notificationsEnabled').lean();
     if (user) {
       return {
         _id: user._id,
         name: candidate.name || user.name || 'Staff',
         email: user.personalNotificationEmail || user.email || '',
+        notificationsEnabled: user.notificationsEnabled !== false,
       };
     }
   }
 
   if (ownerId) {
-    const owner = await User.findById(ownerId).select('name email personalNotificationEmail').lean();
+    const owner = await User.findById(ownerId).select('name email personalNotificationEmail notificationsEnabled').lean();
     if (owner) {
       return {
         _id: owner._id,
         name: owner.name || 'Course Teacher',
         email: owner.personalNotificationEmail || owner.email || '',
+        notificationsEnabled: owner.notificationsEnabled !== false,
       };
     }
   }
-  return { _id: null, name: item?.lastUpdatedByName || doc?.lastUpdatedByName || 'Course Staff', email: '' };
+  return { _id: null, name: item?.lastUpdatedByName || doc?.lastUpdatedByName || 'Course Staff', email: '', notificationsEnabled: false };
 };
 
 const makeSubmit = (cfg) => catchAsync(async (req, res, next) => {
@@ -266,24 +270,53 @@ const makeSubmit = (cfg) => catchAsync(async (req, res, next) => {
   room.recheckRequests.push(request);
   await room.save();
 
+  const studentLabel = `${req.user.name || 'A student'}${req.user.rollNo ? ` (${req.user.rollNo})` : ''}`;
+  const currentMarks = Number.isFinite(Number(item.obtainedMarks))
+    ? `${item.obtainedMarks} / ${item.totalMarks}`
+    : `Total ${item.totalMarks}`;
+  const roomPath = cfg.key === 'lab' ? 'labrooms' : 'classroom';
+  const baseUrl = String(process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/$/, '');
+  const roomLink = baseUrl ? `${baseUrl}/${roomPath}/${room._id}` : `/${roomPath}/${room._id}`;
+  const roomName = room[cfg.roomField] || '';
+
+  // Always notify the exact staff member who recorded this grade via an
+  // in-app notification + browser/mobile Web Push. This is keyed on their user
+  // id so it still reaches them when they have no mailable address yet (for
+  // example a fresher account on a temporary university email).
+  if (assigned._id) {
+    const pushTitle = `New recheck request: ${normalizedTitle}`;
+    const pushBody = `${req.user.name || 'A student'} asked to recheck ${normalizedTitle}${roomName ? ` in ${roomName}` : ''}.`;
+    try {
+      const notification = await createInAppNotification({
+        user: assigned,
+        title: pushTitle,
+        body: pushBody,
+        url: roomLink,
+        kind: 'recheck',
+      });
+      await sendWebPushToUser(assigned._id, {
+        title: pushTitle,
+        body: pushBody,
+        url: roomLink,
+        kind: 'recheck',
+        notificationId: notification?._id ? String(notification._id) : '',
+        urgency: 'high',
+      });
+    } catch (err) {
+      console.warn('Failed to send recheck push notification:', err?.message || err);
+    }
+  }
+
   if (assigned.email && !assigned.email.includes('@temp.pucit.edu.pk')) {
     try {
-      const studentLabel = `${req.user.name || 'A student'}${req.user.rollNo ? ` (${req.user.rollNo})` : ''}`;
-      const currentMarks = Number.isFinite(Number(item.obtainedMarks))
-        ? `${item.obtainedMarks} / ${item.totalMarks}`
-        : `Total ${item.totalMarks}`;
-      const baseUrl = String(process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/$/, '');
-      const roomPath = cfg.key === 'lab' ? 'labrooms' : 'classroom';
-      const roomLink = baseUrl ? `${baseUrl}/${roomPath}/${room._id}` : '';
-
       await sendStyledEmail({
         to: assigned.email,
         subject: `Recheck Request: ${normalizedTitle}`,
         title: 'New Recheck Request',
-        bodyText: `<strong>${escapeEmailHtml(req.user.name || 'A student')}</strong> asked to recheck <strong>${escapeEmailHtml(normalizedTitle)}</strong> in ${cfg.roomLabel} <strong>${escapeEmailHtml(room[cfg.roomField] || '')}</strong>.<br><br><strong>What looks wrong:</strong><br><span style="color:#e4e4e7;">${emailPlainText(description)}</span>`,
+        bodyText: `<strong>${escapeEmailHtml(req.user.name || 'A student')}</strong> asked to recheck <strong>${escapeEmailHtml(normalizedTitle)}</strong> in ${cfg.roomLabel} <strong>${escapeEmailHtml(roomName)}</strong>.<br><br><strong>What looks wrong:</strong><br><span style="color:#e4e4e7;">${emailPlainText(description)}</span>`,
         details: [
           { label: 'Student', value: escapeEmailHtml(studentLabel) },
-          { label: cfg.key === 'lab' ? 'Lab Course' : 'Course', value: escapeEmailHtml(room[cfg.roomField] || '') },
+          { label: cfg.key === 'lab' ? 'Lab Course' : 'Course', value: escapeEmailHtml(roomName) },
           { label: 'Category', value: escapeEmailHtml(rawCategory || category) },
           { label: 'Result', value: escapeEmailHtml(normalizedTitle) },
           { label: 'Current marks', value: escapeEmailHtml(currentMarks) },
@@ -295,6 +328,8 @@ const makeSubmit = (cfg) => catchAsync(async (req, res, next) => {
         critical: true,
         actionUrl: roomLink,
         actionLabel: 'Open Recheck Inbox',
+        // Push + in-app were dispatched above by user id; avoid duplicates.
+        notify: false,
       });
     } catch (err) {
       console.warn('Failed to send recheck email:', err.message);

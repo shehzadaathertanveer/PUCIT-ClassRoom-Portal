@@ -7,6 +7,58 @@ const catchAsync = require('../utils/catchAsyncError');
 const AppError = require('../utils/appError');
 
 // =============================================================================
+// 0. LAST-ACTIVE TRACKING (shared by auth middleware and heartbeat pings)
+// =============================================================================
+// A user is "active" while they use any protected part of the portal. Writes
+// are throttled per user so a burst of parallel requests only produces one
+// `lastActive` update. The timestamp is awaited (not fire-and-forget) so the
+// Admin Activity Log never misses a write when a request finishes quickly.
+const ACTIVITY_WRITE_THROTTLE_MS = 30 * 1000;
+const lastActivityWriteAt = new Map();
+
+const pruneActivityThrottleMap = (nowMs) => {
+  if (lastActivityWriteAt.size <= 5000) return;
+  const cutoff = nowMs - 30 * 60 * 1000;
+  for (const [id, writtenAt] of lastActivityWriteAt) {
+    if (writtenAt < cutoff) lastActivityWriteAt.delete(id);
+  }
+};
+
+const touchLastActive = async (user, { force = false } = {}) => {
+  const userId = user && (user._id || (typeof user === 'string' ? user : null));
+  if (!userId) return null;
+
+  const id = String(userId);
+  const nowMs = Date.now();
+  const lastWrittenMs = lastActivityWriteAt.get(id) || 0;
+  const lastActiveMs =
+    user && typeof user === 'object' && user.lastActive
+      ? new Date(user.lastActive).getTime() || 0
+      : 0;
+
+  // Throttle against the freshest of (in-memory write, stored lastActive).
+  const freshestMs = Math.max(lastWrittenMs, lastActiveMs);
+  if (!force && freshestMs && nowMs - freshestMs < ACTIVITY_WRITE_THROTTLE_MS) {
+    return null;
+  }
+
+  const now = new Date(nowMs);
+  lastActivityWriteAt.set(id, nowMs);
+  pruneActivityThrottleMap(nowMs);
+
+  if (user && typeof user === 'object') user.lastActive = now;
+
+  try {
+    await User.updateOne({ _id: id }, { $set: { lastActive: now } });
+    return now;
+  } catch (err) {
+    // Let the next request retry instead of suppressing writes for 30s.
+    lastActivityWriteAt.delete(id);
+    return null;
+  }
+};
+
+// =============================================================================
 // 1. PROTECT ROUTES (Ensures user is logged in with a valid JWT)
 // =============================================================================
 exports.protect = catchAsync(async (req, res, next) => {
@@ -75,25 +127,17 @@ exports.protect = catchAsync(async (req, res, next) => {
     );
   }
 
-  // Track last activity for the admin Activity Log. Writes are throttled so
-  // normal browsing does not write to MongoDB on every single request.
-  const ACTIVE_WRITE_THROTTLE_MS = 60 * 1000;
-  const nowMs = Date.now();
-  const lastActiveMs = currentUser.lastActive
-    ? new Date(currentUser.lastActive).getTime()
-    : 0;
-  if (!lastActiveMs || nowMs - lastActiveMs > ACTIVE_WRITE_THROTTLE_MS) {
-    currentUser.lastActive = new Date(nowMs);
-    User.updateOne(
-      { _id: currentUser._id },
-      { $set: { lastActive: currentUser.lastActive } }
-    ).catch(() => {});
-  }
+  // Track last activity for the admin Activity Log. Awaited so every request
+  // that should count actually persists, while the per-user throttle keeps
+  // normal browsing from writing to MongoDB on every single request.
+  await touchLastActive(currentUser);
 
   // Attach user object to req for downstream controllers
   req.user = currentUser;
   next();
 });
+
+exports.touchLastActive = touchLastActive;
 
 // =============================================================================
 // 2. RESTRICT TO GLOBAL ROLES (e.g. 'ADMIN', 'TEACHER')

@@ -27,6 +27,7 @@ router.get('/registration-mode', authController.getRegistrationMode);
 router.use(protect);
 
 router.get('/me', authController.getMe);
+router.post('/activity', authController.recordActivity);
 router.patch('/update-profile', authController.updateProfile);
 router.patch('/update-my-password', authController.updatePasswordInProfile);
 
