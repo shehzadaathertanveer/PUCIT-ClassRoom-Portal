@@ -1141,20 +1141,20 @@ const MarksSheet = () => {
 
             {/* Legend + validation hints */}
             <div className="lm-inset flex flex-wrap items-center gap-2 p-3 sm:p-3.5 text-[10px] font-mono text-slate-400">
-      <span className="lm-badge border-dashed border-amber-500/40 text-amber-300">-99 = Ungraded</span>
-      <span className="lm-badge border-red-500/40 text-red-300">A = Absent</span>
-      <span className="lm-badge border-amber-400/60 bg-amber-500/10 text-yellow-200">4.5 B = Bypassed (actual mark kept, excluded from totals)</span>
-              <span className="lm-badge text-slate-500">0 = Scored zero</span>
+              <span className="lm-badge max-w-full whitespace-normal break-words border-dashed border-amber-500/40 text-amber-300">-99 = Ungraded</span>
+              <span className="lm-badge max-w-full whitespace-normal break-words border-red-500/40 text-red-300">A = Absent</span>
+              <span className="lm-badge max-w-full whitespace-normal break-words border-amber-400/60 bg-amber-500/10 text-yellow-200">4.5 B = Bypassed (actual mark kept, excluded from totals)</span>
+              <span className="lm-badge max-w-full whitespace-normal break-words text-slate-500">0 = Scored zero</span>
               {hasViva && (
-                <span className="lm-badge border-emerald-500/40 text-emerald-300">Final = marks × viva ÷ 10, rounded up</span>
+                <span className="lm-badge max-w-full whitespace-normal break-words border-emerald-500/40 text-emerald-300">Final = marks × viva ÷ 10, rounded up</span>
               )}
               {refGradingEnabled && (
-                <span className="lm-badge border-orange-500/40 text-orange-300">Final = rounded-up total of own marks + references</span>
+                <span className="lm-badge max-w-full whitespace-normal break-words border-orange-500/40 text-orange-300">Final = rounded-up total of own marks + references</span>
               )}
               {linkPair && (
-                <span className="lm-badge border-emerald-500/40 text-emerald-300">Mirrored to linked room as “{linkPair.peerTitle}”</span>
+                <span className="lm-badge max-w-full whitespace-normal break-words border-emerald-500/40 text-emerald-300">Mirrored to linked room as “{linkPair.peerTitle}”</span>
               )}
-              <span className="lm-badge border-red-500/60 text-red-300">Red glow = Fix this box</span>
+              <span className="lm-badge max-w-full whitespace-normal break-words border-red-500/60 text-red-300">Red glow = Fix this box</span>
             </div>
 
             {/* Student Roster Table */}
