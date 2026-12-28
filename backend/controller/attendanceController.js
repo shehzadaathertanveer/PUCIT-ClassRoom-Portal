@@ -168,6 +168,7 @@ exports.getSheet = catchAsync(async (req, res, next) => {
       exists: !!doc,
       defaultStatus,
       canEdit: doc ? canEditSaved : isStaff, // new sheet: staff can mark; existing: only teacher/admin
+      canDelete: !!doc && isTeacherOrAdminForRoom(room, req.user),
       isAutoLocked: !!(doc && doc.source === 'AUTO') && !isTeacherOrAdminForRoom(room, req.user),
       records,
       room: { _id: room._id, name: room.className || room.labName, sectionPrefix: room.sectionPrefix, roomType },
@@ -246,6 +247,30 @@ exports.saveManual = catchAsync(async (req, res, next) => {
   );
 
   res.status(200).json({ status: 'success', message: 'Attendance saved.', data: { date: doc.date, source: doc.source, count: doc.records.length } });
+});
+
+// Delete a whole saved attendance sheet for one date. Only the room teacher
+// or an admin may remove attendance; TAs and students cannot.
+exports.deleteSheet = catchAsync(async (req, res, next) => {
+  const { roomType, roomId } = req.params;
+  const date = String(req.query.date || req.body?.date || '').trim();
+  if (!parseDateKey(date)) return next(new AppError('Valid date (YYYY-MM-DD) is required.', 400));
+
+  const { model } = getCtx(roomType);
+  const room = await model.findById(roomId).lean();
+  if (!room) return next(new AppError('Room not found.', 404));
+  if (!isTeacherOrAdminForRoom(room, req.user)) {
+    return next(new AppError('Only the class instructor or admin can delete attendance.', 403));
+  }
+
+  const deleted = await Attendance.findOneAndDelete({ roomType, room: roomId, date });
+  if (!deleted) return next(new AppError('No attendance sheet exists on that date.', 404));
+
+  res.status(200).json({
+    status: 'success',
+    message: `Attendance for ${date} deleted.`,
+    data: { date },
+  });
 });
 
 // Move a saved sheet to a corrected date. The unique (roomType, room, date)
@@ -345,8 +370,12 @@ exports.getMyAttendance = catchAsync(async (req, res, next) => {
 });
 
 // --- Auto attendance sync (called from mark controllers) ---
-async function syncAutoAttendanceForRoom({ roomType, room, categoryKey, itemTitle, actor, referenceDate }) {
+// Only a newly added activity item may create/update auto attendance. Editing
+// marks on an existing activity (single sheet, complete marksheet, recalculation,
+// etc.) must never be mistaken for a new marks entity and rewrite attendance.
+async function syncAutoAttendanceForRoom({ roomType, room, categoryKey, itemTitle, actor, referenceDate, isNewActivity = false }) {
   try {
+    if (!isNewActivity) return null;
     const cfg = room?.attendanceConfig;
     if (!cfg || !cfg.autoEnabled) return null;
     if (!cfg.categoryKey || String(cfg.categoryKey) !== String(categoryKey)) return null;

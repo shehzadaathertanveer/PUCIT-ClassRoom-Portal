@@ -121,9 +121,11 @@ const AttendancePage = () => {
   const isRoomOwner = String(room?.teacher?._id || room?.teacher || '') === String(user?._id || '');
   const isAssignedTa = (room?.tas || []).some((ta) => String(ta?._id || ta) === String(user?._id || ''));
   const isAdmin = user?.role === 'ADMIN';
-  const isGlobalTeacher = user?.role === 'TEACHER';
-  const isStaff = isAdmin || isGlobalTeacher || isRoomOwner || isAssignedTa;
-  const isTeacherOrAdmin = isAdmin || isGlobalTeacher || isRoomOwner;
+  // Match the backend: only an admin or the room's assigned teacher may delete
+  // attendance, edit existing sheets, or change attendance settings. TAs keep
+  // their marking powers through isStaff.
+  const isTeacherOrAdmin = isAdmin || isRoomOwner;
+  const isStaff = isTeacherOrAdmin || isAssignedTa;
 
   const targetKeyOf = roomType === 'CLASSROOM' ? classroomTargetKey : labTargetKey;
   const categoryOptions = useMemo(() => {

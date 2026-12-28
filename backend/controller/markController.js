@@ -12,6 +12,7 @@ const { computeClassroomSolidMarks } = require('../utils/classroomSolidMarks');
 const { getGradeAndGpa } = require('../utils/gradeScale');
 const { deleteAssignmentById } = require('./assignmentController');
 const { syncAutoAttendanceForRoom } = require('./attendanceController');
+const { hasExistingGradedActivity } = require('../utils/activityPresence');
 const { computeReferencedMarks, recalcDependentRefs, normalizeBypassedRefMode, DEFAULT_BYPASSED_REF_MODE } = require('../utils/refGrading');
 const { syncMarksToLinked, clearSyncedFromLinked, renamePairTitle, removePairedActivity } = require('../utils/linking');
 const {
@@ -1369,6 +1370,17 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
     await classroom.save();
   }
 
+  // Auto attendance belongs to the first marks upload of a newly added
+  // activity. Editing marks for an activity that already has graded rows
+  // (including every save from CompleteMarksSheet) must not rewrite attendance.
+  const isNewActivity = !(await hasExistingGradedActivity({
+    roomType: 'CLASSROOM',
+    roomId: classroomId,
+    categoryKey: resolvedCategory,
+    categoryAliases: isStandard ? [] : [cleanCategory],
+    titles: [cleanTitle, originalTitle].filter(Boolean),
+  }));
+
   const studentIds = validEntries.map((m) => m.studentId);
   const students = await User.find({ _id: { $in: studentIds } }).lean();
   const studentMap = new Map(students.map(s => [s._id.toString(), s]));
@@ -1890,14 +1902,16 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
     })
   );
 
-  try {
-    await syncAutoAttendanceForRoom({ roomType: 'CLASSROOM', room: classroom, categoryKey: resolvedCategory, itemTitle: cleanTitle, actor: req.user, referenceDate: new Date() });
-  } catch (e) { console.warn('Auto attendance sync (class) failed:', e.message); }
+  if (isNewActivity) {
+    try {
+      await syncAutoAttendanceForRoom({ roomType: 'CLASSROOM', room: classroom, categoryKey: resolvedCategory, itemTitle: cleanTitle, actor: req.user, referenceDate: new Date(), isNewActivity: true });
+    } catch (e) { console.warn('Auto attendance sync (class) failed:', e.message); }
+  }
 
-  // The mirrored marks live in the peer room too, so its auto-attendance must
-  // see them as well - otherwise the same class would show present in one room
-  // and unrecorded in the other.
-  if (linkedSummary) {
+  // The mirrored marks live in the peer room too, so a first upload in the peer
+  // may need its own auto-attendance sync - but only when that peer activity is
+  // also new, never because an existing activity's marks were updated.
+  if (linkedSummary?.isNewActivity) {
     try {
       const PeerModel = linkedSummary.peerType === 'CLASSROOM' ? Classroom : Labroom;
       const peerRoom = await PeerModel.findById(linkedSummary.peerRoomId);
@@ -1909,6 +1923,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
           itemTitle: linkedSummary.peerTitle,
           actor: req.user,
           referenceDate: new Date(),
+          isNewActivity: true,
         });
       }
     } catch (e) { console.warn('Auto attendance sync (linked room) failed:', e.message); }

@@ -12,6 +12,7 @@ const { computeLabWeightedPercentage, computeLabSolidMarks, resolveCategoryKey }
 const { getGradeAndGpa } = require('../utils/gradeScale');
 const { deleteAssignmentById } = require('./assignmentController');
 const { syncAutoAttendanceForRoom } = require('./attendanceController');
+const { hasExistingGradedActivity } = require('../utils/activityPresence');
 const { computeReferencedMarks, recalcDependentRefs, normalizeBypassedRefMode, DEFAULT_BYPASSED_REF_MODE } = require('../utils/refGrading');
 const { syncMarksToLinked, clearSyncedFromLinked, renamePairTitle, removePairedActivity } = require('../utils/linking');
 const { partitionRoster } = require('../utils/exportCsv');
@@ -881,6 +882,17 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
   }
   await labroom.save();
 
+  // Labroom activities are seeded with ungraded placeholder rows when they are
+  // created. Only a save that turns an activity with no graded rows into graded
+  // marks is a new activity event; updates (CompleteMarksSheet, re-saves, viva
+  // edits, renames) must never re-trigger auto attendance.
+  const isNewActivity = !(await hasExistingGradedActivity({
+    roomType: 'LABROOM',
+    roomId: labroomId,
+    categoryKey: standardKey,
+    titles: [cleanTitle, originalTitle].filter(Boolean),
+  }));
+
   const replacedFileIds = [];
 
   const pickOwnSource = (entry) => (
@@ -1286,13 +1298,15 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
     })
   );
 
-  try {
-    await syncAutoAttendanceForRoom({ roomType: 'LABROOM', room: labroom, categoryKey: standardKey, itemTitle: cleanTitle, actor: req.user, referenceDate: new Date() });
-  } catch (e) { console.warn('Auto attendance sync failed:', e.message); }
+  if (isNewActivity) {
+    try {
+      await syncAutoAttendanceForRoom({ roomType: 'LABROOM', room: labroom, categoryKey: standardKey, itemTitle: cleanTitle, actor: req.user, referenceDate: new Date(), isNewActivity: true });
+    } catch (e) { console.warn('Auto attendance sync failed:', e.message); }
+  }
 
-  // Mirrored marks land in the peer classroom, so its auto-attendance needs the
-  // same update; otherwise the linked rooms would disagree about who attended.
-  if (linkedSummary) {
+  // Mirrored marks land in the peer classroom, so a first upload of a new peer
+  // activity may need its own auto-attendance sync; updates never do.
+  if (linkedSummary?.isNewActivity) {
     try {
       const PeerModel = linkedSummary.peerType === 'CLASSROOM' ? Classroom : Labroom;
       const peerRoom = await PeerModel.findById(linkedSummary.peerRoomId);
@@ -1304,6 +1318,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
           itemTitle: linkedSummary.peerTitle,
           actor: req.user,
           referenceDate: new Date(),
+          isNewActivity: true,
         });
       }
     } catch (e) { console.warn('Auto attendance sync (linked room) failed:', e.message); }

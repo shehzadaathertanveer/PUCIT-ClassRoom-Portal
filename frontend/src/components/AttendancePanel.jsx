@@ -7,6 +7,7 @@ import {
   CheckIcon,
   LockClosedIcon,
   PencilSquareIcon,
+  TrashIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import API from '../api/axios';
@@ -110,6 +111,8 @@ export default function AttendancePanel({
   const [dateChange, setDateChange] = useState(null); // { next }
   const [dateMove, setDateMove] = useState(null); // { from, to }
   const [movingDate, setMovingDate] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null); // { date, origin }
+  const [deleting, setDeleting] = useState(false);
   const [configSaving, setConfigSaving] = useState(false);
   // The menu renders before the config request lands, so without this flag the
   // Auto Attendance chip reads "Off" for a moment even when it is on.
@@ -414,6 +417,33 @@ export default function AttendancePanel({
       await loadFull();
     } catch (e) { showToast(e.response?.data?.message || 'Failed to change attendance date', 'error'); }
     finally { setMovingDate(false); }
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const { date: deleteDate, origin } = pendingDelete;
+    setDeleting(true);
+    try {
+      const res = await API.delete(`${base}/sheet`, { params: { date: deleteDate } });
+      showToast(res.data?.message || `Attendance for ${formatDateDDMMYYYY(deleteDate)} deleted`);
+      setPendingDelete(null);
+      setEditEnabled(false);
+      setConfirmAbsentees(null);
+      if (origin === 'full') {
+        await loadFull();
+      } else if (origin === 'viewDate') {
+        setSheet((prev) => (prev && prev.date === deleteDate ? null : prev));
+        await loadDates({ silent: true });
+        setMode('dates');
+      } else {
+        if (sheet?.date === deleteDate) setSheet(null);
+        await loadDates({ silent: true });
+      }
+    } catch (e) {
+      showToast(e.response?.data?.message || 'Failed to delete attendance', 'error');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const exportDay = () => {
@@ -771,7 +801,19 @@ export default function AttendancePanel({
                         <p className="font-mono text-sm font-bold text-slate-100">{formatDateDDMMYYYY(d.date)}</p>
                         <p className="text-[10px] text-slate-400 uppercase tracking-wider">{d.source}{d.by ? ` · ${d.by}` : ''}</p>
                       </div>
-                      <button type="button" onClick={() => loadSheet(d.date, false)} className="lm-btn-ghost px-3 py-1.5 text-xs border-cyan-400/30 text-cyan-200">View</button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button type="button" onClick={() => loadSheet(d.date, false)} className="lm-btn-ghost px-3 py-1.5 text-xs border-cyan-400/30 text-cyan-200">View</button>
+                        {isTeacherOrAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => setPendingDelete({ date: d.date, origin: 'dates' })}
+                            className="lm-btn-ghost px-3 py-1.5 text-xs border-rose-400/30 text-rose-200"
+                            title={`Delete attendance for ${formatDateDDMMYYYY(d.date)}`}
+                          >
+                            <TrashIcon className="w-4 h-4" />Delete
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -805,6 +847,16 @@ export default function AttendancePanel({
                 <div className="flex flex-wrap items-center gap-2">
                   {isStaff && (
                     <button type="button" onClick={exportDay} className="lm-btn-ghost px-3 py-1.5 text-xs"><ArrowDownTrayIcon className="w-4 h-4" />Export Excel</button>
+                  )}
+                  {(sheet.canDelete ?? isTeacherOrAdmin) && sheet.exists && !editEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => setPendingDelete({ date: sheet.date, origin: 'viewDate' })}
+                      className="lm-btn-ghost px-3 py-1.5 text-xs border-rose-400/30 text-rose-200"
+                      title={`Delete attendance for ${formatDateDDMMYYYY(sheet.date)}`}
+                    >
+                      <TrashIcon className="w-4 h-4" />Delete
+                    </button>
                   )}
                   {!sheet.canEdit && !editEnabled && (
                     <span className="lm-badge border-white/10 text-slate-400"><LockClosedIcon className="w-3.5 h-3.5" />Read-only</span>
@@ -931,6 +983,17 @@ export default function AttendancePanel({
                                   className="inline-flex h-5 w-5 items-center justify-center rounded-md text-amber-300 hover:bg-amber-300/10 disabled:opacity-30 disabled:cursor-not-allowed"
                                 >
                                   <PencilSquareIcon className="w-3 h-3" />
+                                </button>
+                              )}
+                              {full.canEditAuto && !fullEditEnabled && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingDelete({ date: d, origin: 'full' })}
+                                  title={`Delete attendance for ${formatDateDDMMYYYY(d)}`}
+                                  aria-label={`Delete attendance for ${formatDateDDMMYYYY(d)}`}
+                                  className="inline-flex h-5 w-5 items-center justify-center rounded-md text-rose-300 hover:bg-rose-300/10"
+                                >
+                                  <TrashIcon className="w-3 h-3" />
                                 </button>
                               )}
                             </span>
@@ -1083,6 +1146,32 @@ export default function AttendancePanel({
                 <button type="button" onClick={()=>setConfirmAbsentees(null)} className="lm-btn-ghost px-4 py-2 text-sm">Go Back</button>
                 <button type="button" onClick={confirmSave} disabled={saving} className="lm-btn px-4 py-2 text-sm">{saving ? 'Saving...' : 'Confirm & Save'}</button>
               </div>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {/* Delete attendance confirmation: first click Delete, then confirm here. */}
+      {pendingDelete && createPortal(
+        <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="delete-attendance-title" className="w-full max-w-md rounded-2xl border border-rose-400/20 bg-slate-900 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-400/30 bg-rose-500/10 text-rose-300">
+                <TrashIcon className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <h4 id="delete-attendance-title" className="text-base font-extrabold text-slate-100">Delete attendance?</h4>
+                <p className="text-xs text-slate-400 leading-relaxed mt-1">
+                  This permanently deletes the saved attendance for <span className="font-mono font-bold text-slate-200">{formatDateDDMMYYYY(pendingDelete.date)}</span>. Present/absent marks for every student on that date will be removed. This cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 flex-wrap">
+              <button type="button" onClick={() => setPendingDelete(null)} disabled={deleting} className="lm-btn-ghost px-4 py-2 text-sm disabled:opacity-50">Cancel</button>
+              <button type="button" onClick={confirmDelete} disabled={deleting} className="lm-btn bg-rose-600 hover:bg-rose-500 text-white px-4 py-2 text-sm disabled:opacity-50">
+                {deleting ? 'Deleting...' : 'Confirm Delete'}
+              </button>
             </div>
           </div>
         </div>,

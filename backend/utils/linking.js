@@ -11,6 +11,7 @@
  */
 const Classroom = require('../models/classRoomSchema');
 const Labroom = require('../models/labSchema');
+const { hasExistingGradedActivity } = require('./activityPresence');
 
 const CLASS_CATEGORY_LABELS = {
   quizzes: 'Quizzes',
@@ -358,6 +359,14 @@ async function syncMarksToLinked({ roomType, room, categoryKey, title, marksData
   }
 
   const totalMarks = Number(explicitTotal) || Number(target?.pair?.totalMarks) || 0;
+  // Capture this before writing mirrored rows: only the peer's first upload of
+  // a new activity may trigger its own auto-attendance sync.
+  const peerIsNewActivity = !(await hasExistingGradedActivity({
+    roomType: peerType,
+    roomId: peer._id,
+    categoryKey: peerCategory,
+    titles: [peerTitle],
+  }));
   const docs = new Map();
   const existing = await markModel.find({ [roomField]: peer._id, student: { $in: valid.map((m) => m.studentId) } });
   existing.forEach((d) => docs.set(String(d.student), d));
@@ -440,6 +449,7 @@ async function syncMarksToLinked({ roomType, room, categoryKey, title, marksData
     peerCategory,
     count: valid.length,
     skippedNonMembers,
+    isNewActivity: peerIsNewActivity,
   };
 }
 
