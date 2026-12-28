@@ -49,6 +49,10 @@ const individualMarkSchema = new mongoose.Schema({
   }],
   ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
   refGradingEnabled: { type: Boolean, default: false },
+  // How THIS student's referencing row treats a bypassed source reference:
+  //   'original' -> use the bypassed source's actual marks
+  //   'full'     -> give the bypassed source 100% credit for its reference slice
+  bypassedRefMode: { type: String, enum: ['original', 'full'], default: 'original' },
   ownObtainedMarks: { type: Number, default: null },
   refBreakdown: [{
     categoryKey: { type: String, default: '' },
@@ -57,9 +61,13 @@ const individualMarkSchema = new mongoose.Schema({
     weightage: { type: Number, default: 0 },
     sourceObtained: { type: Number, default: 0 },
     sourceTotal: { type: Number, default: 0 },
+    appliedPct: { type: Number, default: 0 },
     contribution: { type: Number, default: 0 },
     isFuture: { type: Boolean, default: false },
     missing: { type: Boolean, default: false },
+    absent: { type: Boolean, default: false },
+    bypassed: { type: Boolean, default: false },
+    bypassedMode: { type: String, default: '' },
   }],
   // Attribution is stored as both id and name so the marksheet can show "added
   // by" / "last updated by" without an extra populate round-trip. The name is a
@@ -81,6 +89,34 @@ const customActivityItemSchema = new mongoose.Schema({
   vivaAdjustedMarks: { type: Number, default: null },
   percentage: { type: Number, default: 0 },
   file: { type: cloudinaryFileSchema, default: () => ({}) },
+  // Custom categories support the same referenced-grading configuration as
+  // standard sessional activities.
+  gradingRefs: [{
+    categoryKey: { type: String, default: '' },
+    categoryLabel: { type: String, default: '' },
+    itemTitle: { type: String, default: '' },
+    weightage: { type: Number, default: 0, min: 0, max: 100 },
+    isFuture: { type: Boolean, default: false },
+  }],
+  ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
+  refGradingEnabled: { type: Boolean, default: false },
+  bypassedRefMode: { type: String, enum: ['original', 'full'], default: 'original' },
+  ownObtainedMarks: { type: Number, default: null },
+  refBreakdown: [{
+    categoryKey: { type: String, default: '' },
+    categoryLabel: { type: String, default: '' },
+    itemTitle: { type: String, default: '' },
+    weightage: { type: Number, default: 0 },
+    sourceObtained: { type: Number, default: 0 },
+    sourceTotal: { type: Number, default: 0 },
+    appliedPct: { type: Number, default: 0 },
+    contribution: { type: Number, default: 0 },
+    isFuture: { type: Boolean, default: false },
+    missing: { type: Boolean, default: false },
+    absent: { type: Boolean, default: false },
+    bypassed: { type: Boolean, default: false },
+    bypassedMode: { type: String, default: '' },
+  }],
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   createdByName: { type: String, default: '' },
   lastUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -113,6 +149,7 @@ const singleMarkSchema = new mongoose.Schema({
   }],
   ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
   refGradingEnabled: { type: Boolean, default: false },
+  bypassedRefMode: { type: String, enum: ['original', 'full'], default: 'original' },
   ownObtainedMarks: { type: Number, default: null },
   refBreakdown: [{
     categoryKey: { type: String, default: '' },
@@ -121,9 +158,13 @@ const singleMarkSchema = new mongoose.Schema({
     weightage: { type: Number, default: 0 },
     sourceObtained: { type: Number, default: 0 },
     sourceTotal: { type: Number, default: 0 },
+    appliedPct: { type: Number, default: 0 },
     contribution: { type: Number, default: 0 },
     isFuture: { type: Boolean, default: false },
     missing: { type: Boolean, default: false },
+    absent: { type: Boolean, default: false },
+    bypassed: { type: Boolean, default: false },
+    bypassedMode: { type: String, default: '' },
   }],
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   createdByName: { type: String, default: '' },

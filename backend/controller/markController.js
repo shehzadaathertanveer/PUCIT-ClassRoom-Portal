@@ -12,7 +12,7 @@ const { computeClassroomSolidMarks } = require('../utils/classroomSolidMarks');
 const { getGradeAndGpa } = require('../utils/gradeScale');
 const { deleteAssignmentById } = require('./assignmentController');
 const { syncAutoAttendanceForRoom } = require('./attendanceController');
-const { computeReferencedMarks, recalcDependentRefs } = require('../utils/refGrading');
+const { computeReferencedMarks, recalcDependentRefs, normalizeBypassedRefMode, DEFAULT_BYPASSED_REF_MODE } = require('../utils/refGrading');
 const { syncMarksToLinked, clearSyncedFromLinked, renamePairTitle, removePairedActivity } = require('../utils/linking');
 const {
   applyVivaMultiplier,
@@ -1250,6 +1250,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
       studentId: item.studentId || item.student || item._id,
       obtainedMarks: item.obtainedMarks !== undefined ? item.obtainedMarks : (item.marks !== undefined ? item.marks : item.score),
       ownObtainedMarks: item.ownObtainedMarks,
+      bypassedRefMode: item.bypassedRefMode,
       isAbsent: Boolean(item.isAbsent),
       isBypassed: Boolean(item.isBypassed),
       vivaMarks: item.vivaMarks,
@@ -1436,6 +1437,9 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
     }
     const incomingViva = normalizeVivaScore(item.vivaMarks);
     const parsedViva = incomingViva !== null ? incomingViva : storedViva;
+    // Per-student choice for bypassed source references; an omitted value from
+    // an older client keeps whatever this row already had.
+    const bypassedRefMode = normalizeBypassedRefMode(item.bypassedRefMode, storedItem?.bypassedRefMode);
 
     // A standalone "B" preserves the score already stored for this student; a
     // "4.5 B" carries its own numeric value. Marks are never zeroed on bypass.
@@ -1476,7 +1480,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
     let refBreakdownComputed = [];
     if (refGradingEnabled) {
       const refMarkDoc = refDocsByStudent.get(studentIdStr);
-      const computed = computeReferencedMarks({ ownMarks: ownParsedObtainedVal, ownTotal: parsedTotal, isAbsent: absentFlag, isBypassed: bypassFlag, refs: gradingRefs, refMarkDoc, vivaMarks: parsedViva, hasViva: vivaEnabled });
+      const computed = computeReferencedMarks({ ownMarks: ownParsedObtainedVal, ownTotal: parsedTotal, isAbsent: absentFlag, isBypassed: bypassFlag, refs: gradingRefs, refMarkDoc, vivaMarks: parsedViva, hasViva: vivaEnabled, ownWeightage, bypassedRefMode });
       refFinalObtained = Math.min(computed.finalObtained, parsedTotal);
       refBreakdownComputed = computed.breakdown || [];
     }
@@ -1499,7 +1503,8 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
                             (exam.isAbsent === true) !== absentFlag ||
                             (exam.isBypassed === true) !== bypassFlag ||
                             (Number(exam.totalMarks) || 0) !== parsedTotal ||
-                            vivaDiffers(exam);
+                            vivaDiffers(exam) ||
+                            (refGradingEnabled && normalizeBypassedRefMode(exam.bypassedRefMode) !== bypassedRefMode);
       } else if (isStandard) {
         const mcList = Array.isArray(markDoc[resolvedCategory]) ? markDoc[resolvedCategory] : [];
         let existingItem = mcList.find(e => e.title && e.title.toLowerCase() === cleanTitle.toLowerCase());
@@ -1511,7 +1516,8 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
                             (existingItem.isAbsent === true) !== absentFlag ||
                             (existingItem.isBypassed === true) !== bypassFlag ||
                             (Number(existingItem.totalMarks) || 0) !== parsedTotal ||
-                            vivaDiffers(existingItem);
+                            vivaDiffers(existingItem) ||
+                            (refGradingEnabled && normalizeBypassedRefMode(existingItem.bypassedRefMode) !== bypassedRefMode);
       } else {
         const customCat = (Array.isArray(markDoc.customActivities) ? markDoc.customActivities : [])
           .find(c => c.categoryName?.trim().toLowerCase() === resolvedCategory.toLowerCase() ||
@@ -1526,7 +1532,8 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
                             (existingItem.isAbsent === true) !== absentFlag ||
                             (existingItem.isBypassed === true) !== bypassFlag ||
                             (Number(existingItem.totalMarks) || 0) !== parsedTotal ||
-                            vivaDiffers(existingItem);
+                            vivaDiffers(existingItem) ||
+                            (refGradingEnabled && normalizeBypassedRefMode(existingItem.bypassedRefMode) !== bypassedRefMode);
       }
     }
 
@@ -1563,6 +1570,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         obtainedMarks: parsedObtained,
         ownObtainedMarks: refGradingEnabled ? ownParsedObtainedVal : undefined,
         refGradingEnabled,
+        bypassedRefMode: refGradingEnabled ? bypassedRefMode : DEFAULT_BYPASSED_REF_MODE,
         gradingRefs: refGradingEnabled ? gradingRefs : [],
         ownWeightage: refGradingEnabled ? ownWeightage : 100,
         refBreakdown: refGradingEnabled ? refBreakdownComputed : [],
@@ -1593,6 +1601,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         existingItem.obtainedMarks = parsedObtained;
         existingItem.ownObtainedMarks = refGradingEnabled ? ownParsedObtainedVal : undefined;
         existingItem.refGradingEnabled = refGradingEnabled;
+        existingItem.bypassedRefMode = refGradingEnabled ? bypassedRefMode : DEFAULT_BYPASSED_REF_MODE;
         existingItem.gradingRefs = refGradingEnabled ? gradingRefs : [];
         existingItem.ownWeightage = refGradingEnabled ? ownWeightage : 100;
         existingItem.refBreakdown = refGradingEnabled ? refBreakdownComputed : [];
@@ -1612,6 +1621,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
           title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained,
           ownObtainedMarks: refGradingEnabled ? ownParsedObtainedVal : undefined,
           refGradingEnabled,
+          bypassedRefMode: refGradingEnabled ? bypassedRefMode : DEFAULT_BYPASSED_REF_MODE,
           gradingRefs: refGradingEnabled ? gradingRefs : [],
           ownWeightage: refGradingEnabled ? ownWeightage : 100,
           refBreakdown: refGradingEnabled ? refBreakdownComputed : [],
@@ -1635,6 +1645,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
             title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained,
             ownObtainedMarks: refGradingEnabled ? ownParsedObtainedVal : undefined,
             refGradingEnabled,
+            bypassedRefMode: refGradingEnabled ? bypassedRefMode : DEFAULT_BYPASSED_REF_MODE,
             gradingRefs: refGradingEnabled ? gradingRefs : [],
             ownWeightage: refGradingEnabled ? ownWeightage : 100,
             refBreakdown: refGradingEnabled ? refBreakdownComputed : [],
@@ -1657,6 +1668,7 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
           existingItem.obtainedMarks = parsedObtained;
           existingItem.ownObtainedMarks = refGradingEnabled ? ownParsedObtainedVal : undefined;
           existingItem.refGradingEnabled = refGradingEnabled;
+          existingItem.bypassedRefMode = refGradingEnabled ? bypassedRefMode : DEFAULT_BYPASSED_REF_MODE;
           existingItem.gradingRefs = refGradingEnabled ? gradingRefs : [];
           existingItem.ownWeightage = refGradingEnabled ? ownWeightage : 100;
           existingItem.refBreakdown = refGradingEnabled ? refBreakdownComputed : [];
@@ -1674,6 +1686,12 @@ exports.batchSubmitMarks = catchAsync(async (req, res, next) => {
         } else {
           customCat.items.push({
             title: cleanTitle, totalMarks: parsedTotal, obtainedMarks: parsedObtained,
+            ownObtainedMarks: refGradingEnabled ? ownParsedObtainedVal : undefined,
+            refGradingEnabled,
+            bypassedRefMode: refGradingEnabled ? bypassedRefMode : DEFAULT_BYPASSED_REF_MODE,
+            gradingRefs: refGradingEnabled ? gradingRefs : [],
+            ownWeightage: refGradingEnabled ? ownWeightage : 100,
+            refBreakdown: refGradingEnabled ? refBreakdownComputed : [],
             isAbsent: absentFlag, isBypassed: bypassFlag, hasViva: vivaEnabled, vivaMarks: parsedViva,
             file: file || { url: '' },
             createdBy: req.user._id, createdByName: req.user.name || '',

@@ -13,6 +13,7 @@ import {
 import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { applyVivaMultiplier, effectiveMarks } from '../utils/viva';
+import { normalizeBypassedRefMode } from '../utils/refGrading';
 import { CompleteSheetSkeleton } from '../components/LoadingScreen';
 import { withActorRole } from '../utils/actorRole';
 import { sortActivitiesAscending } from '../utils/activitySort';
@@ -367,8 +368,11 @@ const CompleteMarksSheet = () => {
             file: null,
           };
           if (item.hasViva) entry.vivaMarks = row?.vivaMarks ?? undefined;
-          if (item.refGradingEnabled && !isAbsentCell && !isBypassCell) {
-            entry.ownObtainedMarks = parsed;
+          if (item.refGradingEnabled) {
+            if (!isAbsentCell && !isBypassCell) entry.ownObtainedMarks = parsed;
+            // Preserve the per-student bypassed-reference choice configured on
+            // the marksheet; saving from this bulk sheet must not reset it.
+            entry.bypassedRefMode = normalizeBypassedRefMode(row?.bypassedRefMode);
           }
           marksData.push(entry);
         });

@@ -12,7 +12,7 @@ const { computeLabWeightedPercentage, computeLabSolidMarks, resolveCategoryKey }
 const { getGradeAndGpa } = require('../utils/gradeScale');
 const { deleteAssignmentById } = require('./assignmentController');
 const { syncAutoAttendanceForRoom } = require('./attendanceController');
-const { computeReferencedMarks, recalcDependentRefs } = require('../utils/refGrading');
+const { computeReferencedMarks, recalcDependentRefs, normalizeBypassedRefMode, DEFAULT_BYPASSED_REF_MODE } = require('../utils/refGrading');
 const { syncMarksToLinked, clearSyncedFromLinked, renamePairTitle, removePairedActivity } = require('../utils/linking');
 const { partitionRoster } = require('../utils/exportCsv');
 const { buildXlsxWorkbook, computeXlsxWidths, estimateTextRowHeight } = require('../utils/xlsxExport');
@@ -893,6 +893,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
     studentId: item.studentId || item.student || item._id,
     obtainedMarks: item.obtainedMarks !== undefined ? item.obtainedMarks : (item.marks !== undefined ? item.marks : item.score),
     ownObtainedMarks: item.ownObtainedMarks,
+    bypassedRefMode: item.bypassedRefMode,
     isAbsent: Boolean(item.isAbsent),
     isBypassed: Boolean(item.isBypassed),
     vivaMarks: item.vivaMarks,
@@ -986,6 +987,9 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
     }
     const incomingViva = normalizeVivaScore(entry.vivaMarks);
     const parsedViva = incomingViva !== null ? incomingViva : storedViva;
+    // Per-student choice for bypassed source references; an omitted value from
+    // an older client keeps whatever this row already had.
+    const bypassedRefMode = normalizeBypassedRefMode(entry.bypassedRefMode, storedItem?.bypassedRefMode);
 
     // A bypassed row keeps its actual marks: "4.5 B" carries 4.5, a bare "B"
     // falls back to whatever score is already stored for this student.
@@ -1024,7 +1028,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
     let refBreakdownComputed = [];
     if (refGradingEnabled) {
       const refMarkDoc = refDocsByStudent.get(studentIdStr);
-      const computed = computeReferencedMarks({ ownMarks: ownParsedObtained, ownTotal: parsedTotal, isAbsent, isBypassed: isBypass, refs: gradingRefs, refMarkDoc, vivaMarks: parsedViva, hasViva: vivaEnabled });
+      const computed = computeReferencedMarks({ ownMarks: ownParsedObtained, ownTotal: parsedTotal, isAbsent, isBypassed: isBypass, refs: gradingRefs, refMarkDoc, vivaMarks: parsedViva, hasViva: vivaEnabled, ownWeightage, bypassedRefMode });
       refFinalObtained = Math.min(computed.finalObtained, parsedTotal);
       refBreakdownComputed = computed.breakdown || [];
     }
@@ -1049,7 +1053,8 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
         const oldViva = normalizeVivaScore(existingItem.vivaMarks);
         marksChanged = oldObtained !== parsedObtained || oldAbsent !== isAbsent ||
                        oldBypassed !== isBypass || oldTotal !== parsedTotal ||
-                       oldVivaEnabled !== vivaEnabled || oldViva !== parsedViva;
+                       oldVivaEnabled !== vivaEnabled || oldViva !== parsedViva ||
+                       (refGradingEnabled && normalizeBypassedRefMode(existingItem.bypassedRefMode) !== bypassedRefMode);
       }
     }
 
@@ -1086,6 +1091,7 @@ exports.batchSubmitLabMarks = catchAsync(async (req, res, next) => {
       obtainedMarks: parsedObtained,
       ownObtainedMarks: refGradingEnabled ? ownParsedObtained : undefined,
       refGradingEnabled,
+      bypassedRefMode: refGradingEnabled ? bypassedRefMode : DEFAULT_BYPASSED_REF_MODE,
       gradingRefs: refGradingEnabled ? gradingRefs : [],
       ownWeightage: refGradingEnabled ? ownWeightage : 100,
       refBreakdown: refGradingEnabled ? refBreakdownComputed : [],

@@ -18,9 +18,10 @@ import API from '../api/axios';
 import { useUI } from '../context/UIContext';
 import { uploadToCloudinary } from '../utils/cloudinary';
 import { normalizeVivaScore, VIVA_MAX, rowFinalMarks } from '../utils/viva';
-import { computeRefPreview } from '../utils/refGrading';
+import { computeRefPreview, normalizeBypassedRefMode, DEFAULT_BYPASSED_REF_MODE } from '../utils/refGrading';
 import LoadingScreen from '../components/LoadingScreen';
 import RefGradingPanel from '../components/RefGradingPanel';
+import BypassedRefModeControl from '../components/BypassedRefModeControl';
 import StatRangeBubbles from '../components/StatRangeBubbles';
 import { withActorRole } from '../utils/actorRole';
 import { useSmartBack } from '../utils/navigation';
@@ -267,6 +268,7 @@ const LabMarksSheet = () => {
         let obtained = UNGRADED_MARK;
         let isAbsent = false;
         let isBypassed = false;
+        let bypassedRefMode = DEFAULT_BYPASSED_REF_MODE;
         let vivaMarks = '';
         let fileObj = { url: '', public_id: '', fileType: '', fileName: '' };
         let createdByName = '';
@@ -293,6 +295,7 @@ const LabMarksSheet = () => {
             const hasStored = rawStored !== undefined && rawStored !== null &&
               String(rawStored).trim() !== '' && String(rawStored).trim() !== UNGRADED_MARK;
             isBypassed = !!item.isBypassed;
+            bypassedRefMode = normalizeBypassedRefMode(item.bypassedRefMode);
             // A bypassed lab row keeps its actual score: show "4.5 B" so staff
             // still see the mark while it is visibly flagged as excluded.
             obtained = isBypassed
@@ -316,6 +319,7 @@ const LabMarksSheet = () => {
           obtainedMarks: obtained,
           isAbsent,
           isBypassed,
+          bypassedRefMode,
           file: fileObj,
           createdByName,
           lastUpdatedByName
@@ -409,6 +413,16 @@ const LabMarksSheet = () => {
       return next;
     });
     setVivaInputs(prev => ({ ...prev, [studentId]: value }));
+  };
+
+  const handleBypassedRefModeChange = (studentId, mode) => {
+    setMarkInputs(prev => ({
+      ...prev,
+      [studentId]: {
+        ...(prev[studentId] || {}),
+        bypassedRefMode: normalizeBypassedRefMode(mode)
+      }
+    }));
   };
 
   // Unlock the sheet. Confirmed first so nobody edits lab marks by accident.
@@ -583,6 +597,7 @@ const LabMarksSheet = () => {
             obtainedMarks: isAbs ? 'A' : (numeric !== null ? numeric : BYPASS_MARK),
             isAbsent: isAbs,
             isBypassed: isByp,
+            bypassedRefMode: normalizeBypassedRefMode(data.bypassedRefMode),
             // Viva scores travel even while the multiplier is OFF, so the server
             // keeps them stored: switching the gate off hides the column but must
             // never erase the scores - flipping it back on restores them.
@@ -753,6 +768,7 @@ const LabMarksSheet = () => {
         // Carry the viva and the adjusted figure so the exported sheet explains
         // the grade rather than just restating it.
         const vivaValue = normalizeVivaScore(vivaInputs[studentId]);
+        const rowBypassedRefMode = normalizeBypassedRefMode(inputData.bypassedRefMode);
         const refPreview = refGradingEnabled
           ? computeRefPreview({
               ownMarks: numericMark !== null ? numericMark : rawMark,
@@ -764,6 +780,7 @@ const LabMarksSheet = () => {
               vivaEnabled: hasViva,
               vivaMarks: vivaValue,
               ownWeightage,
+              bypassedRefMode: rowBypassedRefMode,
             })
           : null;
         const finalValue = refGradingEnabled
@@ -873,6 +890,7 @@ const LabMarksSheet = () => {
                 vivaEnabled: hasViva,
                 vivaMarks: normalizeVivaScore(vivaInputs[id]),
                 ownWeightage,
+                bypassedRefMode: normalizeBypassedRefMode(input.bypassedRefMode),
               }).finalObtained)
         : rowFinalMarks({
             obtainedMarks: numeric !== null ? numeric : raw,
@@ -1216,6 +1234,7 @@ const LabMarksSheet = () => {
                       const vivaValue = normalizeVivaScore(vivaInputs[studentId]);
                       const rowHasError = errorStudentIds.has(studentId);
                       const refRowInactive = isUngradedDisplay || inputData.isAbsent || isBypassDisplay;
+                      const rowBypassedRefMode = normalizeBypassedRefMode(inputData.bypassedRefMode);
                       const refPreview = refGradingEnabled
                         ? computeRefPreview({
                             ownMarks: numericMarkValue !== null ? numericMarkValue : rawMarkValue,
@@ -1227,8 +1246,10 @@ const LabMarksSheet = () => {
                             vivaEnabled: hasViva,
                             vivaMarks: vivaValue,
                             ownWeightage,
+                            bypassedRefMode: rowBypassedRefMode,
                           })
                         : null;
+                      const hasBypassedRef = !!refPreview?.breakdown?.some((b) => b.bypassed);
                       const finalValue = refGradingEnabled
                         ? (refRowInactive ? null : refPreview.finalObtained)
                         : rowFinalMarks({
@@ -1297,10 +1318,20 @@ const LabMarksSheet = () => {
                                   own {refPreview.ownWeightage}%
                                   {refPreview.breakdown.filter((b) => b.itemTitle).map((b, bi) => (
                                     <span key={bi} className="block">
-                                      {b.itemTitle}: {b.missing ? 'not uploaded' : b.bypassed ? 'B' : b.absent ? 'absent' : `${b.sourceObtained}/${b.sourceTotal}`} ({b.weightage}%)
+                                      {b.itemTitle}: {b.missing ? 'not uploaded' : b.bypassed
+                                        ? `B → ${rowBypassedRefMode === 'full' ? '100%' : `${b.sourceObtained}/${b.sourceTotal}`}`
+                                        : b.absent ? 'absent' : `${b.sourceObtained}/${b.sourceTotal}`} ({b.weightage}%)
                                     </span>
                                   ))}
                                 </span>
+                              )}
+                              {refGradingEnabled && hasBypassedRef && (
+                                <BypassedRefModeControl
+                                  value={rowBypassedRefMode}
+                                  onChange={(mode) => handleBypassedRefModeChange(studentId, mode)}
+                                  disabled={!isEditing}
+                                  accent="blue"
+                                />
                               )}
                             </td>
                           )}

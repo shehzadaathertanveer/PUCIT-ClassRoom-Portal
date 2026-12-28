@@ -11,14 +11,31 @@
  * Rules, matching the server:
  *  - each reference earns (source percentage) × (its weightage) of the total;
  *  - the activity's own marks earn (own percentage) × (100 - sum of weights);
- *  - a missing / absent / bypassed reference contributes 0 for its slice, while
- *    the own slice and every other reference still count;
+ *  - a missing / absent reference contributes 0 for its slice, while the own
+ *    slice and every other reference still count;
+ *  - a bypassed reference is configurable per parent row/student:
+ *      'original' -> use the bypassed source's actual percentage
+ *      'full'     -> give the bypassed source 100% credit for its slice
  *  - the summed result is rounded UP and capped at the activity total.
  */
 import { applyVivaMultiplier } from './viva';
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 export const normRefKey = (s) => norm(s).replace(/[^a-z0-9]/g, '');
+
+export const BYPASSED_REF_MODES = Object.freeze({
+  ORIGINAL: 'original',
+  FULL: 'full',
+});
+export const DEFAULT_BYPASSED_REF_MODE = BYPASSED_REF_MODES.ORIGINAL;
+
+export const normalizeBypassedRefMode = (value, fallback = DEFAULT_BYPASSED_REF_MODE) => {
+  const clean = String(value ?? '').trim().toLowerCase();
+  if (clean === BYPASSED_REF_MODES.ORIGINAL || clean === BYPASSED_REF_MODES.FULL) return clean;
+  const fb = String(fallback ?? '').trim().toLowerCase();
+  if (fb === BYPASSED_REF_MODES.ORIGINAL || fb === BYPASSED_REF_MODES.FULL) return fb;
+  return DEFAULT_BYPASSED_REF_MODE;
+};
 
 /** The items held by one category on a stored mark document. */
 export const refItemsFromDoc = (doc, categoryKey) => {
@@ -50,18 +67,17 @@ export const refItemMeta = (item) => {
   const bypassed = !!item.isBypassed;
   if (total <= 0) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
   if (absent) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
-  // Bypassed sources still report their actual percentage for display, but
-  // their contribution is excluded by the !meta.bypassed guard below.
-  const obtained = Number(item.refGradingEnabled
-    ? item.obtainedMarks
-    : (item.vivaAdjustedMarks ?? item.obtainedMarks ?? 0));
+  // Bypassed sources still report their actual percentage for display; whether
+  // their slice uses that percentage or gets 100% credit is decided per parent
+  // row via `bypassedRefMode`.
+  const obtained = Number(item.vivaAdjustedMarks ?? item.obtainedMarks ?? 0);
   const pct = Math.max(0, Math.min(100, (obtained / total) * 100));
   return { pct, obtained, total, missing: false, absent, bypassed };
 };
 
 /**
  * Preview the final marks for one row.
- * Returns { finalObtained, breakdown, ownContribution, ownWeightage }.
+ * Returns { finalObtained, breakdown, ownContribution, ownWeightage, bypassedRefMode }.
  */
 export const computeRefPreview = ({
   ownMarks = 0,
@@ -72,8 +88,10 @@ export const computeRefPreview = ({
   vivaEnabled = false,
   vivaMarks = null,
   ownWeightage,
+  bypassedRefMode,
 } = {}) => {
   const total = Number(ownTotal) || 0;
+  const mode = normalizeBypassedRefMode(bypassedRefMode);
   let sum = 0;
   const breakdown = [];
 
@@ -81,8 +99,12 @@ export const computeRefPreview = ({
     const w = Math.max(0, Math.min(100, Number(ref.weightage) || 0));
     const refItem = refDoc ? findRefItem(refDoc, ref.category || ref.categoryKey, ref.itemTitle) : null;
     const meta = refItemMeta(refItem);
-    const contribution = (!meta.missing && !meta.absent && !meta.bypassed && meta.total > 0)
-      ? (meta.pct / 100) * (w / 100) * total
+    const bypassed = !meta.missing && meta.bypassed && !meta.absent;
+    const appliedPct = bypassed
+      ? (mode === BYPASSED_REF_MODES.ORIGINAL ? meta.pct : 100)
+      : meta.pct;
+    const contribution = (!meta.missing && !meta.absent && meta.total > 0)
+      ? (appliedPct / 100) * (w / 100) * total
       : 0;
     sum += contribution;
     breakdown.push({
@@ -92,11 +114,13 @@ export const computeRefPreview = ({
       weightage: w,
       sourceObtained: meta.obtained,
       sourceTotal: meta.total,
+      appliedPct: Number(appliedPct.toFixed(4)),
       contribution: Number(contribution.toFixed(4)),
       isFuture: !!ref.isFuture,
       missing: meta.missing,
       absent: meta.absent,
-      bypassed: meta.bypassed,
+      bypassed,
+      bypassedMode: bypassed ? mode : '',
     });
   }
 
@@ -121,6 +145,7 @@ export const computeRefPreview = ({
     breakdown,
     ownContribution: Number(ownContribution.toFixed(4)),
     ownWeightage: ownW,
+    bypassedRefMode: mode,
   };
 };
 

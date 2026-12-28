@@ -3,6 +3,26 @@ const { applyVivaMultiplier } = require('./viva');
 function norm(s) { return String(s || '').trim().toLowerCase(); }
 function normKey(s) { return norm(s).replace(/[^a-z0-9]/g, ''); }
 
+const BYPASSED_REF_MODES = Object.freeze({
+  ORIGINAL: 'original',
+  FULL: 'full',
+});
+const DEFAULT_BYPASSED_REF_MODE = BYPASSED_REF_MODES.ORIGINAL;
+
+/**
+ * Normalize how a referencing activity treats bypassed source references:
+ *   'original' -> use the bypassed source's actual percentage
+ *   'full'     -> give the bypassed source 100% credit for its reference slice
+ * Invalid/missing values fall back to `fallback`, then to the portal default.
+ */
+function normalizeBypassedRefMode(value, fallback = DEFAULT_BYPASSED_REF_MODE) {
+  const clean = String(value ?? '').trim().toLowerCase();
+  if (clean === BYPASSED_REF_MODES.ORIGINAL || clean === BYPASSED_REF_MODES.FULL) return clean;
+  const fb = String(fallback ?? '').trim().toLowerCase();
+  if (fb === BYPASSED_REF_MODES.ORIGINAL || fb === BYPASSED_REF_MODES.FULL) return fb;
+  return DEFAULT_BYPASSED_REF_MODE;
+}
+
 function getItemsFromDoc(doc, categoryKey) {
   if (!doc) return [];
   const key = String(categoryKey || '').trim();
@@ -33,9 +53,8 @@ function itemPercentage(item) {
   const bypassed = !!item.isBypassed;
   if (total <= 0) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
   if (absent) return { pct: 0, obtained: 0, total, missing: false, absent, bypassed };
-  // A bypassed source keeps its actual percentage so a bypassed dependent
-  // activity can still display its real marks; the contribution itself is
-  // excluded by the !meta.bypassed guard below.
+  // A bypassed source still reports its actual percentage; whether the parent
+  // uses it or grants 100% is decided by bypassedRefMode in computeReferencedMarks.
   const obtained = Number(item.vivaAdjustedMarks ?? item.obtainedMarks ?? 0);
   const pct = Math.max(0, Math.min(100, (obtained / total) * 100));
   return { pct, obtained, total, missing: false, absent, bypassed };
@@ -53,6 +72,7 @@ function computeReferencedMarks(args = {}) {
   const ownIsAbsent = !!(args.isAbsent ?? args.ownIsAbsent);
   const hasViva = !!args.hasViva;
   const vivaMarks = args.vivaMarks;
+  const bypassedRefMode = normalizeBypassedRefMode(args.bypassedRefMode);
   const refMarkDoc = args.refMarkDoc || (args.refDocsByStudent && args.studentId ? args.refDocsByStudent.get(String(args.studentId)) : null);
 
   let sum = 0;
@@ -63,8 +83,16 @@ function computeReferencedMarks(args = {}) {
     const refItem = refMarkDoc ? findItem(refMarkDoc, ref.categoryKey, ref.itemTitle) : null;
     const meta = itemPercentage(refItem);
     const missing = !refItem;
-    const contribution = (!missing && !meta.absent && !meta.bypassed && meta.total > 0)
-      ? (meta.pct / 100) * (w / 100) * total
+    const bypassed = !missing && meta.bypassed && !meta.absent;
+    // Bypassed source references get a per-parent/per-student policy instead of
+    // silently contributing 0. "original" keeps the source's actual percentage;
+    // "full" grants 100% for that reference slice so a bypass cannot penalise
+    // the student a second time through the referencing activity.
+    const appliedPct = bypassed
+      ? (bypassedRefMode === BYPASSED_REF_MODES.ORIGINAL ? meta.pct : 100)
+      : meta.pct;
+    const contribution = (!missing && !meta.absent && meta.total > 0)
+      ? (appliedPct / 100) * (w / 100) * total
       : 0; // absent/missing/future-not-uploaded => 0 for that portion
     sum += contribution;
     breakdown.push({
@@ -74,11 +102,13 @@ function computeReferencedMarks(args = {}) {
       weightage: w,
       sourceObtained: meta.obtained,
       sourceTotal: meta.total,
+      appliedPct: Number(appliedPct.toFixed(4)),
       contribution: Number(contribution.toFixed(4)),
       isFuture: !!ref.isFuture,
       missing,
       absent: meta.absent,
-      bypassed: meta.bypassed,
+      bypassed,
+      bypassedMode: bypassed ? bypassedRefMode : '',
     });
   }
 
@@ -99,7 +129,14 @@ function computeReferencedMarks(args = {}) {
   }
   sum += ownContribution;
   const finalObtained = Math.min(total, Math.ceil(sum - 1e-9));
-  return { finalObtained, breakdown, ownContribution: Number(ownContribution.toFixed(4)), ownObtained, ownWeightage };
+  return {
+    finalObtained,
+    breakdown,
+    ownContribution: Number(ownContribution.toFixed(4)),
+    ownObtained,
+    ownWeightage,
+    bypassedRefMode,
+  };
 }
 
 async function recalcDependentRefs({ model, roomField, roomId, sourceCategoryKey, sourceTitle, beforeSave }) {
@@ -116,11 +153,22 @@ async function recalcDependentRefs({ model, roomField, roomId, sourceCategoryKey
       if (!item || !item.refGradingEnabled || !Array.isArray(item.gradingRefs) || item.gradingRefs.length === 0) return;
       const depends = item.gradingRefs.some((r) => normKey(r.categoryKey) === srcKey && norm(r.itemTitle) === srcTitle);
       if (!depends) return;
-      const own = Number(item.ownObtainedMarks);
-      if (!Number.isFinite(own) && !item.isAbsent) return; // legacy row without split; avoid guessing
-      const ownMarks = Number.isFinite(own) ? own : 0;
+      const rawOwn = item.ownObtainedMarks;
+      const hasOwn = rawOwn !== null && rawOwn !== undefined && String(rawOwn).trim() !== '' && Number.isFinite(Number(rawOwn));
+      if (!hasOwn && !item.isAbsent) return; // legacy row without split; avoid guessing
+      const ownMarks = hasOwn ? Number(rawOwn) : 0;
       const ownTotal = Math.max(0, Number(item.totalMarks) || 0);
-      const result = computeReferencedMarks({ ownMarks, ownTotal, isAbsent: !!item.isAbsent, refs: item.gradingRefs, refMarkDoc: doc, vivaMarks: item.vivaMarks, hasViva: !!item.hasViva, ownWeightage: item.ownWeightage });
+      const result = computeReferencedMarks({
+        ownMarks,
+        ownTotal,
+        isAbsent: !!item.isAbsent,
+        refs: item.gradingRefs,
+        refMarkDoc: doc,
+        vivaMarks: item.vivaMarks,
+        hasViva: !!item.hasViva,
+        ownWeightage: item.ownWeightage,
+        bypassedRefMode: item.bypassedRefMode,
+      });
       const next = Math.min(result.finalObtained, ownTotal || result.finalObtained);
       const prevBreak = JSON.stringify(item.refBreakdown || []);
       const nextBreak = JSON.stringify(result.breakdown || []);
@@ -152,4 +200,13 @@ async function recalcDependentRefs({ model, roomField, roomId, sourceCategoryKey
   return changedCount;
 }
 
-module.exports = { computeReferencedMarks, recalcDependentRefs, getItemFromDoc, findItem, getItemsFromDoc };
+module.exports = {
+  computeReferencedMarks,
+  recalcDependentRefs,
+  getItemFromDoc,
+  findItem,
+  getItemsFromDoc,
+  normalizeBypassedRefMode,
+  BYPASSED_REF_MODES,
+  DEFAULT_BYPASSED_REF_MODE,
+};

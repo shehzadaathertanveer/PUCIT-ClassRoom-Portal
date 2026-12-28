@@ -43,6 +43,10 @@ const LabItemScoreSchema = new mongoose.Schema({
   }],
   ownWeightage: { type: Number, default: 100, min: 0, max: 100 },
   refGradingEnabled: { type: Boolean, default: false },
+  // Per-student handling for bypassed source references on this row:
+  //   'original' -> use the bypassed source's actual marks
+  //   'full'     -> give the bypassed source 100% credit for its slice
+  bypassedRefMode: { type: String, enum: ['original', 'full'], default: 'original' },
   ownObtainedMarks: { type: Number, default: null },
   refBreakdown: [{
     categoryKey: { type: String, default: '' },
@@ -51,9 +55,13 @@ const LabItemScoreSchema = new mongoose.Schema({
     weightage: { type: Number, default: 0 },
     sourceObtained: { type: Number, default: 0 },
     sourceTotal: { type: Number, default: 0 },
+    appliedPct: { type: Number, default: 0 },
     contribution: { type: Number, default: 0 },
     isFuture: { type: Boolean, default: false },
     missing: { type: Boolean, default: false },
+    absent: { type: Boolean, default: false },
+    bypassed: { type: Boolean, default: false },
+    bypassedMode: { type: String, default: '' },
   }],
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   createdByName: { type: String, default: '' },

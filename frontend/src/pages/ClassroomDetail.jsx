@@ -3065,7 +3065,7 @@ const studentBreakdownItems = [
                                       own {studentItemScore?.ownObtainedMarks ?? 0}/{total}
                                       {refBreakdown.map((b, bi) => (
                                         <span key={bi} className="block">
-                                          from {b.itemTitle}: {b.missing ? 'not uploaded yet' : b.bypassed ? 'Bypassed' : b.absent ? 'Absent' : `${b.sourceObtained}/${b.sourceTotal}`} · {b.weightage}%
+                                          from {b.itemTitle}: {b.missing ? 'not uploaded yet' : b.bypassed ? (b.bypassedMode === 'original' ? `Bypassed → original ${b.sourceObtained}/${b.sourceTotal}` : b.bypassedMode === 'full' ? 'Bypassed → 100%' : 'Bypassed') : b.absent ? 'Absent' : `${b.sourceObtained}/${b.sourceTotal}`} · {b.weightage}%
                                         </span>
                                       ))}
                                     </span>
@@ -3354,7 +3354,7 @@ const studentBreakdownItems = [
                         const refNote = score?.refGradingEnabled && !score.isAbsent
                           ? `own ${score.ownObtainedMarks ?? 0}/${total}${(score.refBreakdown || [])
                               .filter((b) => b.itemTitle)
-                              .map((b) => ` · ${b.itemTitle}: ${b.missing ? 'not uploaded' : b.bypassed ? 'B' : b.absent ? 'absent' : `${b.sourceObtained}/${b.sourceTotal}`} (${b.weightage}%)`)
+                              .map((b) => ` · ${b.itemTitle}: ${b.missing ? 'not uploaded' : b.bypassed ? (b.bypassedMode === 'original' ? `B→original ${b.sourceObtained}/${b.sourceTotal}` : b.bypassedMode === 'full' ? 'B→100%' : 'B') : b.absent ? 'absent' : `${b.sourceObtained}/${b.sourceTotal}`} (${b.weightage}%)`)
                               .join('')}`
                           : '';
                         return (
