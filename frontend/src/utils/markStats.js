@@ -39,9 +39,17 @@ const isGraded = (entry) => {
 const scoreOf = (entry) => effectiveMarks(entry);
 
 const entriesOf = (doc, key) => {
-  const value = doc && doc[key];
+  if (!doc || !key) return [];
+  const value = doc[key];
   if (Array.isArray(value)) return value;
-  return value && value.title ? [value] : [];
+  if (value && value.title) return [value];
+  // Custom / teacher-defined categories are not top-level keys on the marks
+  // document; they live in customActivities[].items under the lowercased name.
+  const wanted = String(key).trim().toLowerCase();
+  const custom = (doc.customActivities || []).find(
+    (c) => String(c?.categoryName || '').trim().toLowerCase() === wanted
+  );
+  return custom && Array.isArray(custom.items) ? custom.items : [];
 };
 
 const docsOf = (rankings, fallbackDocs) =>

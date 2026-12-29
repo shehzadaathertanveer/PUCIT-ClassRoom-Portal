@@ -694,10 +694,13 @@ exports.downloadLabExcelExport = catchAsync(async (req, res, next) => {
           // to all export as 0, so a sheet could not tell a real zero from an activity
           // that never happened or was never entered.
           if (!match) { rowData.push({ value: '', style: 'center' }); return; }
-          // VIVA-ADJUSTED, not the raw score. The overall % further down these rows is
-          // computed from the adjusted marks, so exporting raw marks here would print
-          // components that do not add up to the total beside them.
-          const actualMark = match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? '');
+          const hasMark = match.obtainedMarks !== undefined
+            && match.obtainedMarks !== null
+            && String(match.obtainedMarks).trim() !== '';
+          // VIVA-ADJUSTED/effective marks, not the raw score. The overall % further
+          // down these rows is computed from the same figure, so exporting raw
+          // marks here would print components that do not add up to the total.
+          const actualMark = hasMark ? effectiveMarks(match) : '';
           if (match.isBypassed) {
             hasBypassedRows = true;
             // Whole-cell yellow fill marks the bypass; actual mark stays visible.

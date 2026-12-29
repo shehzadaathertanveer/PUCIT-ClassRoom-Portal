@@ -327,7 +327,7 @@ const ClassroomDetail = () => {
     if (clean.includes('project')) return 'projects';
     if (clean.includes('present')) return 'presentations';
     if (clean.includes('homework') || clean.includes('home')) return 'homework';
-    if (clean.includes('class activity') || clean.includes('classactiv')) return 'classActivities';
+    if (clean.includes('class activ')) return 'classActivities';
     if (clean.includes('participation')) return 'classParticipation';
     if (clean.includes('special') || clean.includes('specialmarks')) return 'specialMarks';
 
@@ -451,6 +451,13 @@ const ClassroomDetail = () => {
     'mids', 'finals', 'finalProject'
   ];
 
+  // Lowercased lookup for the canonical Mark-doc keys (classActivities,
+  // classParticipation and specialMarks are camelCase on the schema).
+  const STANDARD_MARK_KEY_BY_LOWER = STANDARD_MARK_KEYS.reduce((acc, key) => {
+    acc[key.toLowerCase()] = key;
+    return acc;
+  }, {});
+
   // Resolves a configured activity label to where its marks actually live.
   //
   // getCategoryTargetKey cannot be reused here: it ends in `return 'quizzes'`
@@ -461,21 +468,65 @@ const ClassroomDetail = () => {
   // chip. Custom categories are keyed by their lowercased name, matching the key
   // markSchema uses in categoryPercentages.
   const resolveMarkCategory = (catName = '') => {
-    const clean = catName.trim().toLowerCase();
+    const clean = String(catName || '').trim().toLowerCase();
     if (!clean) return { key: '', isCustom: false };
-    if (STANDARD_MARK_KEYS.includes(clean)) return { key: clean, isCustom: false };
-    const resolved = getCategoryTargetKey(catName);
-    if (STANDARD_MARK_KEYS.includes(resolved)) return { key: resolved, isCustom: false };
+    // Exact canonical key (case-insensitive) first, so configured labels like
+    // "Class Activities", "Class Participation" and "Final Project" resolve to
+    // their real mixed-case storage keys instead of falling through as custom.
+    if (STANDARD_MARK_KEY_BY_LOWER[clean]) {
+      return { key: STANDARD_MARK_KEY_BY_LOWER[clean], isCustom: false };
+    }
+    // Alias matching mirrors backend utils/sessionalWeights.resolveCategoryKey.
+    // There is deliberately no fallback: an unrecognised label is a teacher-
+    // defined custom category keyed by its lowercased name, not quizzes.
+    let alias = '';
+    if (clean.includes('quiz')) alias = 'quizzes';
+    else if (clean.includes('assign')) alias = 'assignments';
+    else if (clean.includes('present')) alias = 'presentations';
+    else if (clean.includes('final project') || clean.includes('finalproject')) alias = 'finalProject';
+    else if (clean.includes('project')) alias = 'projects';
+    else if (clean.includes('homework') || clean.includes('home work')) alias = 'homework';
+    else if (clean.includes('class activ') || clean.includes('classactiv')) alias = 'classActivities';
+    else if (clean.includes('particip')) alias = 'classParticipation';
+    else if (clean.includes('viva')) alias = 'vivas';
+    else if (clean.includes('special')) alias = 'specialMarks';
+    else if (clean.includes('mid')) alias = 'mids';
+    else if (clean.includes('final')) alias = 'finals';
+    if (alias) return { key: alias, isCustom: false };
     return { key: clean, isCustom: true };
   };
 
   const getItemsForCategory = (catName = '') => {
     if (!classroom) return [];
-    const targetKey = getCategoryTargetKey(catName);
-    if (classroom[targetKey] && Array.isArray(classroom[targetKey])) {
-      return classroom[targetKey];
+    const { key, isCustom } = resolveMarkCategory(catName);
+    if (!key) return [];
+    if (!isCustom) {
+      const direct = classroom[key];
+      if (Array.isArray(direct)) return direct;
+      if (direct && typeof direct === 'object' && direct.title) return [direct];
+      return [];
     }
-    return [];
+    const custom = (classroom.customActivities || []).find(
+      (c) => c?.categoryName?.trim().toLowerCase() === key
+    );
+    return custom && Array.isArray(custom.items) ? custom.items : [];
+  };
+
+  // Same lookup as getItemsForCategory, but on one student's marks document.
+  const getEntriesForCategory = (doc, catName = '') => {
+    if (!doc) return [];
+    const { key, isCustom } = resolveMarkCategory(catName);
+    if (!key) return [];
+    if (!isCustom) {
+      const direct = doc[key];
+      if (Array.isArray(direct)) return direct;
+      if (direct && typeof direct === 'object' && direct.title) return [direct];
+      return [];
+    }
+    const custom = (doc.customActivities || []).find(
+      (c) => c?.categoryName?.trim().toLowerCase() === key
+    );
+    return custom && Array.isArray(custom.items) ? custom.items : [];
   };
 
   const fetchClassroomData = async () => {
@@ -1169,9 +1220,8 @@ const ClassroomDetail = () => {
       rankings.forEach((r) => {
         const doc = r.marksDoc || r;
         activityItems.forEach(({ category }) => {
-          const { key } = resolveMarkCategory(category);
-          const entries = key ? doc[key] : null;
-          if (Array.isArray(entries) && entries.length > 0) enteredCats.add(category);
+          const entries = getEntriesForCategory(doc, category);
+          if (entries.length > 0) enteredCats.add(category);
         });
       });
       const includeActivity = (category) => mode !== 'current' || enteredCats.has(category);
@@ -1222,28 +1272,22 @@ const ClassroomDetail = () => {
         getStudentId
       );
 
-      // One activity's own percentage, used both for its "%" column and to resolve
-      // the marks it contributes. Bypassed entries are dropped from both sides,
-      // absent entries keep their possible marks and score 0, and a configured
-      // activity with nothing entered yet scores 0 - the same rules the
-      // on-screen cards and the stored grade use.
-      const pctOf = (entries, items) => {
-        let obtained = 0, possible = 0, seen = false;
-        (entries || []).forEach((e) => {
-          if (!e || e.isBypassed) return;
-          seen = true;
-          // VIVA-ADJUSTED marks, not raw ones. Reading obtainedMarks here would
-          // make this exported report disagree with the letter grade the app
-          // stores for the very same student.
-          if (!e.isAbsent) obtained += effectiveMarks(e);
-          // Fall back to the activity's declared total when an older record has
-          // none stored on the entry, otherwise the whole activity reads 0%.
-          const declared = items.find(i =>
-            i.title?.trim().toLowerCase() === e.title?.trim().toLowerCase()
-          );
-          possible += Number(e.totalMarks) || Number(declared?.totalMarks) || 0;
-        });
-        return seen && possible > 0 ? (obtained / possible) * 100 : 0;
+      // The server's currentMarks.components already carries each configured
+      // activity's authoritative percentage (mean of evaluations, viva/ref/absent
+      // applied), so the export reads that rather than re-deriving its own number.
+      // Fall back to the same helper the leaderboard uses only for older payloads.
+      const serverComponentPct = (r, doc, category) => {
+        const { key } = resolveMarkCategory(category);
+        const components = r.currentMarks?.components || [];
+        const normLabel = (v) => String(v || '').trim().toLowerCase();
+        const component = components.find((c) => (
+          (key && c?.key && String(c.key).toLowerCase() === String(key).toLowerCase()) ||
+          normLabel(c?.label) === normLabel(category)
+        ));
+        if (component && component.percentage !== undefined && component.percentage !== null && Number.isFinite(Number(component.percentage))) {
+          return Number(component.percentage);
+        }
+        return key ? Number(computeCategoryPercentage(doc, key)) || 0 : 0;
       };
 
       const emitRows = (list) => {
@@ -1257,22 +1301,23 @@ const ClassroomDetail = () => {
 
           const activityPcts = {};
           shownActivities.forEach(({ category, items }) => {
-            const { key } = resolveMarkCategory(category);
-            const entries = key ? (marksDoc[key] || []) : [];
+            const entries = getEntriesForCategory(marksDoc, category);
             // The category percentage covers every entry in that category, not just
             // the ones with columns, so it must match what the app reports.
-            activityPcts[category] = pctOf(entries, items);
+            activityPcts[category] = serverComponentPct(r, marksDoc, category);
 
             items.forEach(item => {
               const match = entries.find(
                 e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()
               );
               if (!match) { row.push({ value: '', style: 'center' }); return; }
+              const hasMark = match.obtainedMarks !== undefined
+                && match.obtainedMarks !== null
+                && String(match.obtainedMarks).trim() !== '';
               if (match.isBypassed) {
                 hasBypassedRows = true;
-                const actualMark = match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? '');
                 // Whole-cell yellow fill marks the bypass; actual mark stays visible.
-                row.push({ value: actualMark, style: 'bypass' });
+                row.push({ value: hasMark ? effectiveMarks(match) : '', style: 'bypass' });
                 return;
               }
               if (match.isAbsent) {
@@ -1281,11 +1326,11 @@ const ClassroomDetail = () => {
                 row.push({ value: 0, style: 'absent' });
                 return;
               }
-              // Report what the student actually earned once the viva is applied,
-              // otherwise the report shows full marks for a student whose viva
-              // halved them.
+              // effectiveMarks applies the viva multiplier, honours the final
+              // figure stored on referenced rows, and otherwise returns the raw
+              // score - so every exported cell matches the grade calculation.
               row.push({
-                value: match.hasViva ? effectiveMarks(match) : (match.obtainedMarks ?? ''),
+                value: hasMark ? effectiveMarks(match) : '',
                 style: 'center',
               });
             });
@@ -1311,14 +1356,19 @@ const ClassroomDetail = () => {
             const midsMatch = marksDoc.mids || r.mids;
             const finalsMatch = marksDoc.finals || r.finals;
 
-            // Mids and finals can be viva gated too, so these use the same adjusted marks
-            // as every other activity rather than the raw obtainedMarks.
-            const midsPct = midsMatch && !midsMatch.isBypassed && Number(midsMatch.totalMarks) > 0
-              ? (midsMatch.isAbsent ? 0 : (effectiveMarks(midsMatch) / Number(midsMatch.totalMarks)) * 100)
-              : 0;
-            const finalsPct = finalsMatch && !finalsMatch.isBypassed && Number(finalsMatch.totalMarks) > 0
-              ? (finalsMatch.isAbsent ? 0 : (effectiveMarks(finalsMatch) / Number(finalsMatch.totalMarks)) * 100)
-              : 0;
+            // Server-authoritative exam percentages (viva/ref/absent/bypass
+            // handled by computeClassroomSolidMarks), with the previous formula
+            // only as a fallback for an older payload.
+            const examPct = (match, serverPct) => {
+              if (serverPct !== undefined && serverPct !== null && Number.isFinite(Number(serverPct))) {
+                return Number(serverPct);
+              }
+              return match && !match.isBypassed && Number(match.totalMarks) > 0
+                ? (match.isAbsent ? 0 : (effectiveMarks(match) / Number(match.totalMarks)) * 100)
+                : 0;
+            };
+            const midsPct = examPct(midsMatch, r.midsPercentage);
+            const finalsPct = examPct(finalsMatch, r.finalsPercentage);
 
             row.push({ value: `${Number(midsPct).toFixed(2)}%`, style: 'center' });
             row.push({ value: marksFromPct(midsPct, mWeight).toFixed(2), style: 'center' });
@@ -1684,16 +1734,16 @@ const ClassroomDetail = () => {
   const getCategoryStats = (targetKey) => getCategoryMarkStats(classAnalytics?.rankings, targetKey);
   const getComponentStatsFor = (field) => getComponentStats(classAnalytics?.rankings, field);
 
-  const getItemGradedCount = (targetKey, itemTitle, _categoryName) => {
+  const getItemGradedCount = (targetKey, itemTitle, categoryName) => {
     const rankings = classAnalytics?.rankings || [];
     if (rankings.length === 0) return 0;
     let graded = 0;
+    const lookup = categoryName || targetKey;
 
     rankings.forEach(r => {
       const doc = r.marksDoc || r;
-      let match = null;
-      const scores = doc[targetKey] || r[targetKey] || [];
-      match = scores.find(s => s.title?.trim().toLowerCase() === itemTitle?.trim().toLowerCase());
+      const scores = getEntriesForCategory(doc, lookup);
+      const match = scores.find(s => s.title?.trim().toLowerCase() === itemTitle?.trim().toLowerCase());
       
       if (match && ((match.obtainedMarks !== undefined && match.obtainedMarks !== null && !isNaN(match.obtainedMarks)) || match.isAbsent === true)) {
         graded++;
@@ -1726,8 +1776,6 @@ const ClassroomDetail = () => {
     let percentSum = 0;
     let evaluationCount = 0;
 
-    const targetKey = getCategoryTargetKey(catName);
-
     // Bypassed entries are excluded from both sides, and an absent entry still
     // contributes its possible marks - so this summary always agrees with
     // computeCategoryPercentage and with the backend totals.
@@ -1743,12 +1791,7 @@ const ClassroomDetail = () => {
       evaluationCount += 1;
     };
 
-    const entries = studentMark[targetKey];
-    if (Array.isArray(entries)) {
-      entries.forEach(collect);
-    } else if (entries && typeof entries === 'object') {
-      collect(entries);
-    }
+    getEntriesForCategory(studentMark, catName).forEach(collect);
     return {
       obtained,
       total,
@@ -1761,9 +1804,7 @@ const ClassroomDetail = () => {
   // not repeat the same name once per activity.
   const getCategoryMarker = (catName) => {
     if (!studentMark) return '';
-    const targetKey = getCategoryTargetKey(catName);
-    const entries = studentMark[targetKey];
-    const list = Array.isArray(entries) ? entries : (entries ? [entries] : []);
+    const list = getEntriesForCategory(studentMark, catName);
     const names = [];
     list.forEach(entry => {
       const name = entry?.lastUpdatedByName || entry?.createdByName;
@@ -1968,7 +2009,7 @@ const ClassroomDetail = () => {
     let totalGradedSoFar = 0;
 
     sessionalActivitiesList.forEach(act => {
-      const targetKey = getCategoryTargetKey(act.category);
+      const targetKey = resolveMarkCategory(act.category).key;
       const items = getItemsForCategory(act.category);
       totalItemsCount += items.length;
       items.forEach(item => {
@@ -1992,7 +2033,7 @@ const studentBreakdownItems = [
     ...sessionalActivitiesList.map(act => ({
       label: act.category,
       catName: act.category,
-      statsKey: getCategoryTargetKey(act.category),
+      statsKey: resolveMarkCategory(act.category).key,
       // Sessional activities are slices of the sessional block.
       weight: Number(act.allocatedMarks) || 0,
       weightOf: sessionalWeightTotal,
@@ -2672,7 +2713,7 @@ const studentBreakdownItems = [
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {sessionalActivitiesList.map((act, i) => {
-                        const catKey = getCategoryTargetKey(act.category);
+                        const catKey = resolveMarkCategory(act.category).key;
                         const metric = getCategoryMetric(catKey);
                         const stats = getCategoryStats(catKey);
                         const avg = stats.average.pct.toFixed(2);
@@ -2925,7 +2966,7 @@ const studentBreakdownItems = [
         {sessionalActivitiesList.map((act) => {
           const cat = act.category;
           if (resolvedTab !== cat.toLowerCase()) return null;
-          const targetKey = getCategoryTargetKey(cat);
+          const targetKey = resolveMarkCategory(cat).key;
           // The activity cards in the sessional tab are intentionally newest /
           // highest first (Quiz 3, Quiz 2, Quiz 1). Marksheets stay ascending.
           const itemsList = sortActivitiesDescending(getItemsForCategory(cat));
@@ -2972,21 +3013,8 @@ const studentBreakdownItems = [
                   {itemsList.map((item, idx) => {
                     let studentItemScore = null;
                     if (studentMark) {
-                      const rawCat = studentMark[targetKey];
-                      if (Array.isArray(rawCat)) {
-                        studentItemScore = rawCat.find(e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()) || null;
-                      } else if (rawCat && typeof rawCat === 'object' && rawCat.title) {
-                        if (rawCat.title.trim().toLowerCase() === item.title?.trim().toLowerCase()) {
-                          studentItemScore = rawCat;
-                        }
-                      } else if (Array.isArray(studentMark.customActivities)) {
-                        const customCat = studentMark.customActivities.find(
-                          c => c?.categoryName?.trim().toLowerCase() === cat?.trim().toLowerCase()
-                        );
-                        if (customCat && Array.isArray(customCat.items)) {
-                          studentItemScore = customCat.items.find(e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()) || null;
-                        }
-                      }
+                      const rawCat = getEntriesForCategory(studentMark, cat);
+                      studentItemScore = rawCat.find(e => e?.title?.trim().toLowerCase() === item.title?.trim().toLowerCase()) || null;
                     }
 
                     const itemStats = getItemStats(targetKey, item.title);
@@ -3330,11 +3358,10 @@ const studentBreakdownItems = [
               )}
               <div className="space-y-3 max-h-[32vh] overflow-y-auto pr-1">
                 {sessionalActivitiesList.map((act) => {
-                  const targetKey = getCategoryTargetKey(act.category);
                   const itemsList = sortActivitiesAscending(getItemsForCategory(act.category));
                   if (itemsList.length === 0) return null;
                   const mdoc = profileStudent.marksDoc || {};
-                  const catScores = mdoc[targetKey] || [];
+                  const catScores = getEntriesForCategory(mdoc, act.category);
                   return (
                     <div key={act.category} className="lm-inset rounded-2xl p-3.5 space-y-1.5">
                       <p className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-orange-200">{act.category}</p>

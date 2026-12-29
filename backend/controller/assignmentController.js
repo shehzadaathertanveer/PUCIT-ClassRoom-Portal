@@ -11,6 +11,7 @@ const AppError = require('../utils/appError');
 const sendStyledEmail = require('../utils/emailService');
 const { normaliseNoticeAttachment } = require('../utils/noticeAttachment');
 const { escapeHtml } = require('../middleware/securityMiddleware');
+const { computeReferencedMarks, normalizeBypassedRefMode } = require('../utils/refGrading');
 const {
   cloudinaryConfigured,
   publicIdsFromAttachment,
@@ -144,20 +145,94 @@ const updateMarkRecord = async (assignment, studentId, marks) => {
   const key = assignment.categoryKey;
   if (!allowedKeys(assignment.roomType).includes(key)) return;
 
+  const room = await roomModel(assignment.roomType).findById(assignment.room);
+
   let doc = await Model.findOne({ [roomField]: assignment.room, student: studentId });
   if (!doc) doc = new Model({ [roomField]: assignment.room, student: studentId });
   if (!Array.isArray(doc[key])) doc[key] = [];
 
   const existing = doc[key].find((item) => String(item.assignmentId || '') === String(assignment._id));
+
+  // The room-side evaluation item is the source of truth for whether this
+  // activity is currently viva-gated or referenced-graded. Overwriting an
+  // existing row must reconcile the row to that definition: otherwise stale
+  // hasViva / refGradingEnabled / ownObtainedMarks / refBreakdown fields survive
+  // Object.assign and change how effectiveMarks reads the new score.
+  const roomItems = room && Array.isArray(room[key])
+    ? room[key]
+    : (room && room[key] ? [room[key]] : []);
+  const titleLower = String(assignment.title || '').trim().toLowerCase();
+  const roomItem = roomItems.find((item) => (
+    (assignment.evaluationItemId && String(item?._id) === String(assignment.evaluationItemId)) ||
+    String(item?.assignmentId || '') === String(assignment._id) ||
+    (item?.title && item.title.trim().toLowerCase() === titleLower)
+  )) || null;
+
+  const hasViva = Boolean(roomItem?.hasViva);
+  const refGradingEnabled = Boolean(
+    roomItem?.refGradingEnabled &&
+    Array.isArray(roomItem?.gradingRefs) &&
+    roomItem.gradingRefs.length > 0
+  );
+  const total = Number(assignment.totalMarks) || Number(roomItem?.totalMarks) || 0;
+
   const row = {
     title: assignment.title,
-    totalMarks: assignment.totalMarks,
+    totalMarks: total,
     obtainedMarks: marks,
     isAbsent: false,
+    isBypassed: false,
+    hasViva,
+    // Preserve the student's recorded viva while the gate stays on; clear it
+    // when viva is off so a later re-enable cannot silently multiply new marks.
+    vivaMarks: hasViva ? (existing?.vivaMarks ?? null) : null,
     assignmentId: assignment._id,
     file: existing?.file || { url: '', public_id: '', fileType: '', fileName: '' },
   };
   if (isLab) row.isGraded = true;
+
+  if (refGradingEnabled) {
+    const ownWeightage = roomItem.ownWeightage !== undefined
+      && roomItem.ownWeightage !== null
+      && Number.isFinite(Number(roomItem.ownWeightage))
+      ? Number(roomItem.ownWeightage)
+      : 100;
+    const refs = roomItem.gradingRefs.map((r) => ({
+      categoryKey: r.categoryKey || '',
+      categoryLabel: r.categoryLabel || r.categoryKey || '',
+      itemTitle: r.itemTitle || r.title || '',
+      weightage: Math.max(0, Math.min(100, Number(r.weightage) || 0)),
+      isFuture: Boolean(r.isFuture),
+    }));
+    const bypassedRefMode = normalizeBypassedRefMode(existing?.bypassedRefMode);
+    const computed = computeReferencedMarks({
+      ownMarks: marks,
+      ownTotal: total,
+      isAbsent: false,
+      isBypassed: false,
+      refs,
+      refMarkDoc: doc,
+      vivaMarks: row.vivaMarks,
+      hasViva,
+      ownWeightage,
+      bypassedRefMode,
+    });
+    row.obtainedMarks = Math.min(computed.finalObtained, total);
+    row.refGradingEnabled = true;
+    row.gradingRefs = refs;
+    row.ownWeightage = ownWeightage;
+    row.ownObtainedMarks = Number(marks) || 0;
+    row.bypassedRefMode = bypassedRefMode;
+    row.refBreakdown = computed.breakdown || [];
+  } else {
+    row.refGradingEnabled = false;
+    row.gradingRefs = [];
+    row.ownWeightage = 100;
+    row.ownObtainedMarks = null;
+    row.bypassedRefMode = 'original';
+    row.refBreakdown = [];
+  }
+
   if (existing) Object.assign(existing, row);
   else doc[key].push(row);
   await doc.save();

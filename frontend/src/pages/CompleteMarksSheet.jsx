@@ -451,21 +451,43 @@ const CompleteMarksSheet = () => {
           ...items.map((item) => {
             const raw = String(cells[item.key] ?? '').trim();
             const parsed = parseBypassInput(raw);
+            const storedRow = rowsByStudent[sid]?.[item.key] || null;
+            const initialRaw = String(initialCellsRef.current[sid]?.[item.key] ?? '').trim();
+            const unchanged = raw === initialRaw;
             if (parsed.absent) {
               hasAbsent = true;
               // Absent marks show as 0 with a light red cell fill.
               return { value: 0, style: 'absent' };
             }
-            if (parsed.bypass && !parsed.absent) {
+            if (parsed.bypass) {
               hasBypassed = true;
               // Whole-cell yellow fill replaces the old emoji marker, with the
-              // actual mark retained in the cell.
-              return {
-                value: parsed.hasValue ? parsed.value : raw,
-                style: 'bypass',
-              };
+              // actual numeric mark retained (never the trailing "B").
+              let actual = '';
+              if (parsed.hasValue) {
+                actual = unchanged && storedRow && (item.refGradingEnabled || storedRow.refGradingEnabled)
+                  ? effectiveMarks(storedRow)
+                  : (item.hasViva ? applyVivaMultiplier(parsed.value, storedRow?.vivaMarks) : parsed.value);
+              } else if (storedRow) {
+                actual = effectiveMarks(storedRow);
+              }
+              return { value: actual, style: 'bypass' };
             }
-            return { value: raw, style: 'center' };
+            if (parsed.ungraded || !parsed.valid || !parsed.hasValue) {
+              return { value: '', style: 'center' };
+            }
+            const num = parsed.value;
+            // Mirror rowSummary exactly so the item cells reconcile with the
+            // exported totals beside them.
+            let value;
+            if (unchanged && storedRow && (item.refGradingEnabled || storedRow.refGradingEnabled)) {
+              value = effectiveMarks(storedRow);
+            } else if (item.hasViva) {
+              value = applyVivaMultiplier(num, storedRow?.vivaMarks);
+            } else {
+              value = num;
+            }
+            return { value, style: 'center' };
           }),
           { value: summary.obtained, style: 'center' },
           { value: summary.max, style: 'center' },
