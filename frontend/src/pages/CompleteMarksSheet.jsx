@@ -581,13 +581,7 @@ const CompleteMarksSheet = () => {
       const headerCells = [
         { value: 'Roll Number', style: 'header' },
         { value: 'Student Name', style: 'header', colSpan: 2 },
-        ...items.flatMap((i) => (i.hasViva
-          ? [
-              { value: `${i.title} Actual (/${i.totalMarks})`, style: 'header' },
-              { value: `${i.title} Viva (0-${VIVA_MAX})`, style: 'header' },
-              { value: `${i.title} Final`, style: 'header' },
-            ]
-          : [{ value: `${i.title} (/${i.totalMarks})`, style: 'header' }])),
+        ...items.map((i) => ({ value: `${i.title} (/${i.totalMarks})`, style: 'header' })),
         { value: 'Total Obtained', style: 'header' },
         { value: 'Total Marks', style: 'header' },
         { value: 'Percentage', style: 'header' },
@@ -609,7 +603,7 @@ const CompleteMarksSheet = () => {
         const rowCells = [
           { value: student.rollNo || '', style: 'text' },
           { value: student.name || '', style: 'name', colSpan: 2 },
-          ...items.flatMap((item) => {
+          ...items.map((item) => {
             const raw = String(cells[item.key] ?? '').trim();
             const parsed = parseBypassInput(raw);
             const storedRow = rowsByStudent[sid]?.[item.key] || null;
@@ -629,25 +623,18 @@ const CompleteMarksSheet = () => {
               });
               if (preview.isAbsent) hasAbsent = true;
               if (preview.isBypass) hasBypassed = true;
-              const actualCell = preview.isAbsent
-                ? { value: 'A', style: 'absent' }
-                : preview.isBypass
-                  ? {
-                      value: parsed.hasValue ? parsed.value : (storedNumericMark(storedRow, item) ?? ''),
-                      style: 'bypass',
-                    }
-                  : preview.isUngraded
-                    ? { value: '', style: 'center' }
-                    : { value: parsed.hasValue ? parsed.value : '', style: 'center' };
-              const vivaCell = { value: vivaRaw, style: preview.isBypass ? 'bypass' : 'center' };
-              const finalCell = preview.isAbsent
-                ? { value: 0, style: 'absent' }
-                : preview.isBypass
-                  ? { value: preview.final ?? '', style: 'bypass' }
-                  : preview.isUngraded
-                    ? { value: '', style: 'center' }
-                    : { value: preview.final ?? '', style: 'center' };
-              return [actualCell, vivaCell, finalCell];
+              if (preview.isAbsent) {
+                // Absent marks show as 0 with a light red cell fill.
+                return { value: 0, style: 'absent' };
+              }
+              if (preview.isUngraded) {
+                return { value: '', style: 'center' };
+              }
+              // Only export the final mark after viva/reference multiplication.
+              return {
+                value: preview.final ?? '',
+                style: preview.isBypass ? 'bypass' : 'center',
+              };
             }
 
             if (parsed.absent) {
@@ -716,9 +703,6 @@ const CompleteMarksSheet = () => {
       if (hasAbsent) {
         legendParts.push('Light red cells are absent (0 in totals).');
       }
-      if (hasVivaItems) {
-        legendParts.push('Viva activities show Actual, Viva and Final columns (Final = Actual × Viva ÷ 10, rounded up; references applied when configured).');
-      }
       if (legendParts.length > 0) {
         rows.push(null);
         rows.push([{
@@ -732,9 +716,7 @@ const CompleteMarksSheet = () => {
         { width: rollWidth },
         { width: nameHalf },
         { width: nameHalf },
-        ...items.flatMap((item) => (item.hasViva
-          ? [{ width: 16 }, { width: 12 }, { width: 14 }]
-          : [{ width: 18 }])),
+        ...items.map(() => ({ width: 18 })),
         { width: 14 },
         { width: 12 },
         { width: 12 },
