@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Fragment, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useLocation } from 'react-router-dom';
 import {
   ArrowLeftIcon,
@@ -12,8 +12,13 @@ import {
 } from '@heroicons/react/24/outline';
 import API from '../api/axios';
 import { useUI } from '../context/UIContext';
-import { applyVivaMultiplier, effectiveMarks } from '../utils/viva';
-import { normalizeBypassedRefMode } from '../utils/refGrading';
+import {
+  applyVivaMultiplier,
+  effectiveMarks,
+  normalizeVivaScore,
+  VIVA_MAX,
+} from '../utils/viva';
+import { computeRefPreview, normalizeBypassedRefMode } from '../utils/refGrading';
 import { CompleteSheetSkeleton } from '../components/LoadingScreen';
 import { withActorRole } from '../utils/actorRole';
 import { sortActivitiesAscending } from '../utils/activitySort';
@@ -55,6 +60,90 @@ const getCategoryItems = (source, categoryKey, isLab) => {
   return isLab ? [] : [];
 };
 
+const hasStoredNumber = (value) => (
+  value !== undefined
+  && value !== null
+  && String(value).trim() !== ''
+  && Number.isFinite(Number(value))
+);
+
+const storedNumericMark = (row, item) => {
+  if (!row) return null;
+  const refEnabled = Boolean(item?.refGradingEnabled || row.refGradingEnabled);
+  const raw = refEnabled && hasStoredNumber(row.ownObtainedMarks)
+    ? row.ownObtainedMarks
+    : row.obtainedMarks;
+  return hasStoredNumber(raw) ? Number(raw) : null;
+};
+
+/**
+ * Resolve what one cell contributes to totals, mirroring effectiveMarks and
+ * the referenced-grading preview so viva and reference edits update live.
+ */
+const previewRowFinal = ({ item, storedRow, marksDoc, rawActual, vivaRaw, unchanged }) => {
+  const parsed = parseBypassInput(rawActual);
+  const isAbsent = parsed.absent;
+  const isBypass = !isAbsent && parsed.bypass;
+  const isUngraded = parsed.ungraded
+    || (!parsed.valid && !isBypass)
+    || (!isAbsent && !isBypass && !parsed.hasValue);
+  const vivaScore = normalizeVivaScore(vivaRaw);
+  const actualValue = parsed.hasValue
+    ? parsed.value
+    : ((isBypass || parsed.ungraded) ? storedNumericMark(storedRow, item) : null);
+  const vivaMissing = Boolean(item.hasViva)
+    && !isAbsent
+    && !isBypass
+    && !isUngraded
+    && parsed.hasValue
+    && vivaScore === null;
+
+  if (isAbsent) {
+    return { final: 0, isAbsent: true, isBypass: false, isUngraded: false, vivaMissing: false };
+  }
+  if (isUngraded) {
+    return { final: null, isAbsent: false, isBypass, isUngraded: true, vivaMissing: false };
+  }
+
+  const refEnabled = Boolean(item.refGradingEnabled || storedRow?.refGradingEnabled);
+  if (refEnabled) {
+    if (unchanged && storedRow) {
+      const final = effectiveMarks(storedRow);
+      return { final, isAbsent: false, isBypass, isUngraded: false, vivaMissing };
+    }
+    const refs = (Array.isArray(item.gradingRefs) && item.gradingRefs.length > 0
+      ? item.gradingRefs
+      : (Array.isArray(storedRow?.gradingRefs) ? storedRow.gradingRefs : []))
+      .map((r) => ({
+        category: r.categoryKey || r.category || '',
+        categoryKey: r.categoryKey || r.category || '',
+        categoryLabel: r.categoryLabel || r.categoryKey || r.category || '',
+        itemTitle: r.itemTitle || r.title || '',
+        weightage: Number(r.weightage) || 0,
+        isFuture: Boolean(r.isFuture),
+      }));
+    const preview = computeRefPreview({
+      ownMarks: actualValue ?? 0,
+      ownTotal: item.totalMarks,
+      isAbsent: false,
+      isBypassed: isBypass,
+      refs,
+      refDoc: marksDoc,
+      vivaEnabled: Boolean(item.hasViva),
+      vivaMarks: vivaScore,
+      ownWeightage: Number.isFinite(Number(item.ownWeightage)) ? Number(item.ownWeightage) : 100,
+      bypassedRefMode: normalizeBypassedRefMode(storedRow?.bypassedRefMode),
+    });
+    return { final: preview.finalObtained, isAbsent: false, isBypass, isUngraded: false, vivaMissing };
+  }
+
+  if (actualValue === null) {
+    return { final: null, isAbsent: false, isBypass, isUngraded: false, vivaMissing };
+  }
+  const final = item.hasViva ? applyVivaMultiplier(actualValue, vivaScore) : actualValue;
+  return { final, isAbsent: false, isBypass, isUngraded: false, vivaMissing };
+};
+
 const rowToInput = (row, isLab) => {
   if (!row) return '';
   const rawStored = row.refGradingEnabled && row.ownObtainedMarks !== null && row.ownObtainedMarks !== undefined && String(row.ownObtainedMarks).trim() !== ''
@@ -88,10 +177,12 @@ const CompleteMarksSheet = () => {
   const [students, setStudents] = useState([]);
   const [existingMarks, setExistingMarks] = useState([]);
   const [edits, setEdits] = useState({});
+  const [vivaEdits, setVivaEdits] = useState({});
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const initialCellsRef = useRef({});
+  const initialVivaRef = useRef({});
   const toastTimerRef = useRef(null);
 
   const showToast = useCallback((message) => {
@@ -123,20 +214,32 @@ const CompleteMarksSheet = () => {
       setExistingMarks(marks);
 
       const cells = {};
+      const vivaCells = {};
       roster.forEach((student) => {
-        cells[String(student._id)] = {};
+        const sid = String(student._id);
+        cells[sid] = {};
+        vivaCells[sid] = {};
       });
       marks.forEach((doc) => {
         const studentId = String(doc.student?._id || doc.student);
         if (!cells[studentId]) cells[studentId] = {};
+        if (!vivaCells[studentId]) vivaCells[studentId] = {};
         getCategoryItems(doc, categoryKey, isLab).forEach((row) => {
           if (!row?.title) return;
-          cells[studentId][normKey(row.title)] = rowToInput(row, isLab);
+          const key = normKey(row.title);
+          cells[studentId][key] = rowToInput(row, isLab);
+          // Blank (never viva-scored) stays blank, not "0", so the sheet
+          // can flag a missing viva instead of looking deliberately zeroed.
+          vivaCells[studentId][key] = row.vivaMarks !== null && row.vivaMarks !== undefined
+            ? String(row.vivaMarks)
+            : '';
         });
       });
 
       initialCellsRef.current = JSON.parse(JSON.stringify(cells));
+      initialVivaRef.current = JSON.parse(JSON.stringify(vivaCells));
       setEdits(cells);
+      setVivaEdits(vivaCells);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to load the complete marksheet.');
     } finally {
@@ -197,6 +300,17 @@ const CompleteMarksSheet = () => {
     return map;
   }, [existingMarks, categoryKey, isLab]);
 
+  const marksDocByStudent = useMemo(() => {
+    const map = {};
+    existingMarks.forEach((doc) => {
+      const studentId = String(doc.student?._id || doc.student);
+      map[studentId] = doc;
+    });
+    return map;
+  }, [existingMarks]);
+
+  const hasVivaItems = useMemo(() => items.some((item) => item.hasViva), [items]);
+
   const allocatedMarks = useMemo(() => {
     const fromState = Number(location.state?.allocatedMarks);
     if (Number.isFinite(fromState) && fromState > 0) return fromState;
@@ -230,16 +344,30 @@ const CompleteMarksSheet = () => {
     }));
   };
 
+  const handleVivaChange = (studentId, itemKey, value) => {
+    setVivaEdits((prev) => ({
+      ...prev,
+      [studentId]: {
+        ...(prev[studentId] || {}),
+        [itemKey]: value,
+      },
+    }));
+  };
+
   const hasChanges = useMemo(() => {
     return items.some((item) =>
       students.some((student) => {
         const sid = String(student._id);
         const current = String(edits[sid]?.[item.key] ?? '').trim();
         const initial = String(initialCellsRef.current[sid]?.[item.key] ?? '').trim();
-        return current !== initial;
+        if (current !== initial) return true;
+        if (!item.hasViva) return false;
+        const currentViva = String(vivaEdits[sid]?.[item.key] ?? '').trim();
+        const initialViva = String(initialVivaRef.current[sid]?.[item.key] ?? '').trim();
+        return currentViva !== initialViva;
       })
     );
-  }, [items, students, edits]);
+  }, [items, students, edits, vivaEdits]);
 
   const handleCancelEdit = async () => {
     if (hasChanges) {
@@ -253,6 +381,7 @@ const CompleteMarksSheet = () => {
       if (!ok) return;
     }
     setEdits(JSON.parse(JSON.stringify(initialCellsRef.current)));
+    setVivaEdits(JSON.parse(JSON.stringify(initialVivaRef.current)));
     setIsEditing(false);
   };
 
@@ -261,7 +390,9 @@ const CompleteMarksSheet = () => {
     let max = 0;
     let graded = 0;
     const cells = edits[studentId] || {};
+    const vivaCells = vivaEdits[studentId] || {};
     const storedRows = rowsByStudent[studentId] || {};
+    const marksDoc = marksDocByStudent[studentId] || null;
 
     items.forEach((item) => {
       const raw = String(cells[item.key] ?? '').trim();
@@ -275,26 +406,33 @@ const CompleteMarksSheet = () => {
         return;
       }
       if (!parsed.valid || !parsed.hasValue) return;
-      const num = parsed.value;
       graded += 1;
 
       const row = storedRows[item.key] || null;
+      const vivaRaw = String(vivaCells[item.key] ?? '').trim();
       const initialRaw = String(initialCellsRef.current[studentId]?.[item.key] ?? '').trim();
-      const unchanged = raw === initialRaw;
+      const initialViva = String(initialVivaRef.current[studentId]?.[item.key] ?? '').trim();
+      const unchanged = raw === initialRaw && vivaRaw === initialViva;
 
-      if (unchanged && row && (item.refGradingEnabled || row.refGradingEnabled)) {
-        obtained += effectiveMarks(row);
-      } else if (item.hasViva) {
-        obtained += applyVivaMultiplier(num, row?.vivaMarks);
+      if (item.hasViva || item.refGradingEnabled || row?.refGradingEnabled) {
+        const preview = previewRowFinal({
+          item,
+          storedRow: row,
+          marksDoc,
+          rawActual: raw,
+          vivaRaw,
+          unchanged,
+        });
+        obtained += preview.final ?? 0;
       } else {
-        obtained += num;
+        obtained += parsed.value;
       }
     });
 
     const percentage = max > 0 ? (obtained / max) * 100 : 0;
     const solidObtained = allocatedMarks > 0 ? (percentage / 100) * allocatedMarks : 0;
     return { obtained, max, percentage, graded, solidObtained };
-  }, [items, edits, rowsByStudent, allocatedMarks]);
+  }, [items, edits, vivaEdits, rowsByStudent, marksDocByStudent, allocatedMarks]);
 
   const updaterLine = useCallback((studentId) => {
     const storedRows = rowsByStudent[studentId] || {};
@@ -315,7 +453,11 @@ const CompleteMarksSheet = () => {
         const sid = String(student._id);
         const current = String(edits[sid]?.[item.key] ?? '').trim();
         const initial = String(initialCellsRef.current[sid]?.[item.key] ?? '').trim();
-        return current !== initial;
+        if (current !== initial) return true;
+        if (!item.hasViva) return false;
+        const currentViva = String(vivaEdits[sid]?.[item.key] ?? '').trim();
+        const initialViva = String(initialVivaRef.current[sid]?.[item.key] ?? '').trim();
+        return currentViva !== initialViva;
       })
     );
 
@@ -335,6 +477,7 @@ const CompleteMarksSheet = () => {
           const sid = String(student._id);
           const current = String(edits[sid]?.[item.key] ?? '').trim();
           const initial = String(initialCellsRef.current[sid]?.[item.key] ?? '').trim();
+          const vivaRaw = String(vivaEdits[sid]?.[item.key] ?? '').trim();
           const row = rowsByStudent[sid]?.[item.key] || null;
 
           if (current === '' || current === UNGRADED_MARK) {
@@ -367,7 +510,17 @@ const CompleteMarksSheet = () => {
             isBypassed: isBypassCell,
             file: null,
           };
-          if (item.hasViva) entry.vivaMarks = row?.vivaMarks ?? undefined;
+          if (item.hasViva) {
+            const vivaValue = normalizeVivaScore(vivaRaw);
+            const needsViva = !isAbsentCell
+              && !isBypassCell
+              && parsedCell.valid
+              && parsedCell.hasValue;
+            if (needsViva && vivaValue === null) {
+              throw new Error(`Enter a viva score (0-${VIVA_MAX} or A) for ${student.name || 'student'} in ${item.title}.`);
+            }
+            entry.vivaMarks = isAbsentCell || isBypassCell ? null : vivaValue;
+          }
           if (item.refGradingEnabled) {
             if (!isAbsentCell && !isBypassCell) entry.ownObtainedMarks = parsed;
             // Preserve the per-student bypassed-reference choice configured on
@@ -428,7 +581,13 @@ const CompleteMarksSheet = () => {
       const headerCells = [
         { value: 'Roll Number', style: 'header' },
         { value: 'Student Name', style: 'header', colSpan: 2 },
-        ...items.map((i) => ({ value: `${i.title} (/${i.totalMarks})`, style: 'header' })),
+        ...items.flatMap((i) => (i.hasViva
+          ? [
+              { value: `${i.title} Actual (/${i.totalMarks})`, style: 'header' },
+              { value: `${i.title} Viva (0-${VIVA_MAX})`, style: 'header' },
+              { value: `${i.title} Final`, style: 'header' },
+            ]
+          : [{ value: `${i.title} (/${i.totalMarks})`, style: 'header' }])),
         { value: 'Total Obtained', style: 'header' },
         { value: 'Total Marks', style: 'header' },
         { value: 'Percentage', style: 'header' },
@@ -444,16 +603,53 @@ const CompleteMarksSheet = () => {
       students.forEach((student) => {
         const sid = String(student._id);
         const cells = edits[sid] || {};
+        const vivaCells = vivaEdits[sid] || {};
+        const marksDoc = marksDocByStudent[sid] || null;
         const summary = rowSummary(sid);
         const rowCells = [
           { value: student.rollNo || '', style: 'text' },
           { value: student.name || '', style: 'name', colSpan: 2 },
-          ...items.map((item) => {
+          ...items.flatMap((item) => {
             const raw = String(cells[item.key] ?? '').trim();
             const parsed = parseBypassInput(raw);
             const storedRow = rowsByStudent[sid]?.[item.key] || null;
             const initialRaw = String(initialCellsRef.current[sid]?.[item.key] ?? '').trim();
-            const unchanged = raw === initialRaw;
+            const vivaRaw = String(vivaCells[item.key] ?? '').trim();
+            const initialViva = String(initialVivaRef.current[sid]?.[item.key] ?? '').trim();
+            const unchanged = raw === initialRaw && vivaRaw === initialViva;
+
+            if (item.hasViva) {
+              const preview = previewRowFinal({
+                item,
+                storedRow,
+                marksDoc,
+                rawActual: raw,
+                vivaRaw,
+                unchanged,
+              });
+              if (preview.isAbsent) hasAbsent = true;
+              if (preview.isBypass) hasBypassed = true;
+              const actualCell = preview.isAbsent
+                ? { value: 'A', style: 'absent' }
+                : preview.isBypass
+                  ? {
+                      value: parsed.hasValue ? parsed.value : (storedNumericMark(storedRow, item) ?? ''),
+                      style: 'bypass',
+                    }
+                  : preview.isUngraded
+                    ? { value: '', style: 'center' }
+                    : { value: parsed.hasValue ? parsed.value : '', style: 'center' };
+              const vivaCell = { value: vivaRaw, style: preview.isBypass ? 'bypass' : 'center' };
+              const finalCell = preview.isAbsent
+                ? { value: 0, style: 'absent' }
+                : preview.isBypass
+                  ? { value: preview.final ?? '', style: 'bypass' }
+                  : preview.isUngraded
+                    ? { value: '', style: 'center' }
+                    : { value: preview.final ?? '', style: 'center' };
+              return [actualCell, vivaCell, finalCell];
+            }
+
             if (parsed.absent) {
               hasAbsent = true;
               // Absent marks show as 0 with a light red cell fill.
@@ -464,10 +660,18 @@ const CompleteMarksSheet = () => {
               // Whole-cell yellow fill replaces the old emoji marker, with the
               // actual numeric mark retained (never the trailing "B").
               let actual = '';
-              if (parsed.hasValue) {
-                actual = unchanged && storedRow && (item.refGradingEnabled || storedRow.refGradingEnabled)
-                  ? effectiveMarks(storedRow)
-                  : (item.hasViva ? applyVivaMultiplier(parsed.value, storedRow?.vivaMarks) : parsed.value);
+              if (item.refGradingEnabled || storedRow?.refGradingEnabled) {
+                const preview = previewRowFinal({
+                  item,
+                  storedRow,
+                  marksDoc,
+                  rawActual: raw,
+                  vivaRaw: '',
+                  unchanged: raw === initialRaw,
+                });
+                actual = preview.final ?? '';
+              } else if (parsed.hasValue) {
+                actual = parsed.value;
               } else if (storedRow) {
                 actual = effectiveMarks(storedRow);
               }
@@ -476,16 +680,19 @@ const CompleteMarksSheet = () => {
             if (parsed.ungraded || !parsed.valid || !parsed.hasValue) {
               return { value: '', style: 'center' };
             }
-            const num = parsed.value;
             // Mirror rowSummary exactly so the item cells reconcile with the
             // exported totals beside them.
-            let value;
-            if (unchanged && storedRow && (item.refGradingEnabled || storedRow.refGradingEnabled)) {
-              value = effectiveMarks(storedRow);
-            } else if (item.hasViva) {
-              value = applyVivaMultiplier(num, storedRow?.vivaMarks);
-            } else {
-              value = num;
+            let value = parsed.value;
+            if (item.refGradingEnabled || storedRow?.refGradingEnabled) {
+              const preview = previewRowFinal({
+                item,
+                storedRow,
+                marksDoc,
+                rawActual: raw,
+                vivaRaw: '',
+                unchanged: raw === initialRaw,
+              });
+              value = preview.final ?? '';
             }
             return { value, style: 'center' };
           }),
@@ -502,14 +709,17 @@ const CompleteMarksSheet = () => {
         });
       });
 
-      if (hasBypassed || hasAbsent) {
-        const legendParts = [];
-        if (hasBypassed) {
-          legendParts.push('Yellow cells are bypassed for that student (actual marks retained, excluded from totals).');
-        }
-        if (hasAbsent) {
-          legendParts.push('Light red cells are absent (shown as 0).');
-        }
+      const legendParts = [];
+      if (hasBypassed) {
+        legendParts.push('Yellow cells are bypassed for that student (actual marks retained, excluded from totals).');
+      }
+      if (hasAbsent) {
+        legendParts.push('Light red cells are absent (0 in totals).');
+      }
+      if (hasVivaItems) {
+        legendParts.push('Viva activities show Actual, Viva and Final columns (Final = Actual × Viva ÷ 10, rounded up; references applied when configured).');
+      }
+      if (legendParts.length > 0) {
         rows.push(null);
         rows.push([{
           value: `Legend: ${legendParts.join(' ')}`,
@@ -522,7 +732,9 @@ const CompleteMarksSheet = () => {
         { width: rollWidth },
         { width: nameHalf },
         { width: nameHalf },
-        ...items.map(() => ({ width: 18 })),
+        ...items.flatMap((item) => (item.hasViva
+          ? [{ width: 16 }, { width: 12 }, { width: 14 }]
+          : [{ width: 18 }])),
         { width: 14 },
         { width: 12 },
         { width: 12 },
@@ -614,12 +826,12 @@ const CompleteMarksSheet = () => {
               {isEditing ? (
                 <span className="flex items-start gap-2 text-emerald-200">
                   <LockOpenIcon className="h-4 w-4 shrink-0 text-emerald-300" />
-                  Editing is enabled. Change any cell, then press <span className="font-semibold text-slate-100">Save All Changes</span>. Changed students get an email with who updated their marks.
+                  Editing is enabled. Change any cell (including viva scores), then press <span className="font-semibold text-slate-100">Save All Changes</span>. Changed students get an email with who updated their marks.
                 </span>
               ) : (
                 <span className="flex items-start gap-2">
                   <LockClosedIcon className="h-4 w-4 shrink-0 text-slate-500" />
-                  This complete marksheet is read-only by default. Enable editing to change marks. Hover a mark or read the name line to see who last updated it.
+                  This complete marksheet is read-only by default. Enable editing to change actual marks and viva scores. Hover a mark or read the name line to see who last updated it.
                 </span>
               )}
             </div>
@@ -649,6 +861,9 @@ const CompleteMarksSheet = () => {
             <span className="lm-badge max-w-full whitespace-normal break-words border-amber-400/60 bg-amber-500/10 text-yellow-200">4.5 B = Bypassed (actual mark kept, excluded from totals)</span>
             <span className="lm-badge max-w-full whitespace-normal break-words text-slate-500">blank = Ungraded</span>
             <span className="lm-badge max-w-full whitespace-normal break-words text-slate-500">0 = Scored zero</span>
+            {hasVivaItems && (
+              <span className="lm-badge max-w-full whitespace-normal break-words border-emerald-500/40 text-emerald-300">Viva activities show Actual, Viva and Final (Actual × Viva ÷ 10, rounded up)</span>
+            )}
             {allocatedMarks > 0 && (
               <span className="lm-badge max-w-full whitespace-normal break-words border-orange-500/40 text-orange-300">Solid marks are scaled to the category's allocated weight</span>
             )}
@@ -662,13 +877,26 @@ const CompleteMarksSheet = () => {
                   <th>Roll Number</th>
                   <th>Student Name</th>
                   {items.map((item) => (
-                    <th key={item.key} className="text-center align-bottom min-w-[110px]">
+                    <th
+                      key={item.key}
+                      colSpan={item.hasViva ? 3 : 1}
+                      className={`text-center align-bottom ${item.hasViva ? 'min-w-[258px] border-x border-white/[0.08]' : 'min-w-[110px]'}`}
+                    >
                       <span className="block break-words">{item.title}</span>
-                      <span className="block text-[10px] font-mono text-slate-500">/ {item.totalMarks}</span>
-                      {(item.hasViva || item.refGradingEnabled) && (
-                        <span className="block text-[9px] font-mono text-emerald-300">
-                          {item.refGradingEnabled ? 'refs' : 'viva'}
+                      <span className="block text-[10px] font-mono text-slate-500">
+                        / {item.totalMarks}{item.hasViva ? ' · viva' : ''}
+                      </span>
+                      {item.hasViva ? (
+                        <span className="mt-1.5 grid grid-cols-3 gap-1 text-[9px] font-mono font-semibold tracking-normal">
+                          <span className="rounded-md bg-white/[0.04] px-1 py-0.5 text-slate-300">Actual</span>
+                          <span className="rounded-md bg-sky-500/10 px-1 py-0.5 text-sky-200">Viva</span>
+                          <span className="rounded-md bg-emerald-500/10 px-1 py-0.5 text-emerald-300">Final</span>
                         </span>
+                      ) : item.refGradingEnabled ? (
+                        <span className="block text-[9px] font-mono text-emerald-300">refs</span>
+                      ) : null}
+                      {item.hasViva && item.refGradingEnabled && (
+                        <span className="block text-[9px] font-mono text-emerald-300">refs</span>
                       )}
                     </th>
                   ))}
@@ -683,7 +911,7 @@ const CompleteMarksSheet = () => {
               <tbody>
                 {students.length === 0 ? (
                   <tr>
-                    <td colSpan={6 + items.length + (allocatedMarks > 0 ? 1 : 0)} className="p-0">
+                    <td colSpan={6 + items.reduce((sum, item) => sum + (item.hasViva ? 3 : 1), 0) + (allocatedMarks > 0 ? 1 : 0)} className="p-0">
                       <div className="m-3 rounded-2xl border border-dashed border-white/[0.09] bg-slate-950/50 flex flex-col items-center justify-center gap-2.5 px-4 py-12 text-center">
                         <UserGroupIcon className="w-7 h-7 text-slate-500" />
                         <span className="text-slate-500 text-xs sm:text-sm italic">No students enrolled in this room.</span>
@@ -694,6 +922,7 @@ const CompleteMarksSheet = () => {
                   students.map((student, idx) => {
                     const sid = String(student._id);
                     const cells = edits[sid] || {};
+                    const vivaCells = vivaEdits[sid] || {};
                     const summary = rowSummary(sid);
                     const updaters = updaterLine(sid);
 
@@ -715,6 +944,108 @@ const CompleteMarksSheet = () => {
                           const parsedCell = parseBypassInput(raw);
                           const row = rowsByStudent[sid]?.[item.key] || null;
                           const initialRaw = String(initialCellsRef.current[sid]?.[item.key] ?? '');
+                          const tooltip = row
+                            ? `${row.lastUpdatedByName ? 'Updated' : 'Added'} by ${withActorRole(row.lastUpdatedByName || row.createdByName, tas) || 'staff'}`
+                            : 'Not graded';
+
+                          if (item.hasViva) {
+                            const vivaRaw = String(vivaCells[item.key] ?? '');
+                            const initialViva = String(initialVivaRef.current[sid]?.[item.key] ?? '');
+                            const changed = raw.trim() !== initialRaw.trim() || vivaRaw.trim() !== initialViva.trim();
+                            const isAbsentCell = parsedCell.absent;
+                            const isBypassCell = !isAbsentCell && parsedCell.bypass;
+                            const canEditViva = isEditing
+                              && !isAbsentCell
+                              && !isBypassCell
+                              && !parsedCell.ungraded
+                              && parsedCell.valid
+                              && parsedCell.hasValue;
+                            const vivaScore = normalizeVivaScore(vivaRaw);
+                            const preview = previewRowFinal({
+                              item,
+                              storedRow: row,
+                              marksDoc: marksDocByStudent[sid] || null,
+                              rawActual: raw,
+                              vivaRaw,
+                              unchanged: raw.trim() === initialRaw.trim() && vivaRaw.trim() === initialViva.trim(),
+                            });
+                            const vivaMissing = isEditing && canEditViva && vivaScore === null;
+                            const changedTone = 'border-amber-400/60 bg-amber-950/20 text-amber-100';
+                            const bypassTone = 'lm-mark-bypass border-amber-300/80 bg-amber-900/40 text-yellow-50';
+                            const absentTone = 'border-red-500/50 bg-red-950/40 text-red-200';
+                            const actualTone = isBypassCell
+                              ? bypassTone
+                              : isAbsentCell
+                                ? absentTone
+                                : changed
+                                  ? changedTone
+                                  : '';
+                            const vivaTone = isBypassCell
+                              ? bypassTone
+                              : isAbsentCell
+                                ? 'border-red-500/30 bg-red-950/20 text-red-200/80'
+                                : vivaMissing
+                                  ? 'border-red-500/60 bg-red-950/40 text-red-200'
+                                  : changed
+                                    ? changedTone
+                                    : '';
+                            const finalTone = isBypassCell
+                              ? bypassTone
+                              : preview.isAbsent
+                                ? absentTone
+                                : changed
+                                  ? changedTone
+                                  : '';
+                            const actualDisplay = raw.trim() === '' || raw.trim() === UNGRADED_MARK ? '—' : raw;
+                            const vivaDisplay = vivaRaw.trim() === '' ? '—' : vivaRaw;
+                            const finalDisplay = preview.final === null || preview.final === undefined
+                              ? '—'
+                              : String(preview.final);
+
+                            return (
+                              <Fragment key={item.key}>
+                                <td className="text-center border-l border-white/[0.06]" title={tooltip}>
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      value={raw}
+                                      onChange={(e) => handleCellChange(sid, item.key, e.target.value)}
+                                      aria-label={`${student.name} ${item.title} actual marks`}
+                                      className={`lm-field w-20 min-w-[70px] text-center text-xs font-mono ${actualTone}`}
+                                    />
+                                  ) : (
+                                    <span className={`inline-flex min-w-[48px] justify-center rounded-lg px-2 py-1 text-xs font-mono font-semibold ${actualTone || (raw.trim() === '' || raw.trim() === UNGRADED_MARK ? 'text-slate-500' : 'text-slate-100')}`}>
+                                      {actualDisplay}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="text-center" title={vivaMissing ? 'Viva score is missing for this graded row' : tooltip}>
+                                  {isEditing ? (
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={vivaRaw}
+                                      onChange={(e) => handleVivaChange(sid, item.key, e.target.value)}
+                                      disabled={!canEditViva}
+                                      placeholder={canEditViva ? `0-${VIVA_MAX} or A` : '—'}
+                                      aria-label={`${student.name} ${item.title} viva marks`}
+                                      className={`lm-field w-16 min-w-[62px] text-center text-xs font-mono ${vivaTone} ${!canEditViva ? 'opacity-60' : ''}`}
+                                    />
+                                  ) : (
+                                    <span className={`inline-flex min-w-[44px] justify-center rounded-lg px-2 py-1 text-xs font-mono font-semibold ${vivaTone || (vivaRaw.trim() === '' ? (preview.vivaMissing ? 'text-amber-300' : 'text-slate-500') : 'text-sky-200')}`}>
+                                      {vivaDisplay}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="text-center border-r border-white/[0.06]" title="Final marks after viva / references">
+                                  <span className={`inline-flex min-w-[48px] justify-center rounded-lg px-2 py-1 text-xs font-mono font-bold ${finalTone || (preview.final === null || preview.final === undefined ? 'text-slate-500' : 'text-emerald-300')}`}>
+                                    {finalDisplay}
+                                  </span>
+                                </td>
+                              </Fragment>
+                            );
+                          }
+
                           const changed = raw.trim() !== initialRaw.trim();
                           const isBypassCell = !parsedCell.absent && parsedCell.bypass;
                           const cellTone = isBypassCell
@@ -724,10 +1055,6 @@ const CompleteMarksSheet = () => {
                               : changed
                                 ? 'border-amber-400/60 bg-amber-950/20 text-amber-100'
                                 : '';
-
-                          const tooltip = row
-                            ? `${row.lastUpdatedByName ? 'Updated' : 'Added'} by ${withActorRole(row.lastUpdatedByName || row.createdByName, tas) || 'staff'}`
-                            : 'Not graded';
 
                           return (
                             <td key={item.key} className="text-center" title={tooltip}>
